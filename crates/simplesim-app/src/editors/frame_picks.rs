@@ -3,17 +3,42 @@
 use std::collections::BTreeSet;
 
 use egui::{RichText, Ui};
-use simplesim_core::{BeamId, BeamPointId, FaceId, FrameId, Project, Target};
+use simplesim_core::{BeamId, BeamPointId, FaceId, FrameId, Project, Study, Target};
 
 use crate::view3d::thin::face_point;
 
 /// Why a second frame, or beams together with points, are not taken.
 pub const ONE_KIND: &str =
-    "Pick only beams or only points, of one set of beams. Make a second one for the others.";
+    "Pick beams or points of one set of beams, not both. Make a second one for the other.";
 
 /// The reason OK is off when beams or points are picked together with faces or edges.
 pub const NOT_WITH_FACES: &str =
     "Pick faces, edges, beams or points, not several of them. Make a second one for the other.";
+
+/// What an editor can put on beams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnBeams {
+    /// Whole beams or points.
+    BeamsOrPoints,
+    /// Points only.
+    Points,
+    /// Nothing: it needs faces.
+    Nothing,
+}
+
+/// Why OK is off when an editor has no part to pick on: in a study with beams only, what to
+/// click instead, or that this cannot go on beams.
+pub fn without_part(project: &Project, study: &Study, takes: OnBeams) -> String {
+    let beams_only =
+        study.parts().is_empty() && study.frames().iter().any(|f| project.frame(*f).is_some());
+    match takes {
+        _ if !beams_only => "Import a part first.",
+        OnBeams::BeamsOrPoints => "Click a beam or one of its points in the 3D view.",
+        OnBeams::Points => "Click a point of a beam in the 3D view.",
+        OnBeams::Nothing => super::NOT_ON_BEAMS,
+    }
+    .to_owned()
+}
 
 /// The picked beams or points.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

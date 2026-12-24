@@ -3,15 +3,17 @@
 //! the frame; OK applies the changes as one undo step.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::{Context, RichText, Ui};
 use glam::Vec3 as Ray;
 use simplesim_core::{
-    Beam, BeamFrame, BeamId, BeamPoint, BeamPointId, Command, CrossSectionId, FrameId, Project,
-    Quantity, Study, StudyId, Vec3,
+    Beam, BeamFrame, BeamId, BeamPoint, BeamPointId, Command, CrossSectionId, Dimension, FrameId,
+    Project, Quantity, Study, StudyId, Vec3,
 };
 
-use super::{Click, HelpArea, Verdict, header, input_text, picks, value_of};
+use super::number_box;
+use super::{Click, HelpArea, Verdict, header, picks, value_of};
 use crate::settings::UiMode;
 use crate::view3d::thin::face_point;
 
@@ -59,10 +61,25 @@ pub enum Request {
     NewSection,
 }
 
+/// The height the list of points and lines scrolls in (screen points).
+const LIST_HEIGHT: (f32, f32) = (150.0, 320.0);
+
+/// What one step of a drawing changed, so that Ctrl+Z can take it back.
+#[derive(Debug, Clone)]
+struct Step {
+    draft: BeamFrame,
+    last: Option<BeamPointId>,
+    next_point: u32,
+    next_beam: u32,
+}
+
 /// The state of the Beams editor.
+#[derive(Clone)]
 pub struct BeamEditor {
-    /// The study.
-    pub study: StudyId,
+    /// Tells this editor from another one.
+    pub token: u64,
+    /// The study; `None` in a project without one (OK makes it).
+    pub study: Option<StudyId>,
     /// The frame being changed; `None` for a new one.
     pub frame: Option<FrameId>,
     /// The frame as drawn now.
@@ -85,6 +102,13 @@ pub struct BeamEditor {
     /// The turn about the axis, as typed (degrees).
     pub turn: String,
     texts: BTreeMap<BeamPointId, [String; 3]>,
+    /// The drawing as it was when the last step was recorded, and the steps before it.
+    seen: Step,
+    done: Vec<Step>,
+    undone: Vec<Step>,
+    /// The text box whose typing is the last step, so that one entry is one step.
+    typing_in: Option<egui::Id>,
+    turn_note: Option<String>,
     next_point: u32,
     next_beam: u32,
     /// What the window should do after this frame.
@@ -94,13 +118,12 @@ pub struct BeamEditor {
 }
 
 fn shown(project: &Project, mm: f64) -> String {
-    let v = project.display_units.to_display(Quantity::Length, mm);
-    input_text((v * 1e6).round() / 1e6 + 0.0)
+    number_box::length_text(project.display_units, mm)
 }
 
 impl BeamEditor {
     /// A new frame for `study`.
-    pub fn new(project: &Project, study: &Study) -> Self {
+    pub fn new(project: &Project, study: Option<&Study>) -> Self {
         let name = super::next_name("Beams", project.frames.iter().map(|f| f.name.as_str()));
         let draft = BeamFrame {
             id: NEW_FRAME,
@@ -109,24 +132,42 @@ impl BeamEditor {
             beams: Vec::new(),
             source: None,
         };
-        Self::of(project, study.id, None, draft)
+        Self::of(project, study.map(|s| s.id), None, draft)
     }
 
     /// An editor on an existing frame.
-    pub fn edit(project: &Project, study: &Study, id: FrameId) -> Option<Self> {
+    pub fn edit(project: &Project, study: Option<&Study>, id: FrameId) -> Option<Self> {
         let frame = project.frame(id)?.clone();
-        Some(Self::of(project, study.id, Some(id), frame))
+        Some(Self::of(project, study.map(|s| s.id), Some(id), frame))
     }
 
-    fn of(project: &Project, study: StudyId, frame: Option<FrameId>, draft: BeamFrame) -> Self {
+    fn of(
+        project: &Project,
+        study: Option<StudyId>,
+        frame: Option<FrameId>,
+        draft: BeamFrame,
+    ) -> Self {
+        static TOKENS: AtomicU64 = AtomicU64::new(1);
         let section = (draft.beams.iter().rev().find_map(|b| b.section))
             .or_else(|| project.cross_sections.last().map(|s| s.id));
+        let seen = Step {
+            draft: draft.clone(),
+            last: None,
+            next_point: draft.next_point().0,
+            next_beam: draft.next_beam().0,
+        };
         Self {
+            token: TOKENS.fetch_add(1, Ordering::Relaxed),
             study,
             frame,
             old: frame.map(|_| draft.clone()),
-            next_point: draft.next_point().0,
-            next_beam: draft.next_beam().0,
+            next_point: seen.next_point,
+            next_beam: seen.next_beam,
+            seen,
+            done: Vec::new(),
+            undone: Vec::new(),
+            typing_in: None,
+            turn_note: None,
             draft,
             picked: BTreeSet::new(),
             last: None,
@@ -142,10 +183,90 @@ impl BeamEditor {
         }
     }
 
-    /// The place of the drawing plane along its fixed axis (mm).
-    pub fn plane_offset(&self, project: &Project) -> f64 {
-        let typed = value_of(&self.plane_at).unwrap_or(0.0);
-        project.display_units.from_display(Quantity::Length, typed)
+    /// The place of the drawing plane along its fixed axis (mm), or why the typed text
+    /// gives none. An empty box is 0.
+    pub fn plane_offset(&self, project: &Project) -> Result<f64, String> {
+        if self.plane_at.trim().is_empty() {
+            return Ok(0.0);
+        }
+        match number_box::not_a_number(&self.plane_at) {
+            Some(why) => Err(why),
+            None => Ok(project
+                .display_units
+                .from_display(Quantity::Length, value_of(&self.plane_at).unwrap_or(0.0))),
+        }
+    }
+
+    /// True when closing the editor would lose something drawn or changed.
+    pub fn unfinished(&self) -> bool {
+        match &self.old {
+            None => !self.draft.points.is_empty(),
+            Some(old) => {
+                old.name != self.draft.name.trim()
+                    || old.points != self.draft.points
+                    || old.beams != self.draft.beams
+            }
+        }
+    }
+
+    fn state(&self) -> Step {
+        Step {
+            draft: self.draft.clone(),
+            last: self.last,
+            next_point: self.next_point,
+            next_beam: self.next_beam,
+        }
+    }
+
+    /// Records what changed since the last call as one step (nothing when nothing did).
+    /// `typing`: the text box the change was typed in, whose keystrokes are one step.
+    fn settle(&mut self, typing: Option<egui::Id>) {
+        let now = self.state();
+        if now.draft.points == self.seen.draft.points && now.draft.beams == self.seen.draft.beams {
+            self.seen = now;
+            return;
+        }
+        if typing.is_none() || typing != self.typing_in {
+            self.done.push(self.seen.clone());
+            self.undone.clear();
+        }
+        self.typing_in = typing;
+        self.seen = now;
+    }
+
+    fn restore(&mut self, step: Step) {
+        let name = std::mem::take(&mut self.draft.name);
+        self.draft = step.draft.clone();
+        self.draft.name = name;
+        self.last = step.last;
+        self.next_point = step.next_point;
+        self.next_beam = step.next_beam;
+        self.seen = step;
+        self.picked.retain(|b| self.draft.beam(*b).is_some());
+        self.texts.clear();
+        self.typing_in = None;
+        self.note = None;
+    }
+
+    /// Takes back the last step of the drawing. False when there is none.
+    pub fn undo(&mut self) -> bool {
+        self.settle(None);
+        let Some(step) = self.done.pop() else {
+            return false;
+        };
+        self.undone.push(self.state());
+        self.restore(step);
+        true
+    }
+
+    /// Does the step taken back again. False when there is none.
+    pub fn redo(&mut self) -> bool {
+        let Some(step) = self.undone.pop() else {
+            return false;
+        };
+        self.done.push(self.state());
+        self.restore(step);
+        true
     }
 
     fn line_between(&self, a: BeamPointId, b: BeamPointId) -> bool {
@@ -169,6 +290,7 @@ impl BeamEditor {
             self.add_line(last, id);
         }
         self.last = Some(id);
+        self.settle(None);
     }
 
     /// A new point (mm), or the one that is there already.
@@ -219,6 +341,7 @@ impl BeamEditor {
             Some(face) => match face_point(face) {
                 Some(point) => self.use_point(point),
                 None => {
+                    self.note = None;
                     let id = BeamId(face.0);
                     if !self.picked.remove(&id) {
                         self.picked.insert(id);
@@ -227,7 +350,13 @@ impl BeamEditor {
             },
             None => {
                 let k = self.plane.fixed();
-                let offset = self.plane_offset(project);
+                let offset = match self.plane_offset(project) {
+                    Ok(offset) => offset,
+                    Err(why) => {
+                        self.note = Some(why);
+                        return;
+                    }
+                };
                 let (o, d) = (origin.to_array(), dir.to_array());
                 let t = (offset - f64::from(o[k])) / f64::from(d[k]);
                 // Looking along the plane, or away from it, no place is meant.
@@ -349,6 +478,14 @@ impl BeamEditor {
         });
     }
 
+    /// "Turn": turns the picked lines to the typed angle, or says why not.
+    pub fn turn_typed(&mut self) {
+        self.turn_note = number_box::not_a_number(&self.turn);
+        if let (None, Some(degrees)) = (&self.turn_note, value_of(&self.turn)) {
+            self.turn_to(degrees);
+        }
+    }
+
     /// How far the section of a line is turned from the usual way up (degrees).
     pub fn turn_of(&self, beam: &Beam) -> f64 {
         let usual = Beam {
@@ -361,25 +498,56 @@ impl BeamEditor {
         }
     }
 
+    /// Why a box of the list of points is not taken.
+    fn bad_box(&self) -> Option<String> {
+        self.draft.points.iter().find_map(|p| {
+            let texts = self.texts.get(&p.id)?;
+            let why = texts.iter().find_map(|t| number_box::not_a_number(t))?;
+            Some(format!("Point {}: {why}", p.id.0))
+        })
+    }
+
     /// The commands OK applies (none when nothing changed), or why OK is off.
     pub fn commands(&self, project: &Project) -> Result<Vec<Command>, String> {
         if self.draft.name.trim().is_empty() {
             return Err("Give the beams a name.".into());
         }
+        if let Some(why) = self.bad_box() {
+            return Err(why);
+        }
         if self.draft.beams.is_empty() && self.old.is_none() {
             return Err("Draw at least one line: add two points.".into());
         }
         let Some(old) = &self.old else {
-            let commands = vec![Command::AddFrame {
-                name: self.draft.name.trim().to_owned(),
-                points: self.draft.points.clone(),
-                beams: self.draft.beams.clone(),
-                source: None,
-                studies: vec![self.study],
-            }];
-            return trial(project, commands);
+            // A project without a study gets one in the same undo step.
+            return picks::plan(project, |g| {
+                let study = match self.study {
+                    Some(study) => study,
+                    None => {
+                        let made = g.apply(Command::NewStudy {
+                            name: "Study 1".into(),
+                            dimension: Dimension::Solid3d,
+                            part: None,
+                            section: None,
+                        })?;
+                        StudyId(made.created.first().copied().unwrap_or_default())
+                    }
+                };
+                g.apply(Command::AddFrame {
+                    name: self.draft.name.trim().to_owned(),
+                    points: self.draft.points.clone(),
+                    beams: self.draft.beams.clone(),
+                    source: None,
+                    studies: vec![study],
+                })
+                .map(drop)
+            });
         };
         let frame = old.id;
+        // Beams without a single line are not kept.
+        if self.draft.beams.is_empty() {
+            return trial(project, vec![Command::DeleteFrame { frame }]);
+        }
         let new_points: Vec<BeamPoint> = (self.draft.points.iter())
             .filter(|p| old.point(p.id).is_none())
             .copied()
@@ -448,6 +616,7 @@ impl BeamEditor {
     /// The name of the undo step.
     pub fn description(&self) -> String {
         match &self.old {
+            Some(f) if self.draft.beams.is_empty() => format!("Delete beams '{}'", f.name),
             None => format!("Draw beams '{}'", self.draft.name.trim()),
             Some(f) => format!("Change beams '{}'", f.name),
         }
@@ -495,7 +664,7 @@ fn section_name(project: &Project, id: Option<CrossSectionId>) -> String {
         .map_or_else(|| "none yet".to_owned(), |s| s.name.clone())
 }
 
-/// Draws the editor.
+/// Draws the editor: OK and Cancel stay at the top, the rest scrolls below them.
 pub fn draw(
     editor: &mut BeamEditor,
     project: &Project,
@@ -503,7 +672,25 @@ pub fn draw(
     mode: UiMode,
     verdict: &Verdict,
 ) -> Click {
+    // What changed outside this function (a click in the view) is a step of its own.
+    editor.settle(None);
     let click = header(ui, "Beams", verdict, HelpArea::Shells);
+    let room = ui.available_height().max(80.0);
+    egui::ScrollArea::vertical()
+        .id_salt("beam_editor_body")
+        .max_height(room)
+        .auto_shrink([false, true])
+        .show(ui, |ui| body(editor, project, ui, mode, room));
+    let typing = ui.memory(|m| m.focused());
+    editor.settle(typing);
+    if typing.is_none() {
+        editor.typing_in = None;
+    }
+    click
+}
+
+fn body(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, mode: UiMode, room: f32) {
+    let top = ui.cursor().top();
     let unit = project.display_units.unit_label(Quantity::Length);
     ui.horizontal(|ui| {
         ui.label("Name");
@@ -524,17 +711,18 @@ pub fn draw(
     });
     ui.horizontal(|ui| {
         ui.label(format!("at {} = ", ["X", "Y", "Z"][editor.plane.fixed()]));
-        ui.add(egui::TextEdit::singleline(&mut editor.plane_at).desired_width(60.0));
+        number_box::show(ui, &mut editor.plane_at, "0", 60.0);
         ui.label(unit);
     });
-    ui.horizontal(|ui| {
+    if let Err(why) = editor.plane_offset(project) {
+        ui.label(RichText::new(why).color(ui.visuals().warn_fg_color));
+    }
+    ui.horizontal_wrapped(|ui| {
         for (text, axis) in editor.typed.iter_mut().zip(["X", "Y", "Z"]) {
-            ui.label(axis);
-            ui.add(
-                egui::TextEdit::singleline(text)
-                    .hint_text("0")
-                    .desired_width(42.0),
-            );
+            ui.horizontal(|ui| {
+                ui.label(axis);
+                number_box::show(ui, text, "0", 42.0);
+            });
         }
     });
     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -571,8 +759,13 @@ pub fn draw(
     ui.separator();
     section_part(editor, project, ui, mode);
     ui.separator();
-    lists(editor, project, ui, unit);
-    click
+    // The list scrolls by itself: what is left of the panel, within sensible limits.
+    let left = room - (ui.cursor().top() - top);
+    egui::ScrollArea::vertical()
+        .id_salt("beam_lists")
+        .max_height(left.clamp(LIST_HEIGHT.0, LIST_HEIGHT.1))
+        .auto_shrink([false, true])
+        .show(ui, |ui| lists(editor, project, ui, unit));
 }
 
 /// The cross-section, and for picked lines the direction and the hinges.
@@ -646,20 +839,18 @@ fn section_part(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, mode: U
             (turned * 10.0).round() / 10.0 + 0.0
         ));
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut editor.turn)
-                    .hint_text("degrees")
-                    .desired_width(60.0),
-            );
-            if ui.button("Turn").clicked()
-                && let Some(degrees) = value_of(&editor.turn)
-            {
-                editor.turn_to(degrees);
+            number_box::show(ui, &mut editor.turn, "degrees", 60.0);
+            if ui.button("Turn").clicked() {
+                editor.turn_typed();
             }
             if ui.button("Turn 90°").clicked() {
+                editor.turn_note = None;
                 editor.turn_to(turned + 90.0);
             }
         });
+        if let Some(note) = &editor.turn_note {
+            ui.label(RichText::new(note).color(ui.visuals().warn_fg_color));
+        }
     }
     if advanced || picked.iter().any(|b| b.hinge_a || b.hinge_b) {
         ui.add_space(4.0);
@@ -693,17 +884,18 @@ fn lists(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, unit: &str) {
                 let places = p.position.to_array().map(|v| shown(project, v));
                 let texts = editor.texts.entry(p.id).or_insert_with(|| places.clone());
                 // An entry that stands for another place was overtaken (undo, a new frame).
-                let stands = |i: usize| value_of(&texts[i]) == value_of(&places[i]);
+                // One that is no number stays, with the reason, until it is corrected.
+                let stands =
+                    |i: usize| value_of(&texts[i]).is_none_or(|v| Some(v) == value_of(&places[i]));
                 let typing = ui.memory(|m| m.focused()).is_some();
                 if !typing && !(0..3).all(stands) {
                     *texts = places.clone();
                 }
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(format!("{}", p.id.0));
                     let mut at = p.position.to_array();
                     for i in 0..3 {
-                        let r =
-                            ui.add(egui::TextEdit::singleline(&mut texts[i]).desired_width(40.0));
+                        let r = number_box::show(ui, &mut texts[i], "", 52.0);
                         if r.changed()
                             && let Some(v) = value_of(&texts[i])
                         {
@@ -735,6 +927,9 @@ fn lists(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, unit: &str) {
                 });
             }
         });
+    if let Some(why) = editor.bad_box() {
+        ui.label(RichText::new(why).color(ui.visuals().warn_fg_color));
+    }
     if let Some(id) = delete_point {
         editor.delete_point(id);
     }
@@ -782,7 +977,7 @@ mod tests {
         let bar = section(&mut doc);
         let study = doc.active_study().unwrap().clone();
         let empty = doc.project().clone();
-        let mut editor = BeamEditor::new(doc.project(), &study);
+        let mut editor = BeamEditor::new(doc.project(), Some(&study));
         assert!(editor.commands(doc.project()).is_err(), "nothing drawn yet");
         for point in [["0", "0", "0"], ["0", "0", "500"], ["300", "", "500"]] {
             editor.typed = point.map(str::to_owned);
@@ -803,7 +998,7 @@ mod tests {
 
         // Change: move a point, add a line, delete one, set a hinge and turn a section.
         let study = doc.active_study().unwrap().clone();
-        let mut editor = BeamEditor::edit(doc.project(), &study, id).unwrap();
+        let mut editor = BeamEditor::edit(doc.project(), Some(&study), id).unwrap();
         assert_eq!(editor.commands(doc.project()).unwrap(), Vec::new());
         editor.draft.points[2].position = Vec3::new(400.0, 0.0, 500.0);
         editor.last = Some(BeamPointId(3));
@@ -828,7 +1023,7 @@ mod tests {
         let mut doc = Document::new();
         section(&mut doc);
         let study = doc.active_study().unwrap().clone();
-        let mut editor = BeamEditor::new(doc.project(), &study);
+        let mut editor = BeamEditor::new(doc.project(), Some(&study));
         editor.place(Vec3::new(0.0, 0.0, 0.0));
         editor.place(Vec3::new(100.0, 0.0, 0.0));
         editor.last = None;
@@ -845,7 +1040,7 @@ mod tests {
     fn a_click_puts_a_rounded_point_on_the_drawing_plane() {
         let doc = Document::new();
         let study = doc.active_study().unwrap();
-        let mut editor = BeamEditor::new(doc.project(), study);
+        let mut editor = BeamEditor::new(doc.project(), Some(study));
         editor.plane_at = "20".into();
         let down = (Ray::new(12.4, 3.6, 500.0), Ray::new(0.0, 0.0, -1.0));
         editor.clicked(doc.project(), None, down, 1.0);

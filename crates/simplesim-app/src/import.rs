@@ -281,13 +281,25 @@ pub fn add_mixed(
         return Err(if thin { SHELLS_NOT_IN_2D } else { ONE_PART_2D }.into());
     }
     let stem = part_name_for(file_name);
-    let surface_name = free_part_name(doc, &stem);
+    // One thing alone takes the name of the file; beside others it says what it is, so that
+    // a part and beams from one file are not called the same.
+    let things =
+        new.len() + usize::from(what.surfaces.is_some()) + usize::from(what.lines.is_some());
+    let name_of = |kind: &str| {
+        if things == 1 {
+            stem.clone()
+        } else {
+            format!("{stem} {kind}")
+        }
+    };
+    let surface_name = free_part_name(doc, &name_of("surfaces"));
     let frame_name = {
+        let base = name_of("lines");
         let taken = |n: &str| doc.project().frames.iter().any(|f| f.name == n);
-        let mut name = stem.clone();
+        let mut name = base.clone();
         let mut k = 2;
         while taken(&name) {
-            name = format!("{stem} {k}");
+            name = format!("{base} {k}");
             k += 1;
         }
         name

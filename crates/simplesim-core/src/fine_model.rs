@@ -207,7 +207,7 @@ pub fn refusal(p: &Project, s: &Study) -> Option<String> {
     } else if s.part.is_some_and(|part| p.is_shell(part)) {
         "has a part that is calculated as a shell"
     } else if !s.frames().is_empty() {
-        "has a frame of beams"
+        "has beams"
     } else {
         return None;
     };

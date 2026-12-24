@@ -1161,8 +1161,26 @@ section wins.
   faces; faces that share a thickness; single faces up to 12) and every size of each cross-section
   that its beams have. A row whose value changes which joints there are says so under the table
   ("Run 2: joint … is gone …").
+- **Number boxes** of the shell, beam and cross-section editors are as wide as their number.
+  Lengths are shown rounded (mm: 3 decimals, inch: 5, m: 6); the stored value stays exact
+  while the box is not changed. A new cross-section in an inch project starts with round
+  inch sizes.
+- **An unfinished drawing of beams** is not lost by accident: "Beams" again keeps it, Ctrl+Z
+  and Ctrl+Y take its last step back and forward, and another editor, New, Open or closing
+  the window first ask "Keep the beams you are drawing?" (OK / Discard / Stay). Cancel does
+  not ask. In a project without a study, OK makes one in the same undo step.
+- A box that holds no number ("1,5", "abc") says so and places or turns nothing. OK and
+  Cancel of the Beams editor stay in sight; the list of points and lines scrolls by itself.
+- **Deleting beams** (menu of the beams, also of the grey rows "(not in this study)") takes
+  them out of their studies in one undo step; it is refused, naming the user, while a fixture,
+  load, joint made by hand or design study uses them. Deleting the last line deletes the
+  beams.
+- On screen the things drawn are called **beams**, never "frame" (command and file names
+  keep "frame"). A part and beams from one file are called "name surfaces" and "name lines",
+  and joints on beams name both sides ("Beams 'x' point 2 – Part 'y' face 1").
+- A study without solids offers no solid element choice and no "Draft (Tet4)".
 - Pictures of these screens: `docs/screenshots/0.9.6-*.png`, made with
-  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|design` (add `-dark`) and
+  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|question|design` (add `-dark`) and
   `simplesim --screenshot out.bmp`.
 
 **As built (#372, result screens; details chosen by Claude).**

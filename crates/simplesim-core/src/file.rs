@@ -153,7 +153,7 @@ fn steps(project: &Project) -> impl Iterator<Item = (String, String, &StepFile)>
         (project.parts.iter()).map(|x| (step_entry(x.id.0), format!("part '{}'", x.name), &x.step));
     let frames = (project.frames.iter()).filter_map(|x| {
         let step = &x.source.as_ref()?.step;
-        Some((frame_entry(x.id.0), format!("frame '{}'", x.name), step))
+        Some((frame_entry(x.id.0), format!("beams '{}'", x.name), step))
     });
     parts.chain(frames)
 }
@@ -169,7 +169,7 @@ fn steps_mut(project: &mut Project) -> impl Iterator<Item = (String, String, &mu
     });
     let frames = (project.frames.iter_mut()).filter_map(|x| {
         let step = &mut x.source.as_mut()?.step;
-        Some((frame_entry(x.id.0), format!("frame '{}'", x.name), step))
+        Some((frame_entry(x.id.0), format!("beams '{}'", x.name), step))
     });
     parts.chain(frames)
 }

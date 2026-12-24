@@ -705,7 +705,7 @@ fn two_d_studies_refuse_shells_and_beams_both_ways() {
     let e = w.no(World::shell(w.a, vec![measured(TOP, 2.0)], &[]));
     assert_eq!(e, line);
     let frame = w.rack();
-    let beams_line = "Study 'Flat' is 2D, and beams only work in 3D. Use a 3D study for a frame.";
+    let beams_line = "Study 'Flat' is 2D, and beams only work in 3D. Use a 3D study for them.";
     let e = w.no(Command::SetStudyFrames {
         study: flat,
         frames: vec![frame],
@@ -1032,7 +1032,7 @@ fn each_target_says_which_loads_and_fixtures_it_takes() {
     let e = w.no(Command::SetPartSolid { part: w.a });
     assert!(e.contains("is on edges of the part"), "{e}");
     let e = w.no(w.load("L", points(frame, &[9]), force(1.0)));
-    assert_eq!(e, "Load 'L' uses point 9, which is not in frame 'Rack'.");
+    assert_eq!(e, "Load 'L' uses point 9, which is not in beams 'Rack'.");
 }
 
 // ---------------------------------------------------------------- joints
@@ -1212,7 +1212,7 @@ fn joints_that_cannot_work_are_refused() {
     w.ok(w.add_joint(beams(frame, &[2, 3]), on(a, &[TOP]), Bonded));
     assert_eq!(
         w.st().assembly.joints[2].name,
-        "Rack point 1 \u{2013} Bracket face 1"
+        "Beams 'Rack' point 1 \u{2013} Part 'Bracket' face 1"
     );
     let mut trial = w.p().clone();
     trial.studies[0].assembly.frames.clear();
@@ -1222,7 +1222,7 @@ fn joints_that_cannot_work_are_refused() {
     let e = w.no(w.add_joint(points(frame, &[1]), on(a, &[TOP]), Bonded));
     assert_eq!(
         e,
-        "Frame 'Rack' is not in study 'Static'. Add it to the study first."
+        "Beams 'Rack' are not in study 'Static'. Add them to the study first."
     );
 }
 
@@ -1382,9 +1382,9 @@ fn a_frame_is_drawn_and_changed() {
         points: vec![point(5, 0.0, 200.0, 300.0)],
         beams: vec![beam(4, 2, 5)],
     });
-    assert_eq!(out.description, "Add 1 beam and 1 point to frame 'Rack'");
+    assert_eq!(out.description, "Add 1 beam and 1 point to beams 'Rack'");
     assert!(w.needs_run());
-    let line = "1 beam of frame 'Rack' has no cross-section. Choose one.";
+    let line = "1 beam of beams 'Rack' has no cross-section. Choose one.";
     assert!(w.warnings().contains(&line.to_string()));
     let hinged = Beam {
         section: Some(w.tube),
@@ -1405,21 +1405,21 @@ fn a_frame_is_drawn_and_changed() {
     });
     assert_eq!(
         e,
-        "Beam 4 of frame 'Rack': the direction of its section points along the beam. Give one \
+        "Beam 4 of beams 'Rack': the direction of its section points along the beam. Give one \
          across it."
     );
     let out = w.ok(Command::MoveBeamPoints {
         frame,
         points: vec![point(5, 0.0, 250.0, 300.0)],
     });
-    assert_eq!(out.description, "Move 1 point of frame 'Rack'");
+    assert_eq!(out.description, "Move 1 point of beams 'Rack'");
     // What makes no frame.
     let e = w.no(Command::AddBeams {
         frame,
         points: vec![],
         beams: vec![beam(5, 1, 1)],
     });
-    assert!(e.contains("Beam 5 of frame 'Rack' has no length"), "{e}");
+    assert!(e.contains("Beam 5 of beams 'Rack' has no length"), "{e}");
     let e = w.no(Command::AddBeams {
         frame,
         points: vec![point(1, 9.0, 9.0, 9.0)],
@@ -1433,7 +1433,7 @@ fn a_frame_is_drawn_and_changed() {
         points: vec![point(6, 400.0, 20.0, 300.0), point(7, 400.0, 90.0, 300.0)],
         beams: vec![beam(5, 6, 7)],
     });
-    let line = "Points 3 and 6 of frame 'Rack' are at the same place, but the beams there are \
+    let line = "Points 3 and 6 of beams 'Rack' are at the same place, but the beams there are \
                 not joined. Let the beams end at the same point.";
     assert!(w.warnings().contains(&line.to_string()));
     let e = w.no(Command::AddFrame {
@@ -1443,7 +1443,7 @@ fn a_frame_is_drawn_and_changed() {
         source: None,
         studies: vec![],
     });
-    assert_eq!(e, "Give the frame a name.");
+    assert_eq!(e, "Give the beams a name.");
     w.ok(Command::AddFrame {
         name: "Empty".into(),
         points: vec![],
@@ -1454,7 +1454,7 @@ fn a_frame_is_drawn_and_changed() {
     assert!(
         w.warnings()
             .iter()
-            .any(|x| x.contains("'Empty' has no beams"))
+            .any(|x| x.contains("'Empty' have no lines"))
     );
 }
 
@@ -1488,12 +1488,12 @@ fn what_is_in_use_cannot_be_deleted() {
     let e = w.no(Command::Delete { id: frame.0 });
     assert_eq!(
         e,
-        "Frame 'Rack' is used by study 'Static'. Delete the study first."
+        "Beams 'Rack' are used by study 'Static'. Delete the study first."
     );
     let e = w.no(Command::Delete { id: w.tube.0 });
     assert_eq!(
         e,
-        "Cross-section 'Tube 20' is used by frame 'Rack'. Remove those uses first."
+        "Cross-section 'Tube 20' is used by beams 'Rack'. Remove those uses first."
     );
     let del = |b: &[u32], x: &[u32]| Command::DeleteBeams {
         frame,
@@ -1503,7 +1503,7 @@ fn what_is_in_use_cannot_be_deleted() {
     let e = w.no(del(&[], &[1]));
     assert_eq!(
         e,
-        "Point 1 of frame 'Rack' is an end of beam 1. Delete that beam too."
+        "Point 1 of beams 'Rack' is an end of beam 1. Delete that beam too."
     );
     assert_eq!(w.no(del(&[8], &[])), "There is no beam with id 8.");
     let load = w.ok(w.load("Push", beams(frame, &[1, 2]), force(-1.0)));
@@ -1511,13 +1511,13 @@ fn what_is_in_use_cannot_be_deleted() {
     let e = w.no(del(&[1], &[]));
     assert_eq!(
         e,
-        "Beam 1 of frame 'Rack' is used by load 'Push'. Remove that use first."
+        "Beam 1 of beams 'Rack' is used by load 'Push'. Remove that use first."
     );
     w.ok(Command::Delete {
         id: load.created[0],
     });
     let e = w.no(del(&[1], &[1]));
-    assert!(e.contains("Point 1 of frame 'Rack' is used by fixture 'Foot'"));
+    assert!(e.contains("Point 1 of beams 'Rack' is used by fixture 'Foot'"));
     // Out of the study it is still used by the fixture; a run says where that is.
     w.ok(Command::SetStudyFrames {
         study: w.study,
@@ -1529,7 +1529,7 @@ fn what_is_in_use_cannot_be_deleted() {
     assert_eq!(
         lines,
         [
-            "Fixture 'Foot' is on frame 'Rack', which is not in this study. Add the frame to \
+            "Fixture 'Foot' is on beams 'Rack', which is not in this study. Add the beams to \
              the study, or change, switch off or delete the fixture."
         ]
     );
@@ -1555,6 +1555,54 @@ fn what_is_in_use_cannot_be_deleted() {
     w.ok(Command::Delete { id: frame.0 });
     w.ok(Command::Delete { id: w.tube.0 });
     assert!(w.p().frames.is_empty() && w.p().cross_sections.is_empty());
+}
+
+#[test]
+fn delete_frame_takes_beams_out_of_their_studies_and_names_what_uses_them() {
+    let mut w = world();
+    let frame = w.rack();
+    w.bracket_shell();
+    let delete = Command::DeleteFrame { frame };
+    let load = w.ok(w.load("Push", beams(frame, &[1, 2]), force(-1.0)));
+    assert_eq!(
+        w.no(delete.clone()),
+        "Beams 'Rack' are used by load 'Push'. Remove those uses first."
+    );
+    w.ok(Command::Delete {
+        id: load.created[0],
+    });
+    let joint = w.ok(w.add_joint(points(frame, &[4]), on(w.a, &[TOP]), JointKind::Bonded));
+    let e = w.no(delete.clone());
+    assert!(e.contains("used by joint"), "{e}");
+    w.ok(Command::Delete {
+        id: joint.created[0],
+    });
+    // A joint that a search found goes with the beams.
+    w.ok(w.found(
+        vec![],
+        vec![sheet_joint(points(frame, &[1, 4]), on(w.a, &[TOP]))],
+    ));
+    let before = w.hash();
+    let out = w.ok(delete);
+    assert_eq!(out.description, "Delete beams 'Rack'");
+    assert!(w.p().frames.is_empty() && w.st().frames().is_empty());
+    assert!(w.st().assembly.joints.is_empty());
+    w.s.undo().unwrap();
+    assert_eq!(w.hash(), before);
+}
+
+#[test]
+fn delete_frame_is_refused_while_a_design_study_varies_its_section() {
+    use simplesim_core::cross_section::SectionSize;
+    let mut w = world();
+    let frame = w.rack();
+    let wall = DesignParameter::CrossSection {
+        cross_section: w.tube,
+        size: SectionSize::Wall,
+    };
+    w.sweep(wall, &[1.0, 2.0]);
+    let e = w.no(Command::DeleteFrame { frame });
+    assert!(e.contains("design study 'Sweep'"), "{e}");
 }
 
 #[test]
@@ -1974,7 +2022,7 @@ fn a_study_of_beams_only() {
     assert_eq!(w.st().items(), [StudyItem::Frame(frame)]);
     assert_eq!(
         cells::cell_summary(w.p(), w.study, CellKind::Geometry),
-        "1 frame"
+        "1 set of beams"
     );
     assert!(joints_current(w.p(), w.study));
     w.ok(w.fixture("Loose", points(frame, &[1]), FixtureKind::Fixed));
@@ -1987,7 +2035,7 @@ fn a_study_of_beams_only() {
     let lines = run_problems(w.p(), w.study);
     assert_eq!(
         lines,
-        ["Load 'Air' is on point 9 of frame 'Rack', where no beam ends."]
+        ["Load 'Air' is on point 9 of beams 'Rack', where no beam ends."]
     );
     // The study's material is the frame's.
     let before = w.hash();
@@ -2045,7 +2093,7 @@ fn a_part_or_frame_that_nothing_holds_is_named() {
     assert_eq!(
         lines,
         [
-            "The parts and frames 'Bracket' and 'Rack' are joined to each other but not held. \
+            "The parts and beams 'Bracket' and 'Rack' are joined to each other but not held. \
              Add a fixture, or join one of them to a part that is held."
         ]
     );
@@ -2096,7 +2144,7 @@ fn copied_and_linked_studies_take_their_frames_along() {
     assert_eq!(w.p().study(other).unwrap().frames(), [frame]);
     assert_eq!(
         cells::cell_summary(w.p(), other, CellKind::Geometry),
-        "1 part, 1 frame"
+        "1 part, 1 set of beams"
     );
     w.ok(loads);
     // The same part without the frame is other geometry.
@@ -2353,7 +2401,7 @@ fn a_joint_made_by_hand_keeps_its_beams_whatever_it_is_called() {
     let (_, own) = w.same_names();
     assert_eq!(
         w.no(delete_beams(frame, &[3], &[4])),
-        "Point 4 of frame 'Rack' is used by joint 'Same'. Remove that use first."
+        "Point 4 of beams 'Rack' is used by joint 'Same'. Remove that use first."
     );
     assert_eq!(w.joint_by_id(own).a, points(frame, &[4]));
 }
@@ -2541,7 +2589,7 @@ fn a_command_says_what_else_it_changed() {
     w.s.undo().unwrap();
 
     let frame = w.wire();
-    let one = "Beam 4 of frame 'Wire' no longer follows its line in the CAD file: it stays as \
+    let one = "Beam 4 of beams 'Wire' no longer follows its line in the CAD file: it stays as \
                it is when the file is replaced.";
     let moved = Command::MoveBeamPoints {
         frame,
@@ -2551,7 +2599,7 @@ fn a_command_says_what_else_it_changed() {
     assert_eq!(w.ok(moved).notes, none, "it is a drawn beam already");
     w.s.undo().unwrap();
     w.s.undo().unwrap();
-    let two = "Beams 2 and 3 of frame 'Wire' no longer follow their line in the CAD file: they \
+    let two = "Beams 2 and 3 of beams 'Wire' no longer follow their line in the CAD file: they \
                stay as they are when the file is replaced.";
     let turned = Command::UpdateBeams {
         frame,

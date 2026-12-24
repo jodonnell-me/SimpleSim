@@ -31,6 +31,7 @@ pub mod magnitude;
 pub mod mesh;
 pub mod mesh_adaptive;
 pub mod move_part;
+pub mod number_box;
 pub mod orthotropic;
 pub mod part_edges;
 pub mod picks;
@@ -42,6 +43,7 @@ pub mod shell;
 pub mod split_line;
 pub mod split_point;
 pub mod splits;
+pub mod unfinished;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -264,7 +266,7 @@ impl Editor {
         match self {
             Self::Fixture(e) if e.support == SupportType::Fixed => Some(&e.frame),
             Self::FixtureKind(e) if e.choice == FixtureChoice::Displacement => Some(&e.frame),
-            Self::Load(e) => Some(&e.frame),
+            Self::Load(e) if e.choice == LoadChoice::Force => Some(&e.frame),
             Self::LoadKind(e) if e.choice == LoadKindChoice::Torque => Some(&e.frame),
             _ => None,
         }
@@ -523,6 +525,10 @@ pub struct Setup {
     pub part_edges: part_edges::EdgeReader,
     /// The colour preview of the formula in an open Pressure or Force per area editor.
     pub preview: Option<preview::Cache>,
+    /// A copy of the unfinished drawing of beams that is open.
+    pub drawing: Option<Box<BeamEditor>>,
+    /// The "Keep the beams you are drawing?" question, while it is up.
+    pub asking: Option<unfinished::Asking>,
 }
 
 impl Setup {
@@ -535,10 +541,13 @@ impl Setup {
         self.suspended = None;
         self.split_delete = None;
         self.rename = None;
+        self.choose_bodies = None;
         self.idle_selection.clear();
         self.idle_part = None;
         self.selected_cs = None;
         self.preview = None;
+        self.drawing = None;
+        self.asking = None;
     }
 
     /// Discards the open editor (its picked faces are cleared on the next frame). Used
@@ -698,6 +707,10 @@ pub fn face_box(
     faces: &mut BTreeSet<FaceId>,
     ui: &mut Ui,
 ) {
+    // Beams have no faces.
+    if part.is_none() && !project.frames.is_empty() {
+        return;
+    }
     ui.add_space(6.0);
     ui.label(RichText::new("Faces").strong());
     if part.is_none() {
@@ -750,6 +763,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
     crate::import_window::show(app, ctx);
     crate::reimport::frame(app, ctx);
+    unfinished::check(app);
     // Hidden faces come back when the editor closes.
     if app.setup.editor.is_none() {
         app.view.hidden_faces.clear();
@@ -965,6 +979,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     if matches!(app.setup.editor, Some(Editor::Beams(_))) {
         beam::repaint(ctx);
     }
+    unfinished::remember(app);
     preview::update(app);
 }
 
@@ -1114,35 +1129,18 @@ fn solid_study(app: &SimpleSimApp) -> Option<&Study> {
 pub const BEAMS_NOT_IN_2D: &str =
     "Beams work in 3D studies only. Choose a 3D study, or start one with New study.";
 
-/// Opens the Beams editor on `frame`, or for new beams. A project without a study gets one
-/// first (its own undo step).
+/// Opens the Beams editor on `frame`, or for new beams. In a project without a study, OK
+/// makes one.
 pub fn open_beams(app: &mut SimpleSimApp, frame: Option<FrameId>) {
     if app.doc.active_study().is_some_and(|s| s.dimension.is_2d()) {
         app.status_note = BEAMS_NOT_IN_2D.into();
         return;
     }
-    if app.doc.active_study().is_none() {
-        let made = app.doc.apply(Command::NewStudy {
-            name: "Study 1".into(),
-            dimension: simplesim_core::Dimension::Solid3d,
-            part: None,
-            section: None,
-        });
-        match made {
-            Ok(outcome) => {
-                if let Some(id) = outcome.created.first() {
-                    app.doc.set_active_study(simplesim_core::StudyId(*id));
-                }
-            }
-            Err(e) => {
-                app.error = Some(e.to_string());
-                return;
-            }
-        }
-    }
-    let Some(study) = app.doc.active_study() else {
+    // These beams are being changed already: the drawing stays.
+    if frame.is_some() && matches!(&app.setup.editor, Some(Editor::Beams(e)) if e.frame == frame) {
         return;
-    };
+    }
+    let study = app.doc.active_study();
     let project = app.doc.project();
     let editor = match frame {
         Some(id) => BeamEditor::edit(project, study, id),
@@ -1152,11 +1150,22 @@ pub fn open_beams(app: &mut SimpleSimApp, frame: Option<FrameId>) {
         return;
     };
     // With nothing to see, look at the space round the origin.
-    if study.parts().is_empty() && study.frames().is_empty() {
+    if study.is_none_or(|s| s.parts().is_empty() && s.frames().is_empty()) {
         app.view.camera.fit(glam::Vec3::splat(100.0), 400.0, 1.4);
         app.view.fit_done();
     }
     show_editor(app, Editor::Beams(Box::new(editor)));
+}
+
+/// The toolbar's "Beams": pressing it again keeps the drawing that is open.
+fn beams_action(app: &mut SimpleSimApp) {
+    match (&app.setup.editor, app.setup.suspended.as_deref()) {
+        (Some(Editor::Beams(_)), _) => {
+            app.status_note = "You are drawing beams: OK or Cancel closes the editor.".into();
+        }
+        (Some(Editor::CrossSection(_)), Some(Editor::Beams(_))) => back_to_beams(app, None),
+        _ => open_beams(app, None),
+    }
 }
 
 /// Opens the editor of a cross-section (`None`: a new one).
@@ -1167,6 +1176,10 @@ pub fn open_cross_section(app: &mut SimpleSimApp, id: Option<simplesim_core::Cro
         None => Some(CrossSectionEditor::new(project)),
     };
     if let Some(editor) = editor {
+        // A drawing of beams waits behind it.
+        if matches!(app.setup.editor, Some(Editor::Beams(_))) {
+            app.setup.suspended = app.setup.editor.take().map(Box::new);
+        }
         show_editor(app, Editor::CrossSection(Box::new(editor)));
     }
 }
@@ -1305,7 +1318,7 @@ pub fn handle_action(app: &mut SimpleSimApp, action: Action) -> bool {
         Action::Mesh => open_mesh(app),
         Action::FaceGroup => open(app, |p, s| Editor::FaceGroup(FaceGroupEditor::new(p, s))),
         Action::Shell => shell::open_for_selection(app),
-        Action::Beams => open_beams(app, None),
+        Action::Beams => beams_action(app),
         _ => return false,
     }
     true
@@ -1516,6 +1529,11 @@ pub fn is_open(app: &SimpleSimApp) -> bool {
 /// Draws the open editor in place of the work tree. OK applies its commands through the
 /// document (one undo step); Cancel closes it without changes.
 pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
+    show_editor_panel(app, ui);
+    unfinished::remember(app);
+}
+
+fn show_editor_panel(app: &mut SimpleSimApp, ui: &mut Ui) {
     let Some(mut editor) = app.setup.editor.take() else {
         return;
     };
@@ -1571,7 +1589,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             None => app.setup.editor = Some(editor),
         },
         Click::Cancel if behind_section => back_to_beams(app, None),
-        Click::Cancel => splits::resume(app, None),
+        Click::Cancel => {
+            if matches!(editor, Editor::Beams(_)) {
+                app.setup.drawing = None;
+            }
+            splits::resume(app, None);
+        }
         Click::Ok => {
             let commands = editor.commands(app.doc.project(), app.doc.active_study());
             match commands {
@@ -1584,14 +1607,20 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
                         .is_some()
                         .then(|| (app.doc.project().clone(), commands.clone()));
                     let added = matches!(commands.as_slice(), [Command::AddFineModel { .. }]);
+                    let new_section =
+                        (commands.iter()).any(|c| matches!(c, Command::AddCrossSection { .. }));
                     match apply_commands(app, commands, &description) {
                         Ok(()) => {
                             if added {
                                 app.status_note
                                     .push_str(". Press Run beside it in the work tree");
                             }
+                            if matches!(editor, Editor::Beams(_)) {
+                                app.setup.drawing = None;
+                            }
                             if behind_section {
-                                let made = app.doc.project().cross_sections.last().map(|s| s.id);
+                                let last = app.doc.project().cross_sections.last();
+                                let made = last.filter(|_| new_section).map(|s| s.id);
                                 back_to_beams(app, made);
                             } else {
                                 splits::resume(app, applied);

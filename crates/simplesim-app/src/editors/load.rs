@@ -15,7 +15,7 @@ use simplesim_core::{
 };
 
 use super::face_group;
-use super::frame_picks::{FramePicks, NOT_WITH_FACES};
+use super::frame_picks::{FramePicks, NOT_WITH_FACES, OnBeams, without_part};
 use super::magnitude::{self, RangeNote};
 use super::part_edges;
 use super::{Click, HelpArea, Verdict, header, input_text, load_names, next_name, value_of};
@@ -225,7 +225,14 @@ impl LoadEditor {
             }
             target
         } else {
-            let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+            let takes = if self.choice == LoadChoice::Force {
+                OnBeams::BeamsOrPoints
+            } else {
+                OnBeams::Nothing
+            };
+            let part = self
+                .part
+                .ok_or_else(|| without_part(project, study, takes))?;
             if self.edges.is_empty() {
                 face_group::target_of(project, part, &self.faces, self.group)?
             } else {
@@ -486,8 +493,10 @@ pub fn draw(
             "Or click edges of the sheet",
         );
     }
-    super::frame_picks::hint(project, ui);
-    editor.frame.draw(project, ui);
+    if editor.choice == LoadChoice::Force {
+        super::frame_picks::hint(project, ui);
+        editor.frame.draw(project, ui);
+    }
     click
 }
 

@@ -14,7 +14,8 @@ use simplesim_core::{
     SurfacePosition,
 };
 
-use super::{Click, HelpArea, Verdict, face_label, header, input_text, value_of};
+use super::number_box::{self, Kept};
+use super::{Click, HelpArea, Verdict, face_label, header};
 use crate::app::SimpleSimApp;
 use crate::settings::UiMode;
 
@@ -58,6 +59,8 @@ pub struct ShellEditor {
     pub faces: BTreeSet<FaceId>,
     /// Typed thicknesses, in display units (empty or absent: the measured one).
     pub typed: BTreeMap<FaceId, String>,
+    /// The typed thicknesses the shell has now, as put in the boxes.
+    kept: BTreeMap<FaceId, Kept>,
     /// The value to give every face.
     pub all: String,
     /// Where the surface of a file lies in the sheet.
@@ -65,11 +68,6 @@ pub struct ShellEditor {
     /// The last measurement and the faces it was made for.
     pub measured: Option<(BTreeSet<FaceId>, Answer)>,
     job: Option<Job>,
-}
-
-fn thickness_text(units: DisplayUnits, mm: f64) -> String {
-    let v = units.to_display(Quantity::Length, mm);
-    input_text((v * 1e4).round() / 1e4)
 }
 
 impl ShellEditor {
@@ -85,6 +83,7 @@ impl ShellEditor {
             was_shell: shell.is_some(),
             faces: BTreeSet::new(),
             typed: BTreeMap::new(),
+            kept: BTreeMap::new(),
             all: String::new(),
             position: BTreeMap::new(),
             measured: None,
@@ -94,9 +93,9 @@ impl ShellEditor {
             for f in &shell.faces {
                 editor.faces.insert(f.face);
                 if let Some(t) = f.typed {
-                    editor
-                        .typed
-                        .insert(f.face, input_text(units.to_display(Quantity::Length, t)));
+                    let kept = Kept::new(units, t);
+                    editor.typed.insert(f.face, kept.text.clone());
+                    editor.kept.insert(f.face, kept);
                 }
                 if let Some(x) = f.position {
                     editor.position.insert(f.face, x);
@@ -226,13 +225,13 @@ impl ShellEditor {
             f.measured = measured.and_then(|m| m.thickness.get(&face).copied().flatten());
             let text = self.typed.get(&face).map_or("", |t| t.trim());
             if !text.is_empty() {
-                let v = value_of(text).filter(|v| *v > 0.0).ok_or_else(|| {
+                let mm = number_box::length_of(units, text, self.kept.get(&face));
+                f.typed = Some(mm.filter(|v| *v > 0.0).ok_or_else(|| {
                     format!(
                         "The thickness of face {} must be a number above zero.",
                         face.0
                     )
-                })?;
-                f.typed = Some(units.from_display(Quantity::Length, v));
+                })?);
             }
             if f.thickness().is_none() {
                 return Err(format!("Type the thickness of face {}.", face.0));
@@ -322,14 +321,12 @@ pub fn draw(
         for &face in &editor.faces {
             let kind = part.faces.iter().find(|f| f.id == face).map(|f| f.kind);
             ui.label(face_label(face, kind));
-            let hint = editor
-                .measured_of(face)
-                .map_or_else(|| "type it".to_owned(), |t| thickness_text(units, t));
-            ui.add(
-                egui::TextEdit::singleline(editor.typed.entry(face).or_default())
-                    .hint_text(hint)
-                    .desired_width(56.0),
+            let hint = editor.measured_of(face).map_or_else(
+                || "type it".to_owned(),
+                |t| number_box::length_text(units, t),
             );
+            let text = editor.typed.entry(face).or_default();
+            number_box::show(ui, text, &hint, 56.0);
             if ui.small_button("×").clicked() {
                 remove = Some(face);
             }
@@ -352,7 +349,7 @@ pub fn draw(
     if editor.faces.len() > 1 {
         ui.horizontal(|ui| {
             ui.label("All faces");
-            ui.add(egui::TextEdit::singleline(&mut editor.all).desired_width(56.0));
+            number_box::show(ui, &mut editor.all, "", 56.0);
             if ui.button("Set all").clicked() {
                 editor.give_all();
             }

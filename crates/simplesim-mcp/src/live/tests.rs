@@ -1290,7 +1290,7 @@ fn shells_and_beams_are_suggested_in_plain_english() {
         said,
         [
             "Add cross-section 'Bar': Rectangle",
-            "Add frame 'Rail': 2 points, 1 beam"
+            "Add beams 'Rail': 2 points, 1 beam"
         ]
     );
     assert_eq!(host.session.project(), &base);

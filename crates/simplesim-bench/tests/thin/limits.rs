@@ -1200,6 +1200,237 @@ BooleanFragments{ Surface{1,3}; Delete; }{}",
     assert!(frame(20.0).refused().contains("beam 2: only 1 times"));
 }
 
+/// One sentence for a whole part or frame, with the number of its sheets or members and the worst one; the
+/// numbers of all are in the results.
+#[test]
+fn one_sentence_for_many_sheets_or_beams() {
+    if !gmsh() {
+        return;
+    }
+    // A box of six plates, 60 mm wide and long.
+    let cube = |t: f64| {
+        let m = Model::new();
+        let p = m.surface(
+            "Box",
+            "Box(1) = {0,0,0, 60,60,60};\nDelete { Volume{1}; }",
+            t,
+        );
+        m.fix(m.edges(p, |x| x[2] < 1e-6), FixtureKind::Fixed);
+        m.force(
+            m.edges(p, |x| x[2] > 59.9 && x[0] > 59.9),
+            [0.0, 0.0, -10.0],
+        );
+        m
+    };
+    let r = cube(10.0).run();
+    let (warned, small) = limits_of(&r);
+    println!("{warned:?}");
+    assert_eq!((warned.len(), small.len()), (1, 0));
+    assert!(
+        warned[0]
+            .starts_with("Part 'Box': 6 sheets are less than 10 times as long as they are thick.")
+    );
+    assert!(warned[0].contains("only 6 times (60 mm against 10 mm)"));
+    assert_eq!(thin(&r).slenderness.len(), 6);
+    let why = cube(21.0).refused();
+    println!("{why}");
+    assert_eq!(why.matches("Part 'Box'").count(), 1);
+    assert!(why.contains("6 sheets are less than 3 times") && why.contains("as a solid"));
+    // A star of five short beams.
+    let m = Model::new();
+    let s = m.section("Bar", SectionShape::RoundBar { diameter: 20.0 });
+    let mut at = vec![[0.0; 3]];
+    at.extend((0..5).map(|i| {
+        let (s, c) = (72.0 * f64::from(i)).to_radians().sin_cos();
+        [100.0 * c, 100.0 * s, 0.0]
+    }));
+    let f = m.frame("Star", &at, (1..=5).map(|i| beam(i, 1, i + 1, s)).collect());
+    m.fix(points(f, &[2]), FixtureKind::Fixed);
+    m.force(points(f, &[4]), [0.0, 0.0, 10.0]);
+    let (warned, _) = limits_of(&m.run());
+    println!("{warned:?}");
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with("Frame 'Star': 5 members are less than 10 times"));
+}
+
+/// A long profile with short thick sides has a warning although it is long: against solids it moves 12 % (an
+/// angle) and 39 % (a T) too much when one side is pushed (docs/BENCHMARKS.md, section 19). A small lip, a
+/// flat narrow strip and a stiffening rib have none.
+#[test]
+fn a_long_profile_with_short_sides() {
+    if !gmsh() {
+        return;
+    }
+    // Sheets along x, as lines in (y, z), folded or joined where they touch.
+    let profile = |lines: &[[f64; 4]], l: f64, t: f64| {
+        let mut script = String::new();
+        for (i, [y, z, v, w]) in lines.iter().enumerate() {
+            let k = 10 * (i + 1);
+            script += &format!(
+                "Point({k}) = {{0,{y},{z}}}; Point({}) = {{0,{v},{w}}}; Line({k}) = {{{k},{}}};
+Extrude {{{l},0,0}} {{ Curve{{{k}}}; }}\n",
+                k + 1,
+                k + 1
+            );
+        }
+        script += "BooleanFragments{ Surface{:}; Delete; }{}";
+        let m = Model::new();
+        let p = m.surface("Profile", &script, t);
+        m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0] > l - 1e-6), [0.0, 0.0, -10.0]);
+        limits_of(&m.run())
+    };
+    let angle = [[0.0, 0.0, 30.0, 0.0], [0.0, 0.0, 0.0, 30.0]];
+    let tee = [angle[0], angle[1], [-30.0, 0.0, 0.0, 0.0]];
+    for (lines, count) in [(&angle[..], 2), (&tee[..], 3)] {
+        let (warned, _) = profile(lines, 120.0, 10.0);
+        println!("{warned:?}");
+        assert_eq!(warned.len(), 1);
+        assert!(warned[0].starts_with(&format!(
+            "Part 'Profile': {count} sheets are less than 10 times as long or wide as they are thick."
+        )));
+        assert!(warned[0].contains("only 3 times (30 mm against 10 mm)"));
+        // Thin enough.
+        assert_eq!(profile(lines, 120.0, 3.0), (vec![], vec![]));
+    }
+    // A plate with a rib, a channel with a small lip, and a flat strip in two pieces.
+    let rib = [
+        [-50.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 50.0, 0.0],
+        [0.0, 0.0, 0.0, 25.0],
+    ];
+    assert_eq!(profile(&rib, 300.0, 4.0), (vec![], vec![]));
+    let lip = [[0.0, 0.0, 100.0, 0.0], [100.0, 0.0, 100.0, 8.0]];
+    assert_eq!(profile(&lip, 300.0, 4.0), (vec![], vec![]));
+    let strip = [[0.0, 0.0, 6.0, 0.0], [6.0, 0.0, 12.0, 0.0]];
+    assert_eq!(profile(&strip, 300.0, 4.0), (vec![], vec![]));
+}
+
+/// Beams that go on in a line or a smooth curve are one member, also with another cross-section: shafts with
+/// steps and curves of short beams run without a warning. The movements are those of solids (Tet10,
+/// elements of 5 mm; 4 mm for the curve), within 2.5 %.
+#[test]
+fn a_row_of_short_beams_is_one_member() {
+    if !gmsh() {
+        return;
+    }
+    let row = |at: &[Point], sizes: &[f64], load: Point| {
+        let m = Model::new();
+        let last = at.len() as u32;
+        let sections: Vec<CrossSectionId> = (sizes.iter().enumerate())
+            .map(|(i, d)| m.section(&format!("D{i}"), SectionShape::RoundBar { diameter: *d }))
+            .collect();
+        let beams = (1..last)
+            .map(|i| beam(i, i, i + 1, sections[(i as usize - 1) % sections.len()]))
+            .collect();
+        let f = m.frame("Shaft", at, beams);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[last]), load);
+        m
+    };
+    let line = |lengths: &[f64]| -> Vec<Point> {
+        let mut x = 0.0;
+        let mut out = vec![[0.0; 3]];
+        for l in lengths {
+            x += l;
+            out.push([x, 0.0, 0.0]);
+        }
+        out
+    };
+    let up = [0.0, 0.0, 100.0];
+    for (lengths, sizes, solid) in [
+        (vec![40.0, 300.0, 40.0], vec![20.0, 30.0, 20.0], 0.484759),
+        (vec![50.0; 6], vec![20.0, 25.0], 0.432434),
+    ] {
+        let r = row(&line(&lengths), &sizes, up).run();
+        assert_eq!(limits_of(&r), (vec![], vec![]));
+        let end = r.displacement[node_at(&r, lengths.len() as u32 + 1)][2];
+        near("a shaft with steps", end, solid, 2.5);
+    }
+    // 16 beams round 270° of R = 100 mm: 17° from one to the next.
+    let arc = |radius: f64, count: usize, degrees: f64| -> Vec<Point> {
+        (0..=count)
+            .map(|i| {
+                let (s, c) = (degrees * i as f64 / count as f64).to_radians().sin_cos();
+                [radius * c, radius * s, 0.0]
+            })
+            .collect()
+    };
+    for (radius, count, degrees) in [(100.0, 16, 270.0), (60.0, 8, 180.0)] {
+        let r = row(&arc(radius, count, degrees), &[10.0], [0.0, 10.0, 10.0]).run();
+        assert_eq!(limits_of(&r), (vec![], vec![]));
+    }
+    // Short and high as a whole: a warning, and below 3 a stop.
+    let (warned, _) = limits_of(&row(&line(&[40.0, 100.0, 40.0]), &[20.0, 30.0], up).run());
+    println!("{warned:?}");
+    assert!(warned[0].contains("The worst is beam 2: only 6 times (180 mm against 30 mm)"));
+    let why = row(&line(&[20.0, 30.0]), &[20.0], up).refused();
+    assert!(why.contains("only 2.5 times as long"), "{why}");
+    // Collars as short as this carry little of the bending: against a solid 17 % too stiff.
+    let why = row(&line(&[20.0; 10]), &[20.0, 40.0], up).refused();
+    println!("{why}");
+    assert!(
+        why.contains("only 0.5 times as long as the cross-section is high (20 mm against 40 mm)")
+    );
+    // At a true corner a member ends.
+    let corner = [[0.0; 3], [0.0, 0.0, 200.0], [50.0, 0.0, 200.0]];
+    assert!(
+        row(&corner, &[20.0], up)
+            .refused()
+            .contains("beam 2: only 2.5 times")
+    );
+}
+
+/// Only a moment that one member hands to another one bends the walls: a cantilever of a thin tube with side
+/// arms that nothing loads moves as it does without them, and has no note.
+#[test]
+fn a_member_that_goes_straight_on_has_no_soft_corner() {
+    let tube = SectionShape::RoundTube {
+        diameter: 20.0,
+        wall: 1.0,
+    };
+    let run = |arms: &[f64], pushed: bool| {
+        let m = Model::new();
+        let c = m.section("Tube", tube);
+        let mut at = vec![[0.0; 3]];
+        at.extend(arms.iter().map(|x| [*x, 0.0, 0.0]));
+        at.push([400.0, 0.0, 0.0]);
+        let end = at.len() as u32;
+        let mut beams: Vec<Beam> = (1..end).map(|i| beam(i, i, i + 1, c)).collect();
+        for (i, x) in arms.iter().enumerate() {
+            at.push([*x, 80.0, 0.0]);
+            beams.push(beam(end + i as u32, i as u32 + 2, at.len() as u32, c));
+        }
+        let f = m.frame("Frame", &at, beams);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[end]), [0.0, 100.0, 0.0]);
+        if pushed {
+            m.force(points(f, &[end + 1]), [200.0, 0.0, 0.0]);
+        }
+        let r = m.run();
+        (
+            r.displacement[node_at(&r, end)][1],
+            thin(&r).soft_corners.clone(),
+        )
+    };
+    for arms in [
+        &[][..],
+        &[200.0],
+        &[40.0],
+        &[70.0, 140.0, 210.0, 280.0, 350.0],
+    ] {
+        let (moved, soft) = run(arms, false);
+        near("the end of the tube", moved, 3.7776, 0.01);
+        assert!(soft.is_empty(), "{soft:?}");
+    }
+    // With a load on the arm it hands a moment to the wall of the tube, for which there is no number.
+    let soft = run(&[200.0], true).1;
+    println!("{soft:?}");
+    assert_eq!(soft[0].without_number, [BeamPointId(2)]);
+    assert_eq!(soft[0].share, 0.0);
+    assert!(soft[0].text.contains("no number") && soft[0].in_simple_mode());
+}
+
 /// Two members of a thin tube at a right angle: the note tells about how much more the solid moves. The
 /// movements of the solids are from `table_frame_corners`: 200 mm long, 100 N, the softer kind of corner.
 #[test]
@@ -1260,6 +1491,100 @@ fn soft_corners() {
         SectionShape::RoundBar { diameter: HIGH },
     ] {
         assert!(run(shape, y).1.is_empty());
+    }
+}
+
+/// Corners at other angles, and joints that have no number. The movements of the solids are from
+/// `limits_solids::table_angles` and `table_joints` with the finest mesh: 200 mm from the corner to the held
+/// end and to the load, for a T 150 mm of the member that stands on the middle of another one, 100 N.
+#[test]
+fn soft_corners_at_other_angles_and_joints() {
+    let round = |diameter, wall| SectionShape::RoundTube { diameter, wall };
+    let square = |side, wall| SectionShape::RectangularTube {
+        height: side,
+        width: side,
+        wall,
+    };
+    let bent = |shape, turn: f64, out: bool| {
+        let m = Model::new();
+        let c = m.section("Tube", shape);
+        let (s, c_) = turn.to_radians().sin_cos();
+        let at = [[-200.0, 0.0, 0.0], [0.0; 3], [200.0 * c_, 200.0 * s, 0.0]];
+        let f = m.frame("Frame", &at, vec![beam(1, 1, 2, c), beam(2, 2, 3, c)]);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        let way = if out { [0.0, 0.0, 1.0] } else { [-s, c_, 0.0] };
+        m.force(points(f, &[3]), way.map(|v| 100.0 * v));
+        let r = m.run();
+        let u = r.displacement[node_at(&r, 3)];
+        let moved: f64 = u.iter().zip(way).map(|(a, b)| a * b).sum();
+        (moved, thin(&r).soft_corners.first().cloned())
+    };
+    for (shape, turn, out, solid) in [
+        (round(20.0, 1.0), 20.0, false, 3.73219),
+        (round(20.0, 1.0), 45.0, false, 3.51425),
+        (round(20.0, 1.0), 45.0, true, 3.93072),
+        (round(20.0, 1.0), 110.0, false, 2.07484),
+        (round(20.0, 1.0), 110.0, true, 2.68759),
+        (round(20.0, 2.0), 20.0, false, 2.12875),
+        (round(20.0, 2.0), 45.0, false, 1.88473),
+        (round(20.0, 2.0), 45.0, true, 2.13435),
+        (round(20.0, 2.0), 110.0, false, 0.96004),
+        (square(20.0, 1.0), 45.0, false, 1.94041),
+        (square(20.0, 1.0), 45.0, true, 2.64235),
+        (square(20.0, 2.0), 45.0, false, 1.10297),
+        (square(20.0, 2.0), 110.0, false, 0.53433),
+    ] {
+        let (moved, soft) = bent(shape, turn, out);
+        let (told, real) = (soft.as_ref().map_or(0.0, |s| s.share), solid / moved - 1.0);
+        println!(
+            "{shape:?}, {turn}°: told {:.1} %, solid {:.1} %",
+            100.0 * told,
+            100.0 * real
+        );
+        // Below 5 % nothing is told.
+        let real = if told == 0.0 { real - 0.05 } else { real };
+        assert!(told > 0.0 && (told - real).abs() < 0.03 + 0.25 * real || real < 0.01);
+        assert!(soft.is_none_or(|s| s.without_number.is_empty()));
+    }
+    // The way turns back: no number, and a word only where it matters. The solid moves 36 and 4.6 % more.
+    let (_, soft) = bent(round(20.0, 1.0), 135.0, false);
+    let soft = soft.unwrap();
+    assert_eq!(
+        (soft.share, &soft.without_number[..]),
+        (0.0, &[BeamPointId(2)][..])
+    );
+    assert_eq!(bent(round(20.0, 4.0), 135.0, false).1, None);
+    // T joints: how much more the solid moves (%), for a load along the member below and across both.
+    let bar = SectionShape::RoundBar { diameter: 12.0 };
+    for (below, on, along, across) in [
+        (round(20.0, 2.0), round(20.0, 2.0), 24.5, 10.2),
+        (round(20.0, 1.0), round(20.0, 1.0), 71.3, 33.5),
+        (round(40.0, 2.0), round(20.0, 2.0), 48.8, 144.1),
+        (round(40.0, 2.0), bar, 14.5, 65.1),
+        (round(60.0, 2.0), round(20.0, 2.0), 57.6, 222.7),
+        (square(40.0, 2.0), square(20.0, 2.0), 273.7, 189.1),
+        (round(20.0, 4.0), round(20.0, 4.0), 0.5, 0.3),
+        (round(40.0, 8.0), round(20.0, 2.0), -22.5, -18.0),
+    ] {
+        for (load, real) in [([100.0, 0.0, 0.0], along), ([0.0, 0.0, 100.0], across)] {
+            let m = Model::new();
+            let (a, b) = (m.section("Below", below), m.section("On", on));
+            let at = [
+                [-200.0, 0.0, 0.0],
+                [0.0; 3],
+                [200.0, 0.0, 0.0],
+                [0.0, 150.0, 0.0],
+            ];
+            let beams = vec![beam(1, 1, 2, a), beam(2, 2, 3, a), beam(3, 2, 4, b)];
+            let f = m.frame("Frame", &at, beams);
+            m.fix(points(f, &[1, 3]), FixtureKind::Fixed);
+            m.force(points(f, &[4]), load);
+            let r = m.run();
+            let soft = thin(&r).soft_corners.first();
+            println!("{on:?} on {below:?}, {load:?}: solid {real} %, {soft:?}");
+            assert_eq!(soft.is_some(), real > 5.0);
+            assert!(soft.is_none_or(|s| s.share == 0.0 && s.text.contains("no number")));
+        }
     }
 }
 
@@ -1436,4 +1761,54 @@ fn at_the_limits_against_solids() {
         let off = beam_against_solid(bar, ratio, up);
         assert!(off[0].abs() < moves && off[1].abs() < stress, "{off:?}");
     }
+}
+
+/// Which edges of a curved sheet get the note on the mesh: those that are round, held by a fixture on the face
+/// beside them or by a joint too, but not the straight long sides of half a tube, where nothing bends
+/// within a short distance.
+#[test]
+fn which_edges_of_curved_sheets_need_a_fine_mesh() {
+    if !gmsh() {
+        return;
+    }
+    let told = |m: &Model| {
+        m.size(20.0);
+        let notes = m.run().mesh.notes.clone();
+        notes.iter().any(|n| n.contains("a curved sheet is held"))
+    };
+    let half = Model::new();
+    let p = half.surface(
+        "Half",
+        "Circle(1) = {0,0,0, 50, 0, Pi};\nExtrude {0,0,200} { Curve{1}; }",
+        1.0,
+    );
+    half.fix(half.edges(p, |x| x[1].abs() < 1e-6), FixtureKind::Fixed);
+    half.pressure(half.faces(p, |_| true), 0.01);
+    assert!(!told(&half));
+    // Two faces above each other; the lower one is held.
+    let tube = Model::new();
+    let p = tube.surface(
+        "Tube",
+        "Circle(1) = {0,0,0, 50};\nExtrude {0,0,40} { Curve{1}; }\nCircle(20) = {0,0,40, 50};
+Extrude {0,0,160} { Curve{20}; }\nBooleanFragments{ Surface{:}; Delete; }{}",
+        1.0,
+    );
+    tube.fix(tube.faces(p, |f| f.centroid.z < 30.0), FixtureKind::Fixed);
+    tube.pressure(tube.faces(p, |_| true), 0.1);
+    assert!(told(&tube));
+    // On a thick plate, by a joint.
+    let foot = Model::new();
+    let p = foot.surface(
+        "Tube",
+        "Circle(1) = {0,0,0, 50};\nExtrude {0,0,200} { Curve{1}; }",
+        1.0,
+    );
+    let plate = foot.solid("Plate", "Cylinder(1) = {0,0,-20, 0,0,20, 70};");
+    foot.fix(
+        foot.faces(plate, |f| f.centroid.z < -19.9),
+        FixtureKind::Fixed,
+    );
+    foot.pressure(foot.faces(p, |_| true), 0.1);
+    assert_eq!(foot.joints().len(), 1);
+    assert!(told(&foot));
 }

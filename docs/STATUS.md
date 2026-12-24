@@ -142,6 +142,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-24 | Owner (0.9.6): pressure on a curved sheet acts on the drawn surface, also when that is the middle of the wall (stress about 8 % too high for a tube of 10 times its wall with pressure inside, 4 % at 20). |
 | 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |
 | 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
 | 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |

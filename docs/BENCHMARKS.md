@@ -811,7 +811,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    With pressure outside nothing changes, as the highest stress is at the inside. The tube drawn as the middle of
    its wall reads too high now: its load is the pressure times the area of the drawn face, which is
    larger than the inside of the wall (by 11 % at 10). Before, that error and the missing stress nearly
-   cancelled.
+   cancelled. The owner decided on 2026-12-24 to keep the load on the drawn surface: it is easy to check by
+   hand, and the error is on the safe side.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the

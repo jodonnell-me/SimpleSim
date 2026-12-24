@@ -258,7 +258,7 @@ fn compare_shows_what_the_main_view_shows_for_every_plot() {
             &mut doc,
             Command::AddCrossSection {
                 name: section.name.clone(),
-                shape: section.shape.clone(),
+                shape: section.shape,
             },
         );
     }

@@ -50,7 +50,7 @@
 //! round section (G. R. Cowper, J. Appl. Mech. 33 (1966) 335–340 — to be checked).
 
 use crate::coupling::cross;
-use crate::patches::{Axes, Patch, Shape, axes_along, ring_share};
+use crate::patches::{Axes, Patch, Shape, axes_along, ring_share, round_share};
 use crate::rigid::{Measure, Movements};
 use crate::solve::{Assembled, Factor, LinearSystem, SolveError, check_cancel};
 use crate::springs::Spring as Stiffness;
@@ -171,6 +171,8 @@ pub(crate) struct Connected<'a> {
     /// Bolts: "head" or "nut" and the share of its ring that is on the part, when clearly
     /// less than all of it.
     pub short_rings: Vec<(&'static str, f64)>,
+    /// Holes of a pin that are only a part of a circle: the number of the hole, and the share.
+    pub short_walls: Vec<(usize, f64)>,
     /// x: forces on the parts, one per movement held.
     x: Vec<f64>,
     q: Vec<f64>,
@@ -417,6 +419,7 @@ impl<'a> Connected<'a> {
             section: None,
             hole: None,
             short_rings: Vec::new(),
+            short_walls: Vec::new(),
             x: vec![0.0; movements.len()],
             q: vec![0.0; n],
             pull: 0.0,
@@ -494,11 +497,19 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
     let along = |x: Point| dot(sub(x, origin), d);
     // Every separate hole is a place of its own: a fork has two.
     let mut found: Vec<(f64, Hold)> = Vec::new();
+    let mut short_walls: Vec<(usize, f64)> = Vec::new();
+    let mut check_wall = |hole: usize, share: f64| {
+        if share < WHOLE_RING && short_walls.iter().all(|(h, _)| *h != hole) {
+            short_walls.push((hole, share));
+        }
+    };
     for (i, t) in p.holes.iter().enumerate() {
         if at.grips.on_sheet(project, t) {
             let hole = at.grips.hole(project, &c.name, t)?;
             let z = along(hole.middle);
             let point = add_scaled(origin, z, d);
+            let pieces = hole.around.iter().map(|p| p.as_slice());
+            check_wall(i, round_share(pieces, point, &axes));
             let on = at.grips.wall(&hole, point, &axes)?;
             found.push((z, at.hold_sheet(c, (i, t), on, point)?));
             continue;
@@ -520,6 +531,9 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
             let z = 0.5 * (lo + hi);
             let point = add_scaled(origin, z, d);
             let own = &tris[from..to];
+            let pieces: Vec<[Point; 3]> = own.iter().map(|t| t.map(|n| tm.mesh.nodes[n])).collect();
+            let pieces = pieces.iter().map(|p| p.as_slice());
+            check_wall(i, round_share(pieces, point, &axes));
             let h = at.hold(c, (i, t), own, point, &axes, Shape::Wall)?;
             found.push((z, h));
             from = to;
@@ -568,6 +582,7 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
             add_between(&mut out.k, n, (i, &arm(&axes, w[0], w[1])), i + 1, &tip);
         }
     }
+    out.short_walls = short_walls;
     out.stations = stations;
     out.section = Some((area, material.and_then(|m| m.yield_strength)));
     let largest = (p.holes.iter())
@@ -611,7 +626,8 @@ fn seat(
         .collect()
 }
 
-/// A ring under a head or nut with less than this share of its area on the part is reported.
+/// A ring under a head or nut with less than this share of its area on the part is reported, and a hole
+/// of a pin that goes less far round.
 /// A whole one is measured within about half a percent ([`ring_share`]).
 const WHOLE_RING: f64 = 0.95;
 

@@ -381,6 +381,7 @@ pub(crate) fn report(
     out.coarse_edges = limits.coarse_edges;
     out.slenderness.clone_from(&limits.slenderness);
     out.notes.extend(thin.side_by_side.iter().cloned());
+    out.notes.extend(thin.folds_too_near(project));
     out.notes
         .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
     out.notes.extend(limits.notes.iter().cloned());

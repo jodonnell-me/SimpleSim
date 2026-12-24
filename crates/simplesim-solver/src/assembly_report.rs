@@ -268,8 +268,14 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
                     sheets_at(mesh, nodes.into_iter()),
                 )
             }
-            _ => (elements_at(mesh, c.nodes()), sheets_at(mesh, c.nodes())),
+            // A spring pulls on the picked face evenly, like a load, and a load marks nothing. In
+            // a sheet the elements below the face are all there is, so marking them would hide the
+            // stress of the whole sheet.
+            _ => (elements_at(mesh, c.nodes()), Vec::new()),
         };
+        if elements.is_empty() && shells.is_empty() {
+            continue;
+        }
         out.push(UnreliableArea {
             cause: AreaCause::Connector(c.connector.id),
             elements,
@@ -638,7 +644,20 @@ fn notes(
                  not right."
             )),
             ConnectorKind::Spring(_) => {}
-            ConnectorKind::Pin(_) => fasteners = true,
+            ConnectorKind::Pin(_) => {
+                fasteners = true;
+                let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
+                for (hole, share) in solved.iter().flat_map(|o| &o.short_walls) {
+                    out.push(format!(
+                        "Pin '{name}': hole {} is only {:.0} % of a full circle. The pin is joined to \
+                         that part of the wall, pushing and pulling, so it also holds where a real \
+                         pin would come out of the opening. The result is right only if the load \
+                         pushes the pin against the wall.",
+                        hole + 1,
+                        100.0 * share
+                    ));
+                }
+            }
             ConnectorKind::Bolt(b) => {
                 fasteners = true;
                 if let Tightening::Torque { .. } = b.tightening {

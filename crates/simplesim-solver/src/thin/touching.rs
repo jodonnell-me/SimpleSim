@@ -168,7 +168,7 @@ fn patches(thin: &Thin, of: &[usize]) -> Vec<Patch> {
     let mut out = Vec::new();
     for f in &mesh.shells.faces {
         for e in f.elements.clone() {
-            let Some(at) = mesh.shells.middle_of(e, &mesh.nodes) else {
+            let Some((at, _)) = thin.middle_of(e) else {
                 continue;
             };
             let own = piece(mesh.shells.tris[e][0]);

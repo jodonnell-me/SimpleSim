@@ -59,6 +59,8 @@ pub(crate) struct SheetHole {
     pub thickness: f64,
     /// Along the hole, square to the sheet, to either side.
     pub axis: Point,
+    /// The ends of the elements' edges along it.
+    pub around: Vec<[Point; 2]>,
     /// The elements along it and which of their edges.
     rim: Vec<(usize, usize)>,
 }
@@ -116,8 +118,8 @@ impl<'t> Grips<'t> {
     /// The middles of an element at its nodes, its unit normal in the middle and its thickness.
     fn element(&self, e: usize) -> Option<(Vec<Point>, Point, f64)> {
         let shells = &self.thin.mesh.shells;
-        let middles = shells.middle_of(e, &self.thin.mesh.nodes)?;
-        let sum = (shells.normals_of(e).iter()).fold([0.0; 3], |s, n| add_scaled(s, 1.0, *n));
+        let (middles, normals) = self.thin.middle_of(e)?;
+        let sum = (normals.iter()).fold([0.0; 3], |s, n| add_scaled(s, 1.0, *n));
         let normal = crate::surface::unit(sum)?;
         Some((middles, normal, shells.face_of(e)?.thickness))
     }
@@ -136,7 +138,7 @@ impl<'t> Grips<'t> {
             .collect();
         let pieces = self.thin.on_edges(name, &keys)?.concat();
         let mut found: Option<(Point, f64)> = None;
-        let mut rim = Vec::new();
+        let (mut rim, mut around) = (Vec::new(), Vec::new());
         for (e, k, _) in pieces {
             let missing = || SolveError::Numerical("a shell element is on no face.".into());
             let (x, n, t) = self.element(e).ok_or_else(missing)?;
@@ -170,12 +172,14 @@ impl<'t> Grips<'t> {
                 }
             }
             rim.push((e, k));
+            around.push([a, b]);
         }
         let (middle, thickness) = found.ok_or_else(|| SolveError::EmptyTarget(name.into()))?;
         Ok(SheetHole {
             middle,
             thickness,
             axis,
+            around,
             rim,
         })
     }

@@ -615,6 +615,140 @@ fn a_head_that_hangs_over_the_edge_of_a_sheet() {
     );
 }
 
+/// A spring pulls on the picked face evenly. So the stress of a sheet on a spring is that of the same sheet
+/// with that force as a load, everywhere, and nothing of it is marked as not reliable.
+#[test]
+fn a_spring_hides_no_stress() {
+    if !gmsh() {
+        return;
+    }
+    let plate = |with: &dyn Fn(&Model, PartId)| -> Model {
+        let m = Model::new();
+        let p = m.surface(
+            "Plate",
+            &strip(1, [0.0; 3], [200.0, 100.0], &[[100.0, 50.0]]),
+            2.0,
+        );
+        m.fix(m.edges(p, |x| x[0] < 0.1), FixtureKind::Fixed);
+        m.force(m.edges(p, |x| x[0] > 199.9), [1000.0, 0.0, 10.0]);
+        with(&m, p);
+        m.size(10.0);
+        m
+    };
+    let on_spring = plate(&|m, p| {
+        connect(
+            m,
+            ConnectorKind::Spring(Spring {
+                a: m.faces(p, |_| true),
+                b: None,
+                stiffness: 5.0,
+                sideways_stiffness: 0.0,
+                turning_stiffness: 0.0,
+                start_force: 0.0,
+                direction: Some(vec3([0.0, 0.0, 1.0])),
+            }),
+        );
+    });
+    let r = run_apart(&on_spring);
+    let a = assembly(&r);
+    let end = a.connectors[0].ends[0].force;
+    assert!(end[2] < -1.0, "{end:?}");
+    let loaded = plate(&|m, p| {
+        m.force(m.faces(p, |_| true), end);
+    })
+    .run();
+    let top = r.von_mises.iter().copied().fold(0.0, f64::max);
+    for (x, y) in r.von_mises.iter().zip(&loaded.von_mises) {
+        assert!((x - y).abs() < 1e-5 * top, "{x} {y}");
+    }
+    assert!(a.unreliable.is_empty(), "{:?}", a.unreliable);
+    let elsewhere = a.highest_stress_elsewhere.unwrap();
+    assert_eq!(elsewhere.value, top);
+}
+
+/// A pin in a part of a circle works as in solids, and both say so.
+#[test]
+fn a_pin_in_a_part_of_a_circle() {
+    if !gmsh() {
+        return;
+    }
+    for (cut, share) in [
+        (None, None),
+        (Some(20.0), Some("50 %")),
+        (Some(80.0), Some("25 %")),
+    ] {
+        for solid in [false, true] {
+            let m = Model::new();
+            // The pin at the middle, in the middle of a long side, or at a corner.
+            let at = match cut {
+                None => [0.0, 0.0],
+                Some(x) if x < 50.0 => [0.0, 20.0],
+                Some(x) => [x, 20.0],
+            };
+            let part = |name: &str, [x, y, w, h]: [f64; 4], z: f64| -> PartId {
+                let [cx, cy] = at;
+                if solid {
+                    let z = z - 1.5;
+                    let s = format!(
+                        "Box(1) = {{{x},{y},{z}, {w},{h},3}};\nCylinder(2) = {{{cx},{cy},{z}, 0,0,3, 4.5}};
+BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"
+                    );
+                    m.solid(name, &s)
+                } else {
+                    let s = format!(
+                        "Rectangle(1) = {{{x},{y},{z}, {w},{h}, 0}};\nDisk(2) = {{{cx},{cy},{z}, 4.5}};
+BooleanDifference{{ Surface{{1}}; Delete; }}{{ Surface{{2}}; Delete; }}"
+                    );
+                    m.surface(name, &s, 3.0)
+                }
+            };
+            let low = part("Low", [-80.0, -30.0, 180.0, 60.0], 0.0);
+            let up = part("Up", [-20.0, -20.0, 100.0, 40.0], 3.0);
+            all_joints(&m, JointKind::NotJoined);
+            let hole = |p: PartId, z: f64| match solid {
+                true => m.faces(p, |f| f.kind == FaceKind::Cylinder),
+                false => ring(&m, p, [at[0], at[1], z], 4.5),
+            };
+            let kind = Pin {
+                hold_turning: true,
+                ..pin(vec![hole(low, 0.0), hole(up, 3.0)], steel(&m))
+            };
+            connect(&m, ConnectorKind::Pin(kind));
+            let side = |p: PartId, on: &dyn Fn(Point) -> bool| match solid {
+                true => m.faces(p, |f| on(f.centroid.to_array())),
+                false => m.edges(p, on),
+            };
+            m.fix(side(low, &|x| x[0] < -79.9), FixtureKind::Fixed);
+            let end = |x: Point| match cut {
+                Some(_) => x[1] < -19.9,
+                None => x[0] > 79.9,
+            };
+            m.force(side(up, &end), [100.0, 30.0, 0.0]);
+            m.size(4.0);
+            let r = run_apart(&m);
+            let c = &assembly(&r).connectors[0];
+            println!(
+                "{cut:?} solid {solid}: shear {:?}, bending {:?}",
+                c.shear(),
+                c.bending()
+            );
+            near("shear", c.shear().unwrap(), 100.0_f64.hypot(30.0), 1e-3);
+            let told = |n: &&String| n.contains("of a full circle");
+            let notes: Vec<&String> = assembly(&r).notes.iter().filter(told).collect();
+            match share {
+                None => assert!(notes.is_empty(), "{notes:?}"),
+                Some(share) => {
+                    assert_eq!(notes.len(), 1, "{notes:?}");
+                    assert!(
+                        notes[0].contains(&format!("hole 2 is only {share}")),
+                        "{notes:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Two holes on one bolt or pin may be a little off one line. On thin sheets that is a large angle
 /// between their middles, but the bolt stays square to the sheets and carries the same.
 #[test]

@@ -10,6 +10,7 @@ mod adaptive;
 mod connectors;
 mod design;
 mod estimate;
+mod folds;
 mod foot;
 mod frames;
 mod holes;

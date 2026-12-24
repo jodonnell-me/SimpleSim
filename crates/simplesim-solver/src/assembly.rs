@@ -977,7 +977,7 @@ pub(crate) fn solve<'a>(
         }
     }
     // For the error estimate; without it the results are as good.
-    let mut inside = Ok(Stresses::default());
+    let mut inside = Ok(Stresses::of(&thin));
     thin.forces(
         &u,
         &thin.below,

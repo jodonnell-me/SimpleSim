@@ -59,6 +59,8 @@ pub(crate) struct SheetHole {
     pub thickness: f64,
     /// Along the hole, square to the sheet, to either side.
     pub axis: Point,
+    /// The ends of the elements' edges along it.
+    pub around: Vec<[Point; 2]>,
     /// The elements along it and which of their edges.
     rim: Vec<(usize, usize)>,
 }
@@ -136,7 +138,7 @@ impl<'t> Grips<'t> {
             .collect();
         let pieces = self.thin.on_edges(name, &keys)?.concat();
         let mut found: Option<(Point, f64)> = None;
-        let mut rim = Vec::new();
+        let (mut rim, mut around) = (Vec::new(), Vec::new());
         for (e, k, _) in pieces {
             let missing = || SolveError::Numerical("a shell element is on no face.".into());
             let (x, n, t) = self.element(e).ok_or_else(missing)?;
@@ -170,12 +172,14 @@ impl<'t> Grips<'t> {
                 }
             }
             rim.push((e, k));
+            around.push([a, b]);
         }
         let (middle, thickness) = found.ok_or_else(|| SolveError::EmptyTarget(name.into()))?;
         Ok(SheetHole {
             middle,
             thickness,
             axis,
+            around,
             rim,
         })
     }

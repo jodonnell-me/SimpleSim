@@ -1055,7 +1055,10 @@ section wins.
 - **Sheet joints:** edges and faces that touch in the CAD part are joined automatically although their
   middle surfaces do not touch. The calculation keeps the real distance. Each joint is in the work
   tree and can be switched off.
-- **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice.
+- **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice, but not together
+  with adaptive meshing: "Adaptive meshing needs high-quality shell elements. Turn adaptive meshing off first
+  to use draft elements." With draft shells the estimated error says "with draft shell elements the real
+  error can be 2 times as large or more".
 - **Held edges of thin curved sheets** (owner decision 2026-12-23): the automatic mesh becomes finer
   there, because such a sheet bends in a narrow band; the run takes longer.
 

@@ -1336,8 +1336,16 @@ pub(crate) fn solve<'a>(
         support_own,
         checks,
     };
-    let thin = (!thin.is_empty())
-        .then(|| thin::report(project, study, &thin, &sheets, &limits, &u, &mut fields));
+    let thin = (!thin.is_empty()).then(|| {
+        // What the joints along beams need at the nodes.
+        let mut along = vec![0.0; u.len()];
+        let ties = sheet_joints.iter().map(|j| &j.tie);
+        for tie in ties.filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
+            tie.forces(&thin, &u, &thin.below, &mut along);
+        }
+        let solved = [u.as_slice(), along.as_slice()];
+        thin::report(project, study, &thin, &sheets, &limits, solved, &mut fields)
+    });
     Ok(Solved {
         fields,
         joints,

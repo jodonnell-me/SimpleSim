@@ -783,6 +783,22 @@ Line(2) = {3,4};",
             .any(|n| n.starts_with("1 line shorter than 0.1 mm"))
     );
     accepted(&l, "stub");
+    // A stub by itself, or with one end on a post, has no joints that were made one.
+    for place in [
+        "Point(3) = {50,0,0}; Point(4) = {50,0,0.05};",
+        "Point(3) = {0,0,50}; Point(4) = {0.05,0,50};",
+    ] {
+        let l = lines(&format!(
+            "Point(1) = {{0,0,0}};
+Point(2) = {{0,0,100}};
+{place}
+Line(1) = {{1,2}};
+Line(2) = {{3,4}};"
+        ));
+        assert_eq!(l.lines.len(), 1);
+        assert_eq!(l.notes, ["1 line shorter than 0.1 mm was left out."]);
+        accepted(&l, "stub by itself");
+    }
     // A stub beside the end of a post, drawn before or after it: the post keeps its real end.
     for post_first in [true, false] {
         let (post, stub) = if post_first { (1, 2) } else { (2, 1) };

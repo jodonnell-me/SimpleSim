@@ -787,11 +787,39 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Square plate held all round, pressure | +7.6; −14.8 | +4.2; −7.2 | +2.8; −1.3 | +2.4; +0.8 | +1.7; +1.0 | +1.5; +0.8 | +0.9; +0.6 | +0.6; +0.4 |
    | L of two sheets, each leg | +18.6; −5.0 | +10.8; −2.3 | +5.8; −0.3 | +4.2; −0.4 | +2.8; −0.3 | +1.9; −0.2 | +1.4; −0.2 | +0.9; −0.1 |
    | T of three sheets with one line in common, each leg | +62.6; −3.1 | +35.0; +0.1 | +17.3; −0.4 | +11.7; −0.5 | +7.5; −0.5 | +5.1; −0.6 | +3.7; −0.5 | +2.4; −0.2 |
-   | Tube under pressure, middle diameter (Lamé's formula) | −0.4; −54.8 | −4.5; −39.5 | −4.2; −24.4 | −3.4; −17.3 | −2.6; −11.9 | −1.8; −7.7 | −1.4; −5.7 | −1.0; −3.7 |
+   | Tube, pressure inside, middle diameter (Lamé's formula) | | −4.5; −7.7 | −4.2; −3.7 | −3.4; −2.3 | −2.6; −1.4 | −1.8; −0.8 | −1.4; −0.5 | −1.0; −0.3 |
+   | The same, pressure outside | | +12.5; +5.9 | +7.2; +1.4 | +4.9; +0.5 | +3.3; 0.0 | +2.2; −0.1 | +1.6; −0.2 | +1.0; −0.1 |
+   | The same, pressure inside, drawn as the middle of the wall | | +43; +20.9 | +19.7; +14.6 | +12.7; +11.3 | +8.2; +8.3 | +5.2; +5.8 | +3.8; +4.4 | +2.5; +3.0 |
    | Short tube Ø 200, its length, pushed sideways | +2.6; −1.8 | +1.3; 0.0 | +0.4; −0.3 | | +0.3; +0.6 | | +0.3; +0.1 | |
    | Quarter ring, middle radius, bent (1: −0.7; −0.8) | 0.0; −1.5 | +0.1; −0.9 | +0.1; −0.4 | | +0.1; −0.4 | | +0.1; −0.1 | |
    | Strip 300 mm long, its **width**, bent (1: +0.1; −0.1) | +0.1; −0.1 | +0.1; −0.1 | +0.1; +0.1 | | +0.2; 0.0 | | | |
    | Strip 200 mm long, its **width**, twisted: turn (1: +1.1) | +0.4 | +0.1 | 0.0 | | −0.5 | | | |
+
+   *The stress of a pressure through the thickness.* On the side where a pressure p acts, the stress along the
+   normal is −p (balance of forces on the surface; S. P. Timoshenko, J. N. Goodier, *Theory of Elasticity*, to be
+   checked). Shell theory leaves it out. The program adds it to the stresses of the sheet (`thin/push.rs`): −p at
+   the pushed side, 0 or its own pressure at the other, linear in between. For the highest stress of tubes with
+   pressure inside, against Lamé's formula (Timoshenko, Goodier, 3rd ed., §28, section to be checked):
+
+   | Diameter/thickness | 3 | 5 | 7 | 10 | 15 | 20 | 30 |
+   |---|---|---|---|---|---|---|---|
+   | Without it | −39.5 % | −24.4 % | −17.3 % | −11.9 % | −7.7 % | −5.7 % | −3.7 % |
+   | With it | −7.7 % | −3.7 % | −2.3 % | −1.4 % | −0.8 % | −0.5 % | −0.3 % |
+   | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
+   | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
+
+   With pressure outside nothing changes, as the highest stress is at the inside. The tube drawn as the middle of
+   its wall reads too high now: its load is the pressure times the area of the drawn face, which is
+   larger than the inside of the wall (by 11 % at 10). Before, that error and the missing stress nearly
+   cancelled.
+
+   The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
+   above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
+   sheet shows 14 % too little (19 % too much without it).
+
+   Also tested on every pull request (`tests/thin/pressure.rs`): which side a pressure is on, by its sign, on part
+   of a sheet, from both sides, by an equation; that a force spread over the face counts like the same pressure;
+   and that a support on the same face takes it.
 
    *Beams: movement; stress*, by length to height, held at one end
 
@@ -809,9 +837,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *What it says about the limits 10 and 3.* At 10 a plain sheet or beam is within 2 %, and corners of
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
-   to 34 % too much stress. **Not
-   covered: round tubes under pressure.** The stress is higher on the inside, which a sheet cannot show:
-   12 % too little at 10, and 6 % at 20. The width of a long strip does not matter.
+   to 34 % too much stress. A round tube
+   with pressure inside shows 1.4 % too little stress at 10, 3.7 % at 5 and 7.7 % at 3; the warning gives a number
+   below 5. The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut
@@ -946,6 +974,21 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Solids are unchanged.* 116 runs of the assembly suite were compared bit for bit with the build before
    (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,
    notes): 113 are equal. The other three also differ between two runs of the build before. So are the runs of section 16 to 18 and the one-part studies.
+
+21. **Design studies of shells, beams and several parts** (0.9.6, issue #370;
+   `crates/simplesim-bench/tests/thin/design.rs`), every pull request. Each row against a run of the project after
+   the same value was typed, with the joints found again: mesh, movements, stresses, reactions and
+   everything about sheets and beams are the same to the last bit, and so are the numbers of the table.
+
+   | Study | What is varied |
+   |---|---|
+   | Two sheets with a joint | thickness of the part below; size of the load; mesh size |
+   | Strip of two faces | thickness of one face |
+   | Square tube on a plate | side and wall of the tube |
+
+   Also: a thickness with which the sheets no longer touch gives a row that names the joint that is gone; a
+   thickness below the limit of 3 and a wall thicker than half the tube give failed rows with the reason, and the
+   others run; a joint that is switched off stays off.
 
 ## Speed
 - Fixed STEP models at about 50 k, 500 k and 1 M degrees of freedom: mesh time, solve time,

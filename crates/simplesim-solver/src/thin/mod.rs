@@ -25,6 +25,9 @@
 //! a load on an edge acts in the middle. A load on a **face** acts on the CAD face that was
 //! picked, as on a solid: its force is the pressure times the area of that face.
 //!
+//! # The stress of a pressure through the thickness
+//! See [`push`]: it is added to the stresses that are shown, and changes nothing else.
+//!
 //! # What is refused
 //! * Materials that are stiffer in one direction.
 //! * Beams that touch a solid ([`touching`]).
@@ -34,6 +37,7 @@ mod frames;
 mod holes;
 mod joints;
 mod limits;
+mod push;
 mod relief;
 mod report;
 mod shells;
@@ -102,6 +106,10 @@ pub(crate) struct Thin<'a> {
     pub below: Vec<f64>,
     /// Notes on pieces that are not joined.
     side_by_side: Vec<String>,
+    /// How the loads push on the sides of the shell elements.
+    pushes: Vec<push::Push>,
+    /// The fixtures on faces: their elements, and what they do with a push there.
+    face_supports: Vec<(Vec<usize>, push::Takes)>,
 }
 
 /// The pieces of a study that are not connected to each other: parts, separate sheets of one
@@ -172,6 +180,8 @@ impl<'a> Thin<'a> {
             pieces: Pieces::default(),
             below: Vec::new(),
             side_by_side: Vec::new(),
+            pushes: Vec::new(),
+            face_supports: Vec::new(),
         };
         if mesh.shells.tris.is_empty() && mesh.beams.elements.is_empty() {
             return Ok(out);
@@ -357,7 +367,11 @@ impl<'a> Thin<'a> {
                 self.shell_body_load(project, load, f)?;
                 self.frame_body_load(project, load, f)
             }
-            _ => self.shell_load(project, load, gravity, size, f, couplings),
+            _ => {
+                let own = self.shell_load(project, load, gravity, size, f, couplings)?;
+                self.pushes.extend(own);
+                Ok(())
+            }
         }
     }
 

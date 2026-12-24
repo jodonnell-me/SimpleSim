@@ -6,11 +6,12 @@ use crate::tools::{present, study_id, study_schema, tool};
 use crate::units::quantity;
 use serde_json::{Value, json};
 use simplesim_core::coords::CsDefinition;
+use simplesim_core::cross_section::SectionSize;
 use simplesim_core::design::{DesignParameter, DesignValues, FixtureField, LoadField, MAX_RUNS};
 use simplesim_core::report::{ReportPlot, ReportSettings};
 use simplesim_core::{
-    Command, CsId, FaceId, FixtureId, LoadId, Magnitude, MaterialId, Movement, PartAxis,
-    PartEdgeId, Project, Quantity, SpinAxis, StudyId, Vec3,
+    Command, CrossSectionId, CsId, FaceId, FixtureId, LoadId, Magnitude, MaterialId, Movement,
+    PartAxis, PartEdgeId, PartId, Project, Quantity, SpinAxis, StudyId, Vec3,
 };
 
 /// Extra properties of `add_fixture` for the cylindrical fixture and local systems.
@@ -71,7 +72,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "add_design_study",
-            "Adds a design study: one setting of a study run over a range of values (the runs are made later). Setting: {\"load\": id, \"field\": \"size\"|\"angular_acceleration\"}, {\"fixture\": id, \"field\": \"x\"|\"y\"|\"z\"|\"stiffness\"|\"radial\"|\"tangential\"|\"axial\"}, \"material\" or \"mesh_size\". Values in mm, N, MPa, N*mm, rpm, multiples of g, degrees as the setting needs: {\"from\": 100, \"to\": 500, \"steps\": 5} (steps = number of runs) or {\"list\": [100, 200, 450]}; materials: {\"materials\": [ids]}. One undo step.",
+            "Adds a design study: one setting of a study run over a range of values (the runs are made later). Setting: {\"load\": id, \"field\": \"size\"|\"angular_acceleration\"}, {\"fixture\": id, \"field\": \"x\"|\"y\"|\"z\"|\"stiffness\"|\"radial\"|\"tangential\"|\"axial\"}, {\"thickness_of\": part id} (a part calculated as a shell; with \"faces\": [numbers] only those), {\"cross_section\": id, \"field\": \"diameter\"|\"height\"|\"width\"|\"side\"|\"wall\"|\"web\"|\"flange\"|\"thickness\"} (a size of beams; side = height and width together), \"material\" or \"mesh_size\". Values in mm, N, MPa, N*mm, rpm, multiples of g, degrees as the setting needs: {\"from\": 100, \"to\": 500, \"steps\": 5} (steps = number of runs) or {\"list\": [100, 200, 450]}; materials: {\"materials\": [ids]}. One undo step.",
             json!({
                 "name": {"type": "string"},
                 "study": study_schema(),
@@ -344,8 +345,37 @@ pub(crate) fn design_study_command(project: &Project, args: &Value) -> Result<Co
                 }
             },
         },
+        Value::Object(o) if o.contains_key("thickness_of") => {
+            let faces = match present(setting, "faces") {
+                None => None,
+                Some(v) => {
+                    let list = v
+                        .as_array()
+                        .ok_or("\"faces\" must be a list of face numbers.")?;
+                    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+                    let faces: Option<Vec<FaceId>> =
+                        list.iter().map(|v| number(v).map(FaceId)).collect();
+                    let faces = faces.ok_or("\"faces\" must hold face numbers.")?;
+                    Some(faces).filter(|f| !f.is_empty())
+                }
+            };
+            DesignParameter::Thickness {
+                part: PartId(id(&o["thickness_of"], "thickness_of")?),
+                faces,
+            }
+        }
+        Value::Object(o) if o.contains_key("cross_section") => {
+            let known = || SectionSize::ALL.map(SectionSize::key).join(", ");
+            let size = (o.get("field").and_then(Value::as_str))
+                .ok_or_else(|| format!("\"field\" is missing. Use one of: {}.", known()))?;
+            DesignParameter::CrossSection {
+                cross_section: CrossSectionId(id(&o["cross_section"], "cross_section")?),
+                size: (SectionSize::ALL.into_iter().find(|s| s.key() == size))
+                    .ok_or_else(|| format!("Unknown size '{size}'. Use one of: {}.", known()))?,
+            }
+        }
         _ => {
-            return Err("\"setting\" must be {\"load\": id}, {\"fixture\": id}, \"material\" or \"mesh_size\".".into());
+            return Err("\"setting\" must be {\"load\": id}, {\"fixture\": id}, {\"thickness_of\": part id}, {\"cross_section\": id}, \"material\" or \"mesh_size\".".into());
         }
     };
     let v = present(args, "values").ok_or("\"values\" is missing.")?;

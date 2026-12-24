@@ -80,9 +80,16 @@ impl DesignWorker {
             let solve =
                 |p: &Project, study, ctl: &RunControl| crate::run::solve_study(p, study, ctl);
             let result = match &worker_job {
-                Job::All { design } => run_design(&project, *design, solve, &worker_control, |e| {
-                    let _ = tx.send(Update::Event(e));
-                }),
+                Job::All { design } => run_design(
+                    &project,
+                    *design,
+                    &simplesim_mesh::joints_for_row,
+                    solve,
+                    &worker_control,
+                    |e| {
+                        let _ = tx.send(Update::Event(e));
+                    },
+                ),
                 Job::Rows {
                     design, indexes, ..
                 } => rerun_rows(&project, *design, indexes, solve, &worker_control, |e| {
@@ -163,7 +170,14 @@ fn rerun_rows(
             continue;
         };
         on_event(DesignEvent::Started { index, total });
-        let (row, results) = run_design_row(project, &ds, value, &mut solve, control);
+        let (row, results) = run_design_row(
+            project,
+            &ds,
+            value,
+            &simplesim_mesh::joints_for_row,
+            &mut solve,
+            control,
+        );
         on_event(DesignEvent::Row {
             index,
             row,

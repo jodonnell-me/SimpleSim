@@ -143,7 +143,144 @@ fn centred(mut loop_: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     loop_
 }
 
+/// One of the typed sizes of a [`SectionShape`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionSize {
+    /// The outside diameter of a round bar or tube.
+    Diameter,
+    /// The total size along y.
+    Height,
+    /// The total size along z.
+    Width,
+    /// Height and width together, of a shape that has the same of both.
+    Side,
+    /// The wall of a tube.
+    Wall,
+    /// The thickness of the web.
+    Web,
+    /// The thickness of the flanges.
+    Flange,
+    /// The thickness of the legs of an angle.
+    Thickness,
+}
+
+impl SectionSize {
+    /// All of them.
+    pub const ALL: [Self; 8] = [
+        Self::Diameter,
+        Self::Height,
+        Self::Width,
+        Self::Side,
+        Self::Wall,
+        Self::Web,
+        Self::Flange,
+        Self::Thickness,
+    ];
+
+    /// Its name in a sentence: "diameter", "height and width", ...
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Diameter => "diameter",
+            Self::Height => "height",
+            Self::Width => "width",
+            Self::Side => "height and width",
+            Self::Wall => "wall thickness",
+            Self::Web => "web thickness",
+            Self::Flange => "flange thickness",
+            Self::Thickness => "leg thickness",
+        }
+    }
+
+    /// Its name in files, for the command line and MCP: "diameter", "side", ...
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Diameter => "diameter",
+            Self::Height => "height",
+            Self::Width => "width",
+            Self::Side => "side",
+            Self::Wall => "wall",
+            Self::Web => "web",
+            Self::Flange => "flange",
+            Self::Thickness => "thickness",
+        }
+    }
+}
+
 impl SectionShape {
+    /// The places of a size in this shape, which can differ for [`SectionSize::Side`]; empty when it
+    /// has no such size.
+    fn places(&mut self, size: SectionSize) -> Vec<&mut f64> {
+        use SectionSize as S;
+        match (self, size) {
+            (Self::RoundBar { diameter } | Self::RoundTube { diameter, .. }, S::Diameter) => {
+                vec![diameter]
+            }
+            (Self::RoundTube { wall, .. } | Self::RectangularTube { wall, .. }, S::Wall) => {
+                vec![wall]
+            }
+            (
+                Self::Rectangle { height, width } | Self::RectangularTube { height, width, .. },
+                S::Side,
+            ) => vec![height, width],
+            (
+                Self::Rectangle { height, .. }
+                | Self::RectangularTube { height, .. }
+                | Self::ISection { height, .. }
+                | Self::Channel { height, .. }
+                | Self::Angle { height, .. }
+                | Self::TSection { height, .. },
+                S::Height,
+            ) => vec![height],
+            (
+                Self::Rectangle { width, .. }
+                | Self::RectangularTube { width, .. }
+                | Self::ISection { width, .. }
+                | Self::Channel { width, .. }
+                | Self::Angle { width, .. }
+                | Self::TSection { width, .. },
+                S::Width,
+            ) => vec![width],
+            (
+                Self::ISection { web, .. } | Self::Channel { web, .. } | Self::TSection { web, .. },
+                S::Web,
+            ) => vec![web],
+            (
+                Self::ISection { flange, .. }
+                | Self::Channel { flange, .. }
+                | Self::TSection { flange, .. },
+                S::Flange,
+            ) => vec![flange],
+            (Self::Angle { thickness, .. }, S::Thickness) => vec![thickness],
+            _ => Vec::new(),
+        }
+    }
+
+    /// A size (mm); `None` when the shape has no such size. [`SectionSize::Side`] is there while
+    /// height and width are the same.
+    pub fn size(&self, size: SectionSize) -> Option<f64> {
+        let mut copy = *self;
+        let places = copy.places(size);
+        let first = **places.first()?;
+        places.iter().all(|x| **x == first).then_some(first)
+    }
+
+    /// The shape with another size (mm), which can be one that makes no section
+    /// ([`SectionShape::problem`]); `None` when it has no such size.
+    pub fn with_size(&self, size: SectionSize, value: f64) -> Option<Self> {
+        self.size(size)?;
+        let mut out = *self;
+        out.places(size).into_iter().for_each(|x| *x = value);
+        Some(out)
+    }
+
+    /// The sizes this shape has.
+    pub fn sizes(&self) -> Vec<SectionSize> {
+        (SectionSize::ALL.into_iter())
+            .filter(|s| self.size(*s).is_some())
+            .collect()
+    }
+
     /// "Round bar", "I section", ...
     pub fn label(&self) -> &'static str {
         match self {
@@ -344,6 +481,37 @@ impl SectionShape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every size of every shape can be read and changed, and changes nothing else.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn sizes_by_name() {
+        let count = ALL.map(|s| s.sizes().len());
+        // The square tube is the fifth: height, width, both, wall.
+        assert_eq!(count, [1, 2, 2, 3, 4, 4, 4, 3, 4]);
+        for shape in ALL {
+            for size in SectionSize::ALL {
+                let Some(old) = shape.size(size) else {
+                    assert_eq!(shape.with_size(size, 1.0), None);
+                    continue;
+                };
+                let new = shape.with_size(size, old + 1.25).unwrap();
+                assert_eq!(new.size(size), Some(old + 1.25));
+                assert_eq!(new.with_size(size, old), Some(shape));
+                for other in SectionSize::ALL.into_iter().filter(|o| *o != size) {
+                    let sides = [size, other].iter().all(|s| {
+                        matches!(
+                            s,
+                            SectionSize::Side | SectionSize::Height | SectionSize::Width
+                        )
+                    });
+                    assert!(sides || new.size(other) == shape.size(other));
+                }
+                let json = serde_json::to_string(&size).unwrap();
+                assert_eq!(json, format!("\"{}\"", size.key()));
+            }
+        }
+    }
 
     const ALL: [SectionShape; 9] = [
         SectionShape::RoundBar { diameter: 20.0 },

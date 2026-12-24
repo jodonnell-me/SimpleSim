@@ -656,6 +656,12 @@ fn solid_joints(
     })
 }
 
+/// [`find_joints`] with the reason in words, as the runner of design studies takes it
+/// (`simplesim_solver::design_run::run_design`).
+pub fn joints_for_row(project: &Project, study: StudyId) -> Result<Option<FoundJoints>, String> {
+    find_joints(project, study).map_err(|e| e.to_string())
+}
+
 /// Commands together with the ones that bring the joints up to date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JointUpdate {

@@ -53,6 +53,28 @@ pub(crate) fn loose(s: &mut Session) -> Result<(Vec<i32>, Vec<i32>), MeshError> 
     Ok((surfaces, curves))
 }
 
+/// Takes the loose lines and points out of the open model, so that they do not count in the size of the solids beside
+/// them (owner decision 2026-12-23). A model without them is not touched.
+pub(crate) fn without_lines(s: &mut Session) -> Result<(), MeshError> {
+    let (_, curves) = loose(s)?;
+    if !curves.is_empty() {
+        let curves: Vec<(i32, i32)> = curves.into_iter().map(|t| (1, t)).collect();
+        s.occ_remove(&curves, true)?;
+        s.occ_synchronize()?;
+    }
+    let mut points: BTreeSet<(i32, i32)> = s.entities(0)?.into_iter().collect();
+    for (_, c) in s.entities(1)? {
+        for (_, p) in s.boundary(1, c, false)? {
+            points.remove(&(0, p.abs()));
+        }
+    }
+    if points.is_empty() {
+        return Ok(());
+    }
+    s.occ_remove(&Vec::from_iter(points), false)?;
+    s.occ_synchronize()
+}
+
 /// The box around entities of one dimension.
 pub(crate) fn box_of(s: &mut Session, dim: i32, tags: &[i32]) -> Result<(V, V), MeshError> {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);

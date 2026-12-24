@@ -1089,6 +1089,10 @@ section wins.
   the owner decides.
 - **Small tabs and stubs** (less than 10 % of a part or frame that is thin enough otherwise): one note
   and no stop, also below 3 (owner decision 2026-12-23).
+- **Pressure on a curved sheet acts on the drawn surface** (owner decision 2026-12-24): the total load is
+  the pressure times the area of the face that the user sees, also when the sheet is drawn as the middle
+  of its wall. With pressure inside a tube drawn like that, the highest stress is then too high (the safe
+  side): about 8 % at a diameter of 10 times the wall, 4 % at 20. Pick the inside surface for an exact load.
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held

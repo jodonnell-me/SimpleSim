@@ -47,8 +47,8 @@ use crate::free_parts::{self, FreePartsUsed};
 use crate::loads::{EdgeMap, tri_nodes};
 use crate::rigid::Movements;
 use crate::solve::{
-    self, Body, LinearSystem, MoreStiffness, SolveError, SolveInput, SolvedFields, TakeMatrix,
-    check_cancel, dot3, set_stage,
+    self, Body, LinearSystem, MoreStiffness, Opening, SolveError, SolveInput, SolvedFields,
+    TakeMatrix, check_cancel, dot3, set_stage,
 };
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
@@ -147,6 +147,15 @@ impl MoreStiffness for Ties<'_> {
             .chain(self.thin.groups())
             .map(|g| g.into_iter().map(|n| self.place[n]).collect())
             .collect()
+    }
+
+    fn openings(&self) -> Vec<Opening<'_>> {
+        let all = self.sheet_ties.iter().flat_map(|j| j.tie.openings());
+        all.map(|mut o| {
+            o.nodes.iter_mut().for_each(|n| *n = self.place[*n]);
+            o
+        })
+        .collect()
     }
 
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
@@ -544,12 +553,21 @@ pub(crate) fn solve<'a>(
         coupling_names.push(c.name.clone());
         links.push((c, parts, nodes));
     }
+    // What rigid loads and links hold, for the error estimate of sheets.
+    let stiff: BTreeSet<usize> = (couplings.iter())
+        .filter(|_| !thin.is_empty())
+        .flat_map(|c| c.nodes.iter().copied())
+        .collect();
     for c in &mut couplings {
         c.nodes = c.nodes.iter().map(|n| place[*n]).collect();
         c.nodes.sort_unstable();
         c.nodes.dedup();
     }
     let slave_of = slaves(&couplings, &coupling_names, n_places)?;
+    for j in &mut sheet_joints {
+        let follows = |n: usize| slave_of[place[n]].is_some();
+        j.tie.divide(&part_of, follows);
+    }
 
     // Springs, pins and bolts.
     let mut connected = connectors::build(project, study, &tm, &thin, &part_of)?;
@@ -716,7 +734,11 @@ pub(crate) fn solve<'a>(
 
     // Sheets that are too thick and beams that are too short.
     let mut sheets = Sheets::new(&thin);
-    let limits = thin.limits(project, &sheets)?;
+    let joined: Vec<(usize, usize)> = (sheet_joints
+        .iter()
+        .flat_map(|j| j.tie.edges.iter().copied()))
+    .collect();
+    let limits = thin.limits(project, &sheets, &joined)?;
 
     // The equations.
     let merged = |v: &[f64]| {
@@ -955,7 +977,7 @@ pub(crate) fn solve<'a>(
         }
     }
     // For the error estimate; without it the results are as good.
-    let mut inside = Ok(Stresses::default());
+    let mut inside = Ok(Stresses::of(&thin));
     thin.forces(
         &u,
         &thin.below,
@@ -970,6 +992,12 @@ pub(crate) fn solve<'a>(
             }
         },
     )?;
+    if let Ok(own) = &mut inside {
+        let joined: BTreeSet<usize> = (sheet_joints.iter())
+            .flat_map(|j| j.tie.shells.iter().copied())
+            .collect();
+        own.rims = thin.rims(&sheets, &joined, &stiff);
+    }
     sheets.add_pushes(&thin, &u);
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
     let stress: Vec<[f64; 6]> = slot_of

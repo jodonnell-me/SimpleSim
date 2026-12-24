@@ -300,6 +300,40 @@ pub(crate) fn ring_share(
     hits as f64 / (ROUND * ACROSS) as f64
 }
 
+/// The share of a full circle about the line `axes[2]` through `middle` that pieces of a wall go
+/// round, each given by its corners: counted at 720 even angles.
+pub(crate) fn round_share<'x>(
+    pieces: impl Iterator<Item = &'x [Point]>,
+    middle: Point,
+    axes: &Axes,
+) -> f64 {
+    const ROUND: usize = 720;
+    let step = std::f64::consts::TAU / ROUND as f64;
+    let mut hit = vec![false; ROUND];
+    for p in pieces {
+        let angle = |x: &Point| {
+            let r = sub(*x, middle);
+            dot(r, axes[1]).atan2(dot(r, axes[0]))
+        };
+        let Some(first) = p.first().map(angle) else {
+            continue;
+        };
+        // The others the short way round from the first.
+        let (mut lo, mut hi) = (0.0_f64, 0.0_f64);
+        for x in p {
+            let by = (angle(x) - first + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU);
+            let by = by - std::f64::consts::PI;
+            (lo, hi) = (lo.min(by), hi.max(by));
+        }
+        let from = ((first + lo) / step).round() as i64;
+        let to = ((first + hi) / step).round() as i64;
+        for i in from..to {
+            hit[i.rem_euclid(ROUND as i64) as usize] = true;
+        }
+    }
+    hit.iter().filter(|h| **h).count() as f64 / ROUND as f64
+}
+
 impl Patch {
     /// The patch on `tris` about `point`. `None` when the area cannot carry every force and
     /// moment (no area, or all on a line).

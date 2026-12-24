@@ -57,6 +57,10 @@ pub(crate) struct SheetHole {
     /// The place on the axis of the hole in the middle of the sheet.
     pub middle: Point,
     pub thickness: f64,
+    /// Along the hole, square to the sheet, to either side.
+    pub axis: Point,
+    /// The ends of the elements' edges along it.
+    pub around: Vec<[Point; 2]>,
     /// The elements along it and which of their edges.
     rim: Vec<(usize, usize)>,
 }
@@ -114,8 +118,8 @@ impl<'t> Grips<'t> {
     /// The middles of an element at its nodes, its unit normal in the middle and its thickness.
     fn element(&self, e: usize) -> Option<(Vec<Point>, Point, f64)> {
         let shells = &self.thin.mesh.shells;
-        let middles = shells.middle_of(e, &self.thin.mesh.nodes)?;
-        let sum = (shells.normals_of(e).iter()).fold([0.0; 3], |s, n| add_scaled(s, 1.0, *n));
+        let (middles, normals) = self.thin.middle_of(e)?;
+        let sum = (normals.iter()).fold([0.0; 3], |s, n| add_scaled(s, 1.0, *n));
         let normal = crate::surface::unit(sum)?;
         Some((middles, normal, shells.face_of(e)?.thickness))
     }
@@ -134,7 +138,7 @@ impl<'t> Grips<'t> {
             .collect();
         let pieces = self.thin.on_edges(name, &keys)?.concat();
         let mut found: Option<(Point, f64)> = None;
-        let mut rim = Vec::new();
+        let (mut rim, mut around) = (Vec::new(), Vec::new());
         for (e, k, _) in pieces {
             let missing = || SolveError::Numerical("a shell element is on no face.".into());
             let (x, n, t) = self.element(e).ok_or_else(missing)?;
@@ -168,17 +172,26 @@ impl<'t> Grips<'t> {
                 }
             }
             rim.push((e, k));
+            around.push([a, b]);
         }
         let (middle, thickness) = found.ok_or_else(|| SolveError::EmptyTarget(name.into()))?;
         Ok(SheetHole {
             middle,
             thickness,
+            axis,
+            around,
             rim,
         })
     }
 
-    /// The wall of a hole, for a pin.
-    pub fn wall(&mut self, hole: &SheetHole, axes: &Axes) -> Result<Option<Patch>, SolveError> {
+    /// The wall of a hole, for a pin; `point`: the place on the line of the pin that the forces and
+    /// moments are about.
+    pub fn wall(
+        &mut self,
+        hole: &SheetHole,
+        point: Point,
+        axes: &Axes,
+    ) -> Result<Option<Patch>, SolveError> {
         const CORNERS: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let mut list = Vec::new();
         for (e, k) in &hole.rim {
@@ -206,10 +219,12 @@ impl<'t> Grips<'t> {
                 }
             }
         }
-        self.patch(&list, hole.middle, axes, Shape::Wall)
+        self.patch(&list, point, axes, Shape::Wall)
     }
 
-    /// The ring under a head or nut with this radius, on the side of the sheet that `out` points to.
+    /// The ring under a head or nut with this radius, on the side of the sheet that `out` points to;
+    /// `point`: the end of the bolt there. Two holes on one bolt may be up to the gap limit off its
+    /// line, so the sheet is looked for square to its own hole and not to the bolt.
     /// Also the corners of the elements there, for [`crate::patches::ring_share`].
     pub fn ring(
         &mut self,
@@ -217,8 +232,13 @@ impl<'t> Grips<'t> {
         t: &Target,
         hole: &SheetHole,
         (out, radius): (Point, f64),
+        point: Point,
         axes: &Axes,
     ) -> Result<Option<RingPlace>, SolveError> {
+        let out = match dot(hole.axis, out) < 0.0 {
+            true => hole.axis.map(|v| -v),
+            false => hole.axis,
+        };
         let top = add_scaled(hole.middle, 0.5 * hole.thickness, out);
         let part = project.target_part(t);
         let (mut list, mut tris) = (Vec::new(), Vec::new());
@@ -245,7 +265,7 @@ impl<'t> Grips<'t> {
                 tris.push(self.thin.mesh.shells.tris[e]);
             }
         }
-        let patch = self.patch(&list, top, axes, Shape::Ring(radius))?;
+        let patch = self.patch(&list, point, axes, Shape::Ring(radius))?;
         Ok(patch.map(|patch| (patch, tris)))
     }
 

@@ -148,7 +148,7 @@ impl Unlimited {
             return plain(true);
         };
         let sharp = (order.first().copied().filter(|_| first > 0))
-            .and_then(&nearest)
+            .and_then(nearest)
             .map(|(_, (edge, kind, [a, b]))| {
                 let ends: [Point; 2] = [mesh.nodes[*a], mesh.nodes[*b]];
                 let along = to_piece(mesh.nodes[order[0]], ends[0], ends[1]).1;

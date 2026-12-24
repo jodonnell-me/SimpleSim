@@ -2329,6 +2329,9 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         "mesh_seconds": r.mesh_seconds,
         "solve_seconds": r.solve_seconds,
     });
+    if let Some(note) = r.units_note(units) {
+        out["units_note"] = json!(note);
+    }
     // Studies of solids only reply as before.
     if let Some(thin) = thin {
         out["warnings"] = thin["warnings"].clone();

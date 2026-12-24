@@ -539,3 +539,99 @@ fn a_suggested_frame_in_a_project_without_a_study_brings_one() {
     assert!(host.session.project().studies.is_empty());
     assert!(host.session.project().frames.is_empty());
 }
+
+/// A block and a sheet above it in one file.
+fn solid_and_surface(height: u32) -> String {
+    format!("Box(1) = {{0, 0, 0, 100, 20, {height}}};\nRectangle(10) = {{0, 0, 40, 100, 20}};")
+}
+
+#[test]
+fn a_newer_file_of_a_solid_leaves_the_surface_part_of_the_same_file_alone() {
+    if !gmsh() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let old = script_file(dir.path(), "both.step", &solid_and_surface(5));
+    let new = script_file(dir.path(), "both2.step", &solid_and_surface(8));
+    let mut s = Server::new();
+    ok(&mut s, "import_cad", json!({"path": old, "surfaces": true}));
+    let before = saved(&mut s, dir.path());
+    assert_eq!(before.parts.len(), 2);
+    let (solid, sheet) = (&before.parts[0], &before.parts[1]);
+    assert!(solid.shell.is_none() && sheet.shell.is_some());
+
+    let said = ok(
+        &mut s,
+        "replace_part",
+        json!({"path": new, "part": solid.id.0}),
+    );
+    let p = saved(&mut s, dir.path());
+    assert_eq!(p.parts.len(), 2, "{said}");
+    assert_eq!(p.parts[0].step.file_name, "both2.step", "{said}");
+    assert_eq!(p.parts[0].faces.len(), 6);
+    assert_eq!(&p.parts[1], sheet, "{said}");
+    // The reply says that the sheet still has the old file.
+    let message = said["message"].as_str().unwrap();
+    assert!(message.contains(&sheet.name), "{message}");
+    // The sheet is replaced by itself, with the new file's surfaces.
+    ok(
+        &mut s,
+        "replace_part",
+        json!({"path": new, "part": sheet.id.0}),
+    );
+    let p = saved(&mut s, dir.path());
+    assert_eq!(p.parts[1].step.file_name, "both2.step");
+    assert_eq!(p.parts[1].faces.len(), 1);
+    assert_eq!(p.parts[0].faces.len(), 6);
+}
+
+#[test]
+fn warnings_in_other_units_than_the_projects_say_so() {
+    if !gmsh() {
+        return;
+    }
+    let mut s = Server::new();
+    // Five times as long as high: a warning.
+    ok(
+        &mut s,
+        "add_frame",
+        json!({"points": [{"x": 0, "unit": "mm"}, {"x": 100, "unit": "mm"}]}),
+    );
+    ok(
+        &mut s,
+        "add_cross_section",
+        json!({"name": "R", "shape": {"type": "rectangle", "height": 20, "width": 10, "unit": "mm"}}),
+    );
+    ok(&mut s, "set_beams", json!({"section": "R"}));
+    ok(
+        &mut s,
+        "add_fixture",
+        json!({"kind": "fixed", "points": [1]}),
+    );
+    ok(
+        &mut s,
+        "add_load",
+        json!({"kind": "force", "points": [2], "force": {"z": -100, "unit": "N"}}),
+    );
+    ok(
+        &mut s,
+        "set_material",
+        json!({"library": "Steel, AISI 1020 hot rolled"}),
+    );
+    let run = ok(&mut s, "run_study", json!({}));
+    assert!(run["data"]["warnings"][0].is_string(), "{run}");
+    assert!(run["data"].get("units_note").is_none(), "{run}");
+    ok(
+        &mut s,
+        "apply_command",
+        json!({"command": {"command": "set_display_units", "units": "ips"}}),
+    );
+    let line = "Warnings and notes are in the units of the run (MPa, mm). Run again to see \
+                them in psi, in.";
+    let said = ok(&mut s, "results_summary", json!({}));
+    assert_eq!(said["data"]["units_note"], line, "{said}");
+    let beam = ok(&mut s, "beam_results", json!({"beam": 1}));
+    assert!(beam["message"].as_str().unwrap().contains(line), "{beam}");
+    let again = ok(&mut s, "run_study", json!({}));
+    assert!(again["data"].get("units_note").is_none(), "{again}");
+}

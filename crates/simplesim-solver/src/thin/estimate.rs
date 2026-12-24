@@ -384,8 +384,9 @@ fn seen_from(values: &Values, from: &[Point; 3], to: &[Point; 3]) -> Values {
     let first: Point = std::array::from_fn(|c| cosine * from[0][c] + w[c] + along * axis[c]);
     let (cos, sin) = (dot(first, to[0]), dot(first, to[1]));
     let mut out = [0.0; C];
-    for (to, s) in out.chunks_exact_mut(5).zip(values.chunks_exact(5)) {
-        to.copy_from_slice(&turned(&[s[0], s[1], s[2], s[3], s[4]], cos, sin));
+    let (sets, _) = values.as_chunks::<5>();
+    for (to, s) in out.as_chunks_mut::<5>().0.iter_mut().zip(sets) {
+        *to = turned(s, cos, sin);
     }
     out
 }

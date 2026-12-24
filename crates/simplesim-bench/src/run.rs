@@ -375,16 +375,15 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         message: e.to_string(),
     };
     // The command that adds the part, and its faces.
-    let add_part;
-    let faces;
-    if case.is_shell() {
+    let (add_part, faces) = if case.is_shell() {
         let cad = simplesim_mesh::read_cad(&file_name, &bytes).map_err(geometry_error)?;
         let surfaces = cad.surfaces.ok_or_else(|| BenchError::Geometry {
             case: case.name.clone(),
             message: "no surfaces in the file".into(),
         })?;
-        faces = surfaces.part.faces.clone();
-        add_part = surfaces.add_part(&case.name, StepFile::new(file_name, bytes), Vec::new());
+        let faces = surfaces.part.faces.clone();
+        let step = StepFile::new(file_name, bytes);
+        (surfaces.add_part(&case.name, step, Vec::new()), faces)
     } else {
         let imported = simplesim_core::timing::time("set-up: read the part and its faces", || {
             simplesim_mesh::import_cad(&file_name, &bytes)
@@ -393,14 +392,15 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         if let Some(two_d) = &case.two_d {
             return prepare_2d(case, two_d, file_name, bytes, imported.faces);
         }
-        faces = imported.faces.clone();
-        add_part = Command::AddPart {
+        let faces = imported.faces.clone();
+        let add_part = Command::AddPart {
             name: case.name.clone(),
             step: StepFile::new(file_name, bytes),
             faces: imported.faces,
             edges: imported.edges,
         };
-    }
+        (add_part, faces)
+    };
     let project_error = |message: String| BenchError::Project {
         case: case.name.clone(),
         message,

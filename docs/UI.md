@@ -1162,6 +1162,31 @@ section wins.
   `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|design` (add `-dark`) and
   `simplesim --screenshot out.bmp`.
 
+**As built (#372, result screens; details chosen by Claude).**
+- **Side of the sheets:** the list "Side of the sheets:" at the top of the Results tab (Advanced):
+  Highest of both sides, Top, Middle, Bottom. A view choice for the session, not saved, no command;
+  Simple mode always shows the highest of both sides. The colour bar's title ends with "highest of
+  both sides", "top side", "middle" or "bottom side" ("sheets: …" when the study has solids too).
+  Plots of movement, mesh quality and error estimate have no sides.
+- **Drawing:** both faces of a sheet show the chosen side. Beams have their real outline, ends
+  closed. In the deformed shape every corner moves by its turn and movement. Mesh quality and error
+  estimate draw what has no value grey. Iso / clip is refused, with a message, for studies with
+  shells or beams. Mesh quality is worked out for solids only.
+- **Graphs:** "Graphs along a beam…" in the Results tab (Advanced) opens a window "Forces along a
+  beam": Pull, Shear (along y and z), Bending moment (about y and z), Torque, each with its highest
+  and lowest value marked and written under it. A beam is chosen in the list or by clicking it.
+  "Go on along the straight line" (on at the start) also takes the beams that go on in a straight
+  line where exactly two meet, so that a load there shows as a step.
+- **Warnings:** the warnings for Simple mode are at the top of the Results tab in both modes;
+  Advanced adds "All warnings and notes". Simple mode leaves the other shell and beam notes out of
+  "Notes about this run" and of the parts' notes.
+- **Report:** set-up and plot pictures draw sheets and beams; a report made in Advanced mode (and
+  from the command line or an AI program) has graphs for up to 6 straight rows of beams, those with
+  the highest stress. Plot pictures show the highest of both sides.
+- Pictures: `docs/screenshots/0.9.6-results-*.png` and `0.9.6-graphs*.png`, made with
+  `SIMPLESIM_THIN=results-sheet|results-sheet-side|results-beams|results-beams-advanced|results-shapes|graphs|graphs-cantilever`
+  (add `-dark`) and `simplesim --screenshot out.bmp`.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

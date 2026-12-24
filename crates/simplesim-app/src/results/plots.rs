@@ -588,6 +588,14 @@ pub fn build_view_with(
     color_map: ColorMap,
     component: Option<&super::component::ComponentPlot>,
 ) -> Option<ResultsView> {
+    if results.thin.is_some() {
+        // Shells and beams as they open: the higher of both sides.
+        let (side, all) = (Default::default(), super::thin_draw::Shown::all());
+        return super::thin_draw::draw(
+            results, None, plot, criterion, color_map, component, side, &all,
+        )
+        .map(|d| d.view);
+    }
     let data = plot_data_with(results, plot, criterion, component)?;
     Some(ResultsView {
         mesh: Arc::clone(&results.mesh),

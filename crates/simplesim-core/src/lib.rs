@@ -11,6 +11,7 @@ pub mod assistant_ask;
 pub mod assistant_summary;
 mod assistant_thin;
 pub mod axis_support;
+pub mod beam_runs;
 pub mod beams;
 pub mod bodies;
 pub mod bolt_holes;

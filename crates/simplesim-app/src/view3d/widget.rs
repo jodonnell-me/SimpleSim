@@ -177,6 +177,7 @@ impl ViewState {
                     lines = surface.mesh_edge_vertices();
                 }
                 super::context::mark(&mut tris, &res.mesh, &self.marked_faces);
+                super::context::grey_out(&mut tris, &res.mesh, &self.plain_faces);
                 if let Some(iso) = &self.iso_overlay {
                     tris.extend(iso.ghost_vertices(&surface.pos));
                     tris.extend(iso.surface_vertices());

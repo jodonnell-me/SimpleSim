@@ -181,6 +181,7 @@ fn a_shell_study_is_made_run_and_read() {
         date: "2026-01-01".into(),
         criterion: Default::default(),
         results_stale: false,
+        advanced: false,
     })
     .unwrap();
     let text = format!("{:?}", document.blocks);

@@ -97,6 +97,9 @@ GitHub milestone "0.9.6". File format 12.
   sheet); no pad where two separate sheets meet at a corner.
 - In work: the pressure on a sheet as part of its stress (tubes under
   pressure now show 12 % too little at diameter/thickness 10); #370 design study.
+- #372 done (screens branch): result screens (`simplesim-app/src/results/thin_draw.rs`, `beam_graphs.rs`,
+  `layout/results_thin.rs`), graphs along beams (core `beam_runs`), report (`thin_graphs.rs`,
+  `report_thin.rs`); pictures `SIMPLESIM_THIN=results-…|graphs…`.
 - Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
   solid's mesh; then the final engine review and PR, then the screens.
 - To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the

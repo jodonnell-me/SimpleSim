@@ -104,3 +104,12 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         app.beam_graphs.open = true;
     }
 }
+
+/// The line that goes with the warnings when the display units changed after the run. Nothing
+/// otherwise.
+pub fn units_line(app: &SimpleSimApp, ui: &mut Ui) {
+    let now = app.doc.project().display_units;
+    if let Some(line) = app.results.results().and_then(|r| r.units_note(now)) {
+        ui.label(RichText::new(line).weak());
+    }
+}

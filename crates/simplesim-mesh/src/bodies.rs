@@ -16,7 +16,9 @@ use simplesim_core::bodies::{
     BodiesReport, BodyFacts, BodyMatchHow, BodyReplacement, NewBody, match_bodies,
 };
 use simplesim_core::run::DisplayMesh;
-use simplesim_core::{Command, FaceId, Part, PartBody, PartId, Project, StepFile, StudyId, Vec3};
+use simplesim_core::{
+    Command, FaceId, Part, PartBody, PartId, Project, ShellSource, StepFile, StudyId, Vec3,
+};
 
 use crate::MeshError;
 use crate::fit::{V, norm, sub};
@@ -397,6 +399,10 @@ impl BodiesUpdate {
                 }
             }
         }
+        let left = (self.parts.first()).and_then(|r| surfaces_left(project, r.part));
+        if let (Some(note), Some((_, r))) = (left, report.matched.first_mut()) {
+            r.kept_reasons.push(note);
+        }
         Ok(report)
     }
 
@@ -410,6 +416,35 @@ impl BodiesUpdate {
             sections: self.sections.edges.clone(),
         }
     }
+}
+
+/// True for a part made from the surfaces of a CAD file.
+fn is_surface_part(project: &Project, part: PartId) -> bool {
+    (project.part(part).and_then(|p| p.shell.as_ref()))
+        .is_some_and(|s| s.source == ShellSource::SurfaceFile)
+}
+
+/// [`parts_of_file`] without the parts made from its surfaces.
+pub(crate) fn solid_parts_of_file(project: &Project, part: PartId) -> Vec<PartId> {
+    (parts_of_file(project, part).into_iter())
+        .filter(|p| !is_surface_part(project, *p))
+        .collect()
+}
+
+/// What to say when the solids of a file are replaced and parts from its surfaces stay.
+pub(crate) fn surfaces_left(project: &Project, part: PartId) -> Option<String> {
+    let names: Vec<String> = (parts_of_file(project, part).into_iter())
+        .filter(|p| is_surface_part(project, *p))
+        .map(|p| format!("'{}'", project.part_name(p)))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Not replaced: {}, made from the surfaces of the same file. It keeps the old file; to \
+         use the new one, replace it too.",
+        names.join(", ")
+    ))
 }
 
 /// The parts made from the same CAD file as `part`, itself included, in project order.
@@ -432,7 +467,13 @@ pub fn replace_file(
     file_name: &str,
     bytes: &[u8],
 ) -> Result<BodiesUpdate, MeshError> {
-    let group = parts_of_file(project, part);
+    if is_surface_part(project, part) {
+        return Err(MeshError::Input(
+            "That part comes from the surfaces of its file, not from a solid body.".into(),
+        ));
+    }
+    // A part from the surfaces of the same file is no body: it is replaced by itself.
+    let group = solid_parts_of_file(project, part);
     let old = project
         .part(part)
         .ok_or_else(|| MeshError::Input("The part was not found.".into()))?;

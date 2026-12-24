@@ -269,6 +269,8 @@ pub struct UnreliableArea {
 /// Everything about parts, joints and connectors of one run.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AssemblyResults {
+    /// The display units the warnings and notes are written in: the run's.
+    pub units: Option<crate::units::DisplayUnits>,
     /// The study's parts, in its order.
     pub parts: Vec<PartResult>,
     /// The joints that hold, in the study's order.

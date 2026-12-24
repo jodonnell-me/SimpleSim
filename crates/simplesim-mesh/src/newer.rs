@@ -8,9 +8,10 @@ use simplesim_core::{
     ShellSource, StepFile,
 };
 
+use crate::bodies::{solid_parts_of_file, surfaces_left};
 use crate::{
-    BodiesUpdate, MeshError, SectionUpdates, parts_of_file, pick_shell, read_bodies, read_cad,
-    reimport_sections, replace_file,
+    BodiesUpdate, MeshError, SectionUpdates, pick_shell, read_bodies, read_cad, reimport_sections,
+    replace_file,
 };
 
 /// The new geometry of one part, for `Command::ReplacePartGeometry`.
@@ -68,7 +69,7 @@ pub fn read_newer_file(
     // A part of a file with several bodies, or a new file with several: match the bodies.
     let assembly = bodies.len() > 1
         || project.part(part).is_some_and(|p| p.body.is_some())
-        || parts_of_file(project, part).len() > 1;
+        || solid_parts_of_file(project, part).len() > 1;
     if assembly {
         let update = replace_file(project, part, file_name, bytes).map_err(failed)?;
         return Ok(NewerFile::Bodies(Box::new(update)));
@@ -79,7 +80,8 @@ pub fn read_newer_file(
         ));
     };
     let step = StepFile::new(file_name, bytes.to_vec());
-    let sections = reimport_sections(project, part, &step, &imported.faces);
+    let mut sections = reimport_sections(project, part, &step, &imported.faces);
+    sections.kept.extend(surfaces_left(project, part));
     Ok(NewerFile::One(Box::new(NewPartFile {
         faces: imported.faces,
         edges: imported.edges,

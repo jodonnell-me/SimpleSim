@@ -709,6 +709,9 @@ fn cmd_solve(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     if let Some(thin) = results.thin.as_deref() {
         text.push_str(&simplesim_mcp::thin_report::results_lines(&project, thin));
     }
+    if let Some(note) = results.units_note(project.display_units) {
+        text.push_str(&format!("{note}\n"));
+    }
     out.write_all(text.as_bytes()).map_err(output_error)
 }
 

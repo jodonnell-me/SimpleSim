@@ -5,7 +5,10 @@
 //! Screens: `results-sheet` (Simple) and `results-sheet-side` (Advanced, the top side),
 //! `results-beams` (Simple) and `results-beams-advanced` (deformed, Hot spots open),
 //! `results-shapes` (every cross-section), `graphs` (a simply supported beam with a load in
-//! the middle) and `graphs-cantilever`; add `-dark` for the dark look.
+//! the middle) and `graphs-cantilever`; `results-example-bracket` and `results-example-frame`
+//! open the two examples of 0.9.6 instead (issue #374); add `-dark` for the dark look. With
+//! `-card` after an example's name the picture is the 3D view alone, for its card on the Start
+//! page.
 
 use std::path::Path;
 
@@ -244,6 +247,14 @@ fn shapes(app: &mut SimpleSimApp) -> Result<(), String> {
     push(app, &ends, [0.0, 0.0, -100.0])
 }
 
+/// Opens the shipped example `id`, as the Start page does.
+fn example(app: &mut SimpleSimApp, id: &str) -> Result<(), String> {
+    let dir = simplesim_core::examples::examples_dir().ok_or("No examples folder was found.")?;
+    let path = dir.join(format!("{id}.ssim"));
+    app.doc = crate::document::Document::open(&path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
     let square = SectionShape::Rectangle {
         height: 40.0,
@@ -264,6 +275,8 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
             supports_and_load(app)
         }
         "results-shapes" => shapes(app),
+        "results-example-bracket" => example(app, "sheet-bracket"),
+        "results-example-frame" => example(app, "tube-frame"),
         "graphs" => {
             app.settings.mode = UiMode::Advanced;
             let id = section(app, "Rectangle 40 × 20", square)?;
@@ -301,7 +314,7 @@ fn arrange(app: &mut SimpleSimApp, screen: &str) -> Result<(), String> {
         other => Err(format!(
             "'{other}' is not understood. Use results-sheet, results-sheet-side, \
              results-beams, results-beams-advanced, results-shapes, graphs or \
-             graphs-cantilever (-dark)."
+             graphs-cantilever, results-example-bracket or results-example-frame (-dark)."
         )),
     }
 }
@@ -312,6 +325,8 @@ pub(crate) fn run(out: &Path, screen: &str, dark: bool) -> Result<(), String> {
     app.start.open = false;
     app.settings.dark = dark;
     app.settings.smooth_view_changes = false;
+    let card = screen.ends_with("-card");
+    let screen = screen.trim_end_matches("-card");
     arrange(&mut app, screen)?;
     crate::joint_search::finish(&mut app);
     let ctx = egui::Context::default();
@@ -365,6 +380,12 @@ pub(crate) fn run(out: &Path, screen: &str, dark: bool) -> Result<(), String> {
             .request_view(Vec3Gl::new(1.0, -0.35, 0.45).normalize(), Vec3Gl::Z);
     }
     app.view.zoom_to_fit();
+    if card {
+        let image =
+            screenshot::render_image(&mut app.view, &input, &device, &queue, [WIDTH, HEIGHT])?;
+        return std::fs::write(out, screenshot::bmp_bytes(&image))
+            .map_err(|e| format!("Could not write '{}': {e}", out.display()));
+    }
     let left = screenshot::render_image(&mut app.view, &input, &device, &queue, view_size)?;
     let mut image = Image {
         width: WIDTH,

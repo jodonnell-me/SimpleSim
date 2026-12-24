@@ -116,10 +116,11 @@ fn a_newer_file_replaces_surfaces_and_beam_lines() {
         "sheet.step",
         "Rectangle(1) = {0, 0, 0, 100, 20};",
     );
+    // The same face, and one more above it.
     let longer = script_file(
         dir.path(),
         "sheet2.step",
-        "Rectangle(1) = {0, 0, 0, 120, 20};",
+        "Rectangle(1) = {0, 0, 0, 100, 20};\nRectangle(2) = {0, 0, 50, 100, 20};",
     );
     let mut s = Server::new();
     ok(&mut s, "import_cad", json!({"path": sheet}));

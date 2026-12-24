@@ -6,7 +6,10 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use simplesim_core::file;
+use simplesim_core::cross_section::SectionSize;
+use simplesim_core::design::{DesignParameter, DesignValues};
+use simplesim_core::model::Dimension;
+use simplesim_core::{Command, CrossSectionId, Project, Session, file};
 
 fn good(args: &[&str]) -> String {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -127,4 +130,43 @@ fn reimport_measures_a_shell_again_and_info_says_what_it_uses() {
     ] {
         assert!(info.contains(says), "{info}");
     }
+}
+
+#[test]
+fn info_shows_the_note_of_a_design_study_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.ssim");
+    let mut s = Session::new(Project::new("t"));
+    let shape = json!({"command": "add_cross_section", "name": "R",
+        "shape": {"type": "rectangle", "height": 10.0, "width": 5.0}});
+    let add: Command = serde_json::from_value(shape).unwrap();
+    let section = s.apply(add).unwrap().created[0];
+    s.apply(Command::NewStudy {
+        name: "Study 1".into(),
+        dimension: Dimension::Solid3d,
+        part: None,
+        section: None,
+    })
+    .unwrap();
+    let study = s.project().studies[0].id;
+    s.apply(Command::AddDesignStudy {
+        name: "D".into(),
+        study,
+        parameter: DesignParameter::CrossSection {
+            cross_section: CrossSectionId(section),
+            size: SectionSize::Height,
+        },
+        values: DesignValues::List {
+            values: vec![10.0, 20.0],
+        },
+    })
+    .unwrap();
+    let ds = &s.project().design_studies[0];
+    let (id, mut row) = (ds.id, ds.table[0].clone());
+    row.note = Some("joint 'A' is gone".into());
+    s.apply(Command::RecordDesignRow { id, index: 0, row })
+        .unwrap();
+    file::save(s.project(), &path).unwrap();
+    let info = good(&["info", text(&path)]);
+    assert!(info.contains("joint 'A' is gone"), "{info}");
 }

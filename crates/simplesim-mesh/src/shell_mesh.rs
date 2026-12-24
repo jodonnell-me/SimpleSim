@@ -156,12 +156,30 @@ pub(crate) fn mesh_held_shell(
     }
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
     let file = TempFile::write(&ext, &part.step.bytes)?;
-    let mesh = read_logged(|s| {
-        let opened = open_shell(s, file.path(), part, shell)?;
-        check_cancel(control)?;
-        set_progress(control, 0.1);
-        mesh_opened(s, part, shell, opened, settings, (&held, sizes), control)
-    })?;
+    let attempt = |moves: Option<f64>| {
+        read_logged(|s| {
+            if let Some(moves) = moves {
+                s.set_number("Mesh.RandomFactor", moves)?;
+            }
+            let opened = open_shell(s, file.path(), part, shell)?;
+            check_cancel(control)?;
+            set_progress(control, 0.1);
+            let mesh = mesh_opened(s, part, shell, opened, settings, (&held, sizes), control)?;
+            if moves.is_some() {
+                s.set_number("Mesh.RandomFactor", USUAL_MOVES)?;
+            }
+            Ok(mesh)
+        })
+    };
+    // An error leaves Gmsh locked; `read_logged` then starts it afresh, with its usual options.
+    let mut made = attempt(None);
+    for moves in LARGER_MOVES {
+        if !matches!(&made, Err(MeshError::Gmsh(m)) if m.contains("Identical points")) {
+            break;
+        }
+        made = attempt(Some(moves));
+    }
+    let mesh = made?;
     check_cancel(control)?;
     mesh.validate().map_err(MeshError::Gmsh)?;
     control.update(|p| {
@@ -172,6 +190,14 @@ pub(crate) fn mesh_held_shell(
     });
     Ok(mesh)
 }
+
+/// Gmsh's own `Mesh.RandomFactor`: how far it moves the points at random while it finds the
+/// triangles, so that no two are at the same place, as a part of the size of the face. The moves
+/// do not stay in the mesh.
+const USUAL_MOVES: f64 = 1e-9;
+/// What to try when that is too little, as Gmsh itself advises. It happens on very long and thin
+/// faces, on Windows above all, whose random numbers have few steps.
+const LARGER_MOVES: [f64; 3] = [1e-8, 1e-7, 1e-6];
 
 /// The faces of a shell in the open model.
 struct Opened {

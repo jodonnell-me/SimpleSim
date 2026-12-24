@@ -509,8 +509,8 @@ fn contacts(
                     ways = Some(Ways::from(thin, e));
                 }
                 let far = (deep_here + least_deep(groups[*j])) * NEIGHBOURS + limit;
-                let mut leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
-                return !ways.as_mut().is_some_and(&mut leads);
+                let leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
+                return !ways.as_mut().is_some_and(leads);
             }
             true
         });
@@ -542,8 +542,8 @@ fn contacts(
                 if ways.as_ref().is_none_or(|w| w.from != e) {
                     ways = Some(Ways::from(thin, e));
                 }
-                let mut leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
-                if ways.as_mut().is_some_and(&mut leads) {
+                let leads = |w: &mut Ways| w.lead_to(thin, at_node, f, far);
+                if ways.as_mut().is_some_and(leads) {
                     continue;
                 }
             }

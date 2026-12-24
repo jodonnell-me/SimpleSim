@@ -1157,21 +1157,80 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Foils of 0.5 and 0.1 mm, 100 mm long, joined by a bolt: accuracy of the solution; balance of forces | the limits of the solve checks | 5e-14; 1e-7 | 1e-6 |
 
    *What sheets do not show here:*
-   * **A sideways load also changes the pull of a bolt a little.** In solids that lie on each other (Sliding), 1000 N
-     across press the bolt of the lap joints together with 25 to 85 N. Sheets give 0. That is the +1.0 % of the tightened lap joint. A bolt that is not
-     tightened gets up to 2 MPa less than in solids by that.
-   * **A foot that is glued to the block down to its edge and pulled up at that edge.** The bracket above with a
-     Sliding joint under its foot moves up by 3.7e-3 mm, +2 % against the solid, but its top goes sideways by
-     6.0e-3 (surfaces) or 2.1e-3 mm (picked faces) instead of 4.5e-3: +32 and −53 %. It is not the bolt: with a
-     Bonded joint and **no bolt** it is +16 and −50 %. The corner turns by what happens within one thickness of it,
-     which the joints of section 17 cannot show. In reality the edge would open; a Sliding joint tells that it
-     pulls.
+   * **A sideways load also changes the pull of a bolt.** In solids that lie on each other (Sliding), a
+     load across the bolt presses it together with 11 to 85 N for every 1000 N: 25 to 85 N in the lap joints,
+     11 to 13 N in the sheets on a block. Sheets give 0 and 5 N, so they show **more clamping force than there is**.
+     For a well tightened bolt that is little (+1.0 % in the lap joint, +1.5 % for M16 with 30 kN and 5 kN
+     across), but not if the load across is far above the tightening: with 1000 N of tightening and 5000 N
+     across, solids keep 755 N and sheets 997 N, +32 %. A bolt that is not tightened gets up to 2 MPa less
+     than in solids by that.
+   * **The corner of a folded sheet.** See "Folded sheets" below: the bracket on its block is 1 to 6 % too soft.
+     Pulled up at its foot edge its top goes sideways by 3.9e-3 to 4.0e-3 mm in place of 4.5e-3 (−12 to −14 %; with
+     a Bonded joint −15 to −16 %), while it moves up by 3.65e-3 (−1 to 0 %). In reality the edge would open; a
+     Sliding joint tells that it pulls.
+   * **The peak of the pull at the border of a Sliding joint.** Solids show the highest value at one point there,
+     which grows with a finer mesh; sheets show the mean over half a thickness. Lap joints of 4 and 3 mm:
+     solids (Tet10 of 4 mm, 1.2 mm at the hole) 38 and 15 MPa on 19 and 30 % of the area, sheets with elements of 8 to
+     3 mm 15 to 43 and 10 to 12 MPa on 20 to 41 %. A sheet pulled off a block evenly with 5 MPa: 5.00 MPa.
    * **Contact.** A pin pushes on the wall of a hole on one side and pulls on the other, for sheets as for solids
      since 0.9.4. Contact is not calculated; the results say so, and the area within one hole diameter is marked
      and left out of adaptive meshing.
 
    *Tried and left out:* half the thickness under the head as an elastic layer, against pull, tilting and shear.
    It made the slip of the lap joints worse: up to +7 % instead of −1.9 to +3.4 %.
+
+   *Holes a little off one line*, up to the accepted 0.01 mm, on sheets of 2, 0.5 and 0.1 mm: pull, bending and
+   movement within 0.01 % of holes on one line. Before, a run with holes 0.008 mm apart was refused.
+
+   *A pin in a part of a circle* (a notch of half a circle, a corner of a quarter) has the same shear and bending in
+   sheets and solids. Both note that the pin also holds where a real one would come out.
+
+   *A spring marks nothing on a sheet as not reliable:* the stress is that of the same force as a load, to 1e-5.
+
+   *Folded sheets* (`crates/simplesim-bench/tests/thin/folds.rs`). An angle, foot 40 mm (outside), 40 mm wide, pushed at the
+   end of its upright square to it. How much more it moves than the solid (Tet10 of 1.5 mm, of 1 mm or less for
+   1 mm sheets), with elements of 2.5 mm. **Made of its middles, or of the faces on the outside or on the inside of
+   the fold, it is the same to 0.2 %.**
+
+   | Upright × thickness (mm), angle | Foot held at its end | Its lower face fixed | Bonded on a steel block |
+   |---|---|---|---|
+   | 20 × 3, 90° | +2.9 | +2.3 | +7.1 % |
+   | 40 × 3 | +2.4 | +1.0 | +3.2 % |
+   | 80 × 3 | +1.9 | +0.5 | +1.6 % |
+   | 40 × 1, foot 1 | +0.9 | +0.6 | not calculated |
+   | 40 × 6, foot 6 | +5.3 | +2.0 | +8.4 % |
+   | 40 × 5, foot 3 | +3.7 | −2.5 | +2.5 % |
+   | 40 × 3, foot 5 | +6.8 | +7.7 | +9.6 % |
+   | 40 × 3, 60° | +8.6 | +9.8 | +10.8 % |
+   | 40 × 3, 120° | +0.9 | −3.1 | −0.3 % |
+   | 40 × 3, 150° | +0.4 | −5.7 | −1.5 % |
+   | 20, 40, 80 × 3 with a Sliding joint | | | +6.8, +3.2, +1.5 % |
+   | 40 × 3 on the block, pulled along the upright | | | −1.9 % |
+
+   (60° is made of its middles only.)
+
+   With elements of 10 and 5 mm the first three rows are 0 to 5 % lower. Tolerances on every pull request: 5 % against
+   the solid; 0.5 % between the three ways (on a block 1 %).
+
+   *What was wrong.* The picked faces run on to the outer corner, so each leg was half a thickness too long: the 40 mm
+   angle moved 9 to 15 % too much, the 20 mm one up to 32 %. And the joint of the foot ended at the middle
+   of the upright, half a thickness before the material does, with a foot that could bend below the upright: 15 to
+   22 % more on a block with both ways of making the sheet. Now the sheets end where their middles meet, and the joint holds
+   a pad as wide as the upright below the corner, which moves as one with the fold (`thin/middles.rs`, `thin/joints.rs`).
+   Nothing in either is fitted to these numbers.
+
+   *What is left* is the theory of sheets. It bends the legs up to the point where the middles meet, half a thickness
+   inside the solid corner, and joins them stiffly there. The error in movement falls with the length of the leg: about
+   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse, about 10 %
+   at 13 thicknesses, as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
+   of +3.2 %, on a much stiffer one +1.6 %.
+
+   *Not covered:* angles below 90° cannot be made of picked faces yet (the program takes the two faces for the two
+   sides of one sheet); two **separate** sheets that meet at a corner with a joint have no pad below it. Where a hole or
+   another fold is nearer to a fold than about a thickness, the sheet keeps its length there, with a note.
+
+   *Tubes and boxes:* a square tube 30 × 30 × 3, 60 mm long, pushed sideways, and the same with a lid under its weight,
+   picked from outside or inside against its middles: movement 0.02 %, volume exact (tolerance 0.5 and 0.1 %).
 
    *Solids are unchanged.* 116 runs of the assembly suite were compared bit for bit with the build before
    (movements, stress, strain, reactions, checks, error estimate, everything on parts, joints and connectors,

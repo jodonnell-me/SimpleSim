@@ -2022,8 +2022,9 @@ impl Maker<'_> {
         if corners {
             out.notes.push(format!(
                 "Joint '{}': a sheet has a corner on this joint. The part of the sheet that stands up \
-                 there moves a little too far: by up to about 5 % if it is 10 times as long as it is \
-                 thick, less if it is longer, more if it is shorter.",
+                 there moves a little too far: by about 5 % if it is 10 times as long as it is thick, \
+                 less if it is longer. It is more, up to about 10 %, if it is shorter, if the part \
+                 below is the thicker one, or if the angle is below 90°.",
                 self.joint.name
             ));
         }

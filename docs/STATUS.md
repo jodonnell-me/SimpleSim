@@ -89,7 +89,13 @@ GitHub milestone "0.9.6". File format 12.
 - #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
 - #369 (adaptive meshing on shells) built; the review asks for changes: "target reached" can come too early
   on thin sheets (says 4.6 %, true 6.7 %).
-- In work: #368 bolts and pins in sheets; the pressure on a sheet as part of its stress (tubes under
+- #368 (bolts and pins in sheets) built and reviewed, corrected: folded sheets of picked faces end where their
+  middles meet (`thin/middles.rs`), the joint of an angle on another part holds its corner (pads in
+  `thin/joints.rs`). An angle on a block moves about 5 % more than solids at 10 thicknesses (before up to
+  30 %), about 10 % with a foot thicker than the upright or below 90°.
+  Open: angles below 90° cannot be picked from a solid (`pick_shell` takes the faces for two sides of a
+  sheet); no pad where two separate sheets meet at a corner.
+- In work: the pressure on a sheet as part of its stress (tubes under
   pressure now show 12 % too little at diameter/thickness 10); #370 design study.
 - Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
   solid's mesh; then the final engine review and PR, then the screens.

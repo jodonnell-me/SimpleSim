@@ -44,6 +44,7 @@
 //! [`simplesim_core::error_estimate::ErrorEstimate::beams_left_out`] says so.
 
 use super::Thin;
+use super::middles::Moved;
 use super::rims::{self, AtRim, Rim};
 use crate::coupling::cross;
 use crate::error_estimate::{quadratic_basis, solve_small};
@@ -79,6 +80,8 @@ struct Own {
 #[derive(Default)]
 pub(crate) struct Stresses {
     elements: Vec<Own>,
+    /// The middles and normals of elements near folds (`middles`).
+    moved: Moved,
     materials: Vec<Compliance>,
     /// The edges with a thin layer; see `super::rims`.
     pub rims: Vec<Rim>,
@@ -95,6 +98,14 @@ pub(crate) struct Energies {
 }
 
 impl Stresses {
+    /// None yet, for the shells of a study.
+    pub fn of(thin: &Thin) -> Self {
+        Self {
+            moved: thin.middles.moved.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Takes those of the next element, in the state `movements`. `part`: the place of its part
     /// among the shells.
     pub fn add(&mut self, shell: &Shell, movements: &[f64], part: usize) -> Result<(), SolveError> {
@@ -122,7 +133,7 @@ impl Stresses {
         shells: &[ShellResult],
         control: &RunControl,
     ) -> Result<Energies, SolveError> {
-        let places = Places::of(mesh, shells)?;
+        let places = Places::of(mesh, shells, &self.moved)?;
         let better = self.recover(mesh, &places, control)?;
         let nodes = places.per_element;
         let mut out = self.energies(control, |e, l, p| {
@@ -321,7 +332,7 @@ struct Places {
 }
 
 impl Places {
-    fn of(mesh: &FeMesh, shells: &[ShellResult]) -> Result<Self, SolveError> {
+    fn of(mesh: &FeMesh, shells: &[ShellResult], moved: &Moved) -> Result<Self, SolveError> {
         let per_element = if mesh.shells.tri_mid.is_empty() { 3 } else { 6 };
         let wrong = || SolveError::Numerical("the results do not belong to this mesh.".into());
         let mut of = vec![usize::MAX; per_element * mesh.shells.tris.len()];
@@ -336,12 +347,16 @@ impl Places {
                 let place = all.get_mut(*to).ok_or_else(wrong)?;
                 if place.is_none() {
                     let e = s.elements.start + i / per_element;
-                    let middle = mesh.shells.middle_of(e, &mesh.nodes).ok_or_else(wrong)?;
-                    let normal = mesh.shells.normals_of(e)[i % per_element];
-                    *place = Some(Place {
-                        at: middle[i % per_element],
-                        axes: axes_on(normal),
-                    });
+                    let k = i % per_element;
+                    let (at, normal) = match moved.get(&e) {
+                        Some((places, normals)) => (places[k], normals[k]),
+                        None => {
+                            let middle = mesh.shells.middle_of(e, &mesh.nodes);
+                            (middle.ok_or_else(wrong)?[k], mesh.shells.normals_of(e)[k])
+                        }
+                    };
+                    let axes = axes_on(normal);
+                    *place = Some(Place { at, axes });
                 }
             }
         }
@@ -416,7 +431,7 @@ pub fn shell_error_against(
     let mut u: Vec<f64> = results.displacement.concat();
     u.extend(thin.turning.iter().flat_map(|n| rotation[*n]));
     let control = RunControl::new();
-    let mut own = Stresses::default();
+    let mut own = Stresses::of(&thin);
     let mut unused = vec![0.0; u.len()];
     let mut problem = Ok(());
     thin.forces(

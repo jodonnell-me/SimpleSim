@@ -38,6 +38,7 @@ mod held;
 mod holes;
 mod joints;
 mod limits;
+mod middles;
 mod push;
 mod relief;
 mod report;
@@ -84,6 +85,8 @@ pub(crate) struct Thin<'a> {
     mesh: &'a FeMesh,
     /// For every node of the mesh its place in the equations: for shells in the middle.
     pub points: Vec<Point>,
+    /// Where the middles of the sheets are near folds.
+    middles: middles::Middles,
     /// The mesh node of every turning node, in their order behind the nodes of the mesh.
     pub turning: Vec<usize>,
     turn_of: Vec<usize>,
@@ -169,6 +172,7 @@ impl<'a> Thin<'a> {
         let mut out = Self {
             mesh,
             points: Vec::new(),
+            middles: middles::Middles::default(),
             turning: Vec::new(),
             turn_of: Vec::new(),
             reach: Vec::new(),

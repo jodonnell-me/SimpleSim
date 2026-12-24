@@ -918,7 +918,6 @@ impl Thin<'_> {
 
     /// The middles of elements of shells.
     fn sheets_as_ground(&self, elements: Vec<usize>) -> Ground {
-        let shells = &self.mesh.shells;
         let mut out = Ground {
             patches: Patches::default(),
             elements: Vec::new(),
@@ -927,8 +926,8 @@ impl Thin<'_> {
         };
         let mut list = Vec::new();
         for e in elements {
-            let middle = shells.middle_of(e, &self.mesh.nodes);
-            let Some(patch) = middle.and_then(|m| Patch::new(&m)) else {
+            let middle = self.middle_of(e);
+            let Some(patch) = middle.and_then(|m| Patch::new(&m.0)) else {
                 continue;
             };
             list.push(patch);
@@ -1427,8 +1426,8 @@ impl Maker<'_> {
     }
 
     fn own_patch(&self, e: usize) -> Result<Patch, SolveError> {
-        let middle = (self.mesh().shells).middle_of(e, &self.mesh().nodes);
-        (middle.and_then(|m| Patch::new(&m)))
+        let middle = self.thin.middle_of(e);
+        (middle.and_then(|m| Patch::new(&m.0)))
             .ok_or_else(|| SolveError::Numerical("a shell element is on no face.".into()))
     }
 
@@ -1451,8 +1450,8 @@ impl Maker<'_> {
             let corners = [nodes[k], nodes[(k + 1) % 3]];
             let own = self.own_patch(e)?;
             let (thick, young) = self.thin.sheet_of(e);
-            let normals = self.mesh().shells.normals_of(e);
-            let normals: Patch = Patch::new(&normals)
+            let normals = self.thin.middle_of(e);
+            let normals: Patch = (normals.and_then(|m| Patch::new(&m.1)))
                 .ok_or_else(|| SolveError::Numerical("a shell element has no normals.".into()))?;
             let reach = self.far + self.thin.room(e);
             for (z, wz) in GAUSS {

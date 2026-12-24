@@ -46,7 +46,7 @@ fn a_channel_held_at_one_end() {
     assert!(w.in_simple_mode() && w.missing_share() > 0.1);
     assert!(
         w.text
-            .starts_with("Beam 1 of frame 'Arm' is twisted, and at point 1"),
+            .starts_with("Beam 1 of 'Arm' is twisted, and at point 1"),
         "{}",
         w.text
     );

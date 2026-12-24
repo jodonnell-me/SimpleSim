@@ -33,6 +33,8 @@ const STRONGLY_CURVED: f64 = 10.0;
 const FLAT: f64 = 3.0;
 /// A stress that adds less than this share to the highest one is not worth a word.
 const NOT_WORTH: f64 = 0.01;
+/// Below this share of the highest stress of the study a frame has none.
+const NOTHING: f64 = 1e-6;
 
 /// The averaged values of the sheets, and what else is summed up over the elements.
 pub(crate) struct Sheets {
@@ -328,7 +330,7 @@ pub(crate) fn report(
         for s in &result.sections {
             if let Some(r) = s.corner_rounding {
                 out.notes.push(format!(
-                    "Frame '{}': the inside corners of cross-section '{}' are calculated with a \
+                    "'{}': the inside corners of cross-section '{}' are calculated with a \
                      rounding of {}, as large as the thinner wall. A sharper corner has a higher \
                      stress when the beam is twisted or sheared.",
                     f.frame.name,
@@ -340,7 +342,6 @@ pub(crate) fn report(
         out.notes.extend(mirrored(f));
         out.warnings
             .extend(held_warping(project, thin, f, rods, u, &result));
-        out.soft_corners.extend(thin.soft_corners(f, u));
         out.frames.push(result);
     }
 
@@ -375,6 +376,16 @@ pub(crate) fn report(
     }
     for i in &mut out.items {
         i.largest_displacement = highest(mesh, i.nodes.clone(), |n| norm(fields.displacement[n]));
+    }
+    // A frame that carries next to nothing against the rest has only the rounding of the solution in it.
+    let highest = |i: &ItemResult| i.highest_stress.map_or(0.0, |s| s.value);
+    let most = out.items.iter().map(highest).fold(0.0, f64::max);
+    out.warnings.retain(|w| w.extra > NOT_WORTH * most);
+    for f in &thin.frames {
+        let own = (out.items.iter()).find(|i| i.item == StudyItem::Frame(f.frame.id));
+        if own.is_some_and(|i| highest(i) > NOTHING * most) {
+            out.soft_corners.extend(thin.soft_corners(f, u));
+        }
     }
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
@@ -658,7 +669,7 @@ fn mirrored(f: &Frame) -> Option<String> {
     }
     (!pairs.is_empty()).then(|| {
         format!(
-            "Frame '{}': beams {list} go on in one line but are drawn in opposite directions, so \
+            "'{}': beams {list} go on in one line but are drawn in opposite directions, so \
              cross-section '{name}' points to opposite sides in them. If you do not want that, draw \
              one of them the other way round.",
             f.frame.name
@@ -932,7 +943,7 @@ fn held_warping(
         let beams = list(ids.iter().map(|b| b.0).collect(), "Beam");
         let stress = |v| units.value_text(Quantity::Stress, v);
         let text = format!(
-            "{beams} of frame '{}' {} twisted, and at {points} the cross-section cannot warp freely. \
+            "{beams} of '{}' {} twisted, and at {points} the cross-section cannot warp freely. \
              The stress there is about {} more than shown. This is an estimate, and not in the \
              results: the highest stress shown for {} is {}, and with it there can be up to {}.{}",
             f.frame.name,

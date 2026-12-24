@@ -1142,7 +1142,7 @@ BooleanFragments{ Surface{1:3}; Delete; }{}",
     println!("{warned:?}");
     assert_eq!(warned.len(), 1);
     assert!(warned[0].starts_with(
-        "Frame 'Frame', beam 3: only 5.5 times as long as the cross-section is high (110 mm against 20 mm)."
+        "'Frame', beam 3: only 5.5 times as long as the cross-section is high (110 mm against 20 mm)."
     ));
     let why = frame(50.0, 300.0).refused();
     println!("{why}");
@@ -1251,7 +1251,25 @@ fn one_sentence_for_many_sheets_or_beams() {
     let (warned, _) = limits_of(&m.run());
     println!("{warned:?}");
     assert_eq!(warned.len(), 1);
-    assert!(warned[0].starts_with("Frame 'Star': 5 members are less than 10 times"));
+    assert!(warned[0].starts_with("'Star', beams 1, 2, 3, 4, 5: only 5 times as long"));
+}
+
+/// The table of the pictures: two short rails without a load. One sentence on their length, and none on the
+/// rounding of their twist. Nor do they count for the corners: a solid of the table without them moves 2.7 % more
+/// than the beams with the rails standing on the legs and 7.3 % with the hollows open to each other, the
+/// softer of the two (`limits_solids::table_a_table`).
+#[test]
+fn a_table_of_tubes() {
+    let (m, _) = super::limits_solids::table_frame();
+    let r = m.run();
+    let (warned, _) = limits_of(&r);
+    println!("{:?}", r.mesh.notes);
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with("'Beams 1', beams 6, 8: only 8.7 times as long"));
+    assert!(thin(&r).warnings.is_empty());
+    let soft = &thin(&r).soft_corners[0];
+    assert!((soft.share - 0.073).abs() < 0.03, "{soft:?}");
+    assert!(soft.without_number.is_empty() && !soft.in_simple_mode());
 }
 
 /// A long profile with short thick sides has a warning although it is long: against solids it moves 11 % (an

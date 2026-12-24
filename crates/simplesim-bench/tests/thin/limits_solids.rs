@@ -553,3 +553,109 @@ fn table_twisted_bars() {
         }
     }
 }
+
+/// The table that the pictures of the program show: square tube 40 × 3, legs of 400 mm fixed at their feet, two
+/// rails of 600 mm that carry 800 N together, and two of 350 mm without a load.
+pub(super) fn table_frame() -> (Model, FrameId) {
+    let m = Model::new();
+    let tube = m.section(
+        "Square tube 40 × 3",
+        SectionShape::RectangularTube {
+            height: 40.0,
+            width: 40.0,
+            wall: 3.0,
+        },
+    );
+    let foot = |x: f64, y: f64| [[x, y, 0.0], [x, y, 400.0]];
+    let at = [
+        foot(0.0, 0.0),
+        foot(600.0, 0.0),
+        foot(600.0, 350.0),
+        foot(0.0, 350.0),
+    ]
+    .concat();
+    let lines = [
+        (1, 2),
+        (3, 4),
+        (5, 6),
+        (7, 8),
+        (2, 4),
+        (4, 6),
+        (6, 8),
+        (8, 2),
+    ];
+    let all = lines.iter().zip(1..);
+    let all = all.map(|((a, b), i)| beam(i, *a, *b, tube)).collect();
+    let f = m.frame("Beams 1", &at, all);
+    m.fix(points(f, &[1, 3, 5, 7]), FixtureKind::Fixed);
+    m.force(beams(f, &[5, 7]), [0.0, 0.0, -800.0]);
+    (m, f)
+}
+
+/// How much more a loaded rail of that table moves in its middle than the beams say: a quarter of it as a
+/// solid. The rails stand on the walls of the legs, or all hollows are open to each other; with and without
+/// the rails that carry nothing.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes"]
+fn table_a_table() {
+    let (m, _) = table_frame();
+    let r = m.run();
+    let beams = r.displacement[nearest(&r, [300.0, 0.0, 400.0])][2];
+    println!("beams: {beams:.5}, {:?}", thin(&r).simple_mode_warnings());
+    for open in [false, true] {
+        for short in [true, false] {
+            for size in [6.0, 4.0] {
+                // The sides of the rail stay apart from those of the leg, to take the load.
+                let mut text =
+                    String::from("Geometry.OCCUnionUnify = 0;\nBox(1) = {-20,-20,0, 40,40,420};\n");
+                let mut outside = String::from("1,2");
+                let from = if open { 0.0 } else { 20.0 };
+                let _ = writeln!(text, "Box(2) = {{{from},-20,380, {},40,40}};", 300.0 - from);
+                let _ = writeln!(
+                    text,
+                    "Box(11) = {{-17,-17,-1, 34,34,422}};\nBox(12) = {{{from},-17,383, {},34,34}};",
+                    301.0 - from
+                );
+                let mut inside = String::from("11,12");
+                if short {
+                    let _ = writeln!(
+                        text,
+                        "Box(3) = {{-20,{from},380, 40,{},40}};\nBox(13) = {{-17,{from},383, 34,{},34}};",
+                        175.0 - from,
+                        176.0 - from
+                    );
+                    outside += ",3";
+                    inside += ",13";
+                }
+                let _ = writeln!(
+                    text,
+                    "BooleanUnion(50) = {{ Volume{{1}}; Delete; }}{{ Volume{{{}}}; Delete; }};
+BooleanDifference{{ Volume{{50}}; Delete; }}{{ Volume{{{inside}}}; Delete; }}",
+                    &outside[2..]
+                );
+                let m = Model::new();
+                let p = m.solid("Table", &text);
+                m.fix(m.faces(p, |f| f.centroid.z < 1e-6), FixtureKind::Fixed);
+                m.hold(m.faces(p, |f| f.centroid.x > 299.9), [true, false, false]);
+                if short {
+                    m.hold(m.faces(p, |f| f.centroid.y > 174.9), [false, true, false]);
+                }
+                // On the sides of the rail, for its length beside the leg.
+                let side = |f: &Face| {
+                    f.centroid.x > 100.0
+                        && f.centroid.x < 299.0
+                        && (f.centroid.y.abs() - 20.0).abs() < 1e-3
+                };
+                m.force(m.faces(p, side), [0.0, 0.0, -200.0 * 280.0 / 300.0]);
+                tet10(&m, size);
+                let r = m.try_run().unwrap();
+                let solid = mean(&r, |x| x[0] > 299.9)[2];
+                println!(
+                    "| open {open}, short rails {short} | {size} mm, {} nodes | {:+.1} |",
+                    r.mesh.nodes.len(),
+                    100.0 * (solid / beams - 1.0)
+                );
+            }
+        }
+    }
+}

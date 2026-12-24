@@ -52,6 +52,7 @@ use super::Thin;
 use super::frames::{Frame, SectionUse};
 use super::push::Takes;
 use super::report::{Sheets, end_forces};
+use crate::beam::Forces;
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
 use crate::solve::SolveError;
@@ -85,6 +86,8 @@ const CURVE: f64 = 30.0;
 const FOLD: f64 = 20.0;
 /// Below this many times as wide as thick a sheet along a fold has a warning.
 const ACROSS: f64 = 5.0;
+/// A member that takes over less than this share of the largest moment at a point does not count there.
+const IDLE: f64 = 0.05;
 /// Extra movement below this share is not told.
 const SOFT: f64 = 0.05;
 
@@ -453,26 +456,31 @@ impl Thin<'_> {
             own.iter_mut().for_each(|x| x.1 /= whole);
             let found = judge(&mut own);
             let name = &f.frame.name;
-            let which = |x: &Slenderness| match &x.on {
-                SlenderOn::Member { beams, .. } => named("beam", beams.iter().map(|b| b.0)),
-                SlenderOn::Sheet { .. } => String::new(),
+            let ids = |x: &Slenderness| -> Vec<u32> {
+                match &x.on {
+                    SlenderOn::Member { beams, .. } => beams.iter().map(|b| b.0).collect(),
+                    SlenderOn::Sheet { .. } => Vec::new(),
+                }
             };
             let sizes = |x: &Slenderness| format!("({} against {})", mm(x.size), mm(x.thickness));
             let what = |list: &[usize], limit: f64| {
                 let x = &own[worst(&own, list)].0;
-                if list.len() == 1 {
+                // Those that are as short as each other in one list.
+                let all = || list.iter().map(|i| &own[*i].0);
+                if all().all(|y| y.ratio() < 1.01 * x.ratio()) {
+                    let ids: BTreeSet<u32> = all().flat_map(ids).collect();
                     return format!(
-                        "Frame '{name}', {}: only {} times as long as the cross-section is high {}.",
-                        which(x),
+                        "'{name}', {}: only {} times as long as the cross-section is high {}.",
+                        named("beam", ids.into_iter()),
                         ratio_text(x.ratio()),
                         sizes(x)
                     );
                 }
                 format!(
-                    "Frame '{name}': {} members are less than {limit} times as long as their \
+                    "'{name}': {} beams are less than {limit} times as long as their \
                      cross-section is high. The worst is {}: only {} times {}.",
                     list.len(),
-                    which(x),
+                    named("beam", ids(x).into_iter()),
                     ratio_text(x.ratio()),
                     sizes(x)
                 )
@@ -497,7 +505,7 @@ impl Thin<'_> {
             let small = found.small;
             if small > 0 {
                 details.push(format!(
-                    "Frame '{}': {small} short {} less than {WARN_BELOW} times as long as high. The stress \
+                    "'{}': {small} short {} less than {WARN_BELOW} times as long as high. The stress \
                      in {} is less exact.",
                     f.frame.name,
                     if small == 1 { "beam is" } else { "beams are" },
@@ -690,11 +698,15 @@ impl Thin<'_> {
     /// square of the sine: measured at 20° to 110°. Then
     ///
     /// ```text
-    ///   extra work = Σ over the corners  ½ k h M²/(E I),    share = extra work / work of the frame
+    ///   extra work = Σ over the ends  ¼ h/(E I) (k M_f² + ½ (M_f² − M²)),
+    ///   share = extra work / work of the frame
     /// ```
     ///
-    /// M is the moment that goes through the corner, in the plane of the two members or out of it. For one
-    /// load the share is that of the movement at the load. Each of the two ends counts for half a corner.
+    /// M is the moment in the middle of the corner and M_f that at the face of the other member, half a height
+    /// away, in the plane of the two members or out of it. The walls get M_f only; the second term is what the
+    /// beams bend on the way through the corner, which k does not have in it. (Without it a rail with a
+    /// load along it, whose moment falls off fast, had twice the number.) For one load the share is that of
+    /// the movement at the load. Each of the two ends counts for half a corner.
     ///
     /// # Without a number
     /// Every other joint at a thin-walled member: more than two members, two that are not equal, or a way that
@@ -704,11 +716,12 @@ impl Thin<'_> {
     /// is no number.
     pub(super) fn soft_corners(&self, f: &Frame, u: &[f64]) -> Option<SoftCorners> {
         /// The end of a beam at a point: where it goes from there, the moment that the point puts on
-        /// it, and its section.
+        /// it, the same half a height outside the point, and its section.
         struct Meets<'s> {
             end: End,
             out: Point,
             moment: Point,
+            outside: Point,
             section: &'s SectionUse<'s>,
         }
         let beams = &f.frame.beams;
@@ -742,13 +755,18 @@ impl Thin<'_> {
                 // The forces inside are what the rest puts on the part before a cut.
                 let sign = if k == 0 { -1.0 } else { 1.0 };
                 let [x, y, z] = r.beam.axes;
-                let m = &both[k];
+                let moment = |m: &Forces| -> Point {
+                    std::array::from_fn(|c| {
+                        sign * (m.torque * x[c] + m.moment_y * y[c] + m.moment_z * z[c])
+                    })
+                };
+                let far = (0.5 * section.height()).min(r.beam.length);
+                let far = if k == 0 { far } else { r.beam.length - far };
                 at.entry(*point).or_default().push(Meets {
                     end: (*beam, k == 1),
                     out: if k == 0 { x } else { x.map(|v| -v) },
-                    moment: std::array::from_fn(|c| {
-                        sign * (m.torque * x[c] + m.moment_y * y[c] + m.moment_z * z[c])
-                    }),
+                    moment: moment(&both[k]),
+                    outside: moment(&r.beam.forces_at(&both[0], r.line, far)),
                     section,
                 });
             }
@@ -770,6 +788,9 @@ impl Thin<'_> {
                     None => members.push((vec![m], m.moment)),
                 }
             }
+            // One that hands over next to nothing, as a rail without a load, bends no wall.
+            let most = members.iter().map(|x| norm(x.1)).fold(0.0, f64::max);
+            members.retain(|x| norm(x.1) > IDLE * most);
             if members.len() < 2 {
                 continue;
             }
@@ -788,7 +809,12 @@ impl Thin<'_> {
                 let k = a.section.height() / i.second_moment_y.max(i.second_moment_z);
                 let turn = turn(a.out, b.out);
                 let own = give(&a.section.section.shape, turn).map(|v| v * k * turn.sin().powi(2));
-                let both = 0.5 * (gives(*ma, n, own) + gives(*mb, n, own));
+                // The way through the corner itself is in the beams already, with the moment there.
+                let less = |m: Point, far: Point| 0.25 * k / young * (dot(m, m) - dot(far, far));
+                let both = 0.5
+                    * (gives(a.outside, n, own) + gives(b.outside, n, own)
+                        - less(*ma, a.outside)
+                        - less(*mb, b.outside));
                 let shape = &a.section.section.shape;
                 // I sections were measured at a right angle only.
                 let measured = !matches!(shape, SectionShape::ISection { .. }) || square(turn);
@@ -815,7 +841,7 @@ impl Thin<'_> {
             rough += here;
             unknown.push((here, *point));
         }
-        let share = extra / work;
+        let share = f64::max(extra, 0.0) / work;
         let measured = share > SOFT;
         // Those that make up most of it.
         let mut points: Vec<BeamPointId> = (unknown.into_iter())
@@ -830,7 +856,7 @@ impl Thin<'_> {
         let mut text = Vec::new();
         if measured {
             text.push(format!(
-                "Frame '{name}': its corners are calculated as stiff, but the walls of its cross-sections are \
+                "'{name}': its corners are calculated as stiff, but the walls of its cross-sections are \
                  thin and give way there. The real movement can be about {:.0} % larger, if the corners \
                  have no stiffening plates. This is an estimate, and not in the results.",
                 100.0 * share
@@ -838,8 +864,8 @@ impl Thin<'_> {
         }
         if !points.is_empty() {
             text.push(format!(
-                "Frame '{name}': thin walls meet at {}. The joint there is calculated as stiff, but it can be \
-                 softer than calculated, and then the frame moves more. SimpleSim has no number for this \
+                "'{name}': thin walls meet at {}. The joint there is calculated as stiff, but it can be \
+                 softer than calculated, and then the beams move more. SimpleSim has no number for this \
                  kind of joint. Calculate the joint as a solid if the movement matters.",
                 named("point", points.iter().map(|p| p.0))
             ));

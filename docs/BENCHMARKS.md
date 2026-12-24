@@ -963,7 +963,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The solids are settled to 1 %, those with walls of 1 mm to 5 %. A corner gives way like some more length
    of the member: `k` times its height, the same for all lengths. From that the program works out the share
    of the movement that is missing (`thin/limits.rs`), with the softer of the two corners. For seven of
-   these cases it says 6.7 to 65 % where the solids have 6.1 to 58 % (`soft_corners`).
+   these cases it says 6.2 to 62 % where the solids have 6.1 to 58 % (`soft_corners`).
 
    *Only what one member hands to another* bends the walls. Beams that go straight on past others are one
    member: a cantilever of tube 20 × 1 moves 3.778 mm with one, five or no side arms, and has no note.
@@ -982,6 +982,20 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    So k goes with the square of the sine of the angle, up to 110°. The program gives a number up to 115° for
    round and square tubes, and for I sections about a right angle only.
+
+   *The moment beside the corner.* The walls get the moment at the face of the other member, and the beams already
+   bend on the way through the corner. With both taken into account six of the seven cases above are within 0.5 %, and the seventh is 62 % for 58 %.
+   It matters where the moment falls off fast. A table of square tube 40 × 3 with
+   legs of 400 mm and rails of 600 mm that carry 400 N each, spread evenly: movement of a rail in its middle, a
+   quarter of it as a solid (elements of 4 mm; 6 mm differs by 0.3) against the beams:
+
+   | | Rails stand on the walls of the legs | All hollows open to each other |
+   |---|---|---|
+   | Only the loaded rails | +2.7 % | +7.3 % |
+   | With short rails of 350 mm without a load | +1.8 % | +22 % |
+
+   The program says about 8 %, with the short rails too: a member that hands over less than 5 % of the moment at a
+   point does not count there.
 
    *Other joints* have no number. A T of tubes: the lower one 400 mm long and held at both ends, the other one,
    150 mm, on its middle and pushed at its end, along the lower one; across both. How much more the solid

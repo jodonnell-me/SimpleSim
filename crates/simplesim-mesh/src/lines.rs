@@ -343,6 +343,9 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
         stops.push(own);
     }
     let one = near_joints(&read, &points, &stops, short);
+    let before: Vec<Vec<BeamPointId>> = (stops.iter())
+        .map(|own| own.iter().map(|x| x.1).collect())
+        .collect();
     for id in stops.iter_mut().flatten().map(|x| &mut x.1) {
         *id = one.of[id];
     }
@@ -374,11 +377,21 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
         stubs += usize::from(list.is_empty());
         pieces.push(list);
     }
+    // A line that is left out has no joints: its two ends became one point only because it is short.
+    let on_lines: BTreeSet<BeamPointId> = (before.iter().zip(&pieces))
+        .filter(|(_, own)| !own.is_empty())
+        .flat_map(|(ids, _)| ids.iter().copied())
+        .collect();
+    let (count, largest) = one.moved(&points, |id| on_lines.contains(&id));
     let twice = drop_doubles(
         s,
         &read,
         &mut pieces,
-        if one.count > 0 { short } else { near },
+        if one.moved(&points, |_| true).0 > 0 {
+            short
+        } else {
+            near
+        },
     )?;
     let ends_at = |own: &[Piece], id: BeamPointId| {
         own.first().is_some_and(|p| p.a == id) || own.last().is_some_and(|p| p.b == id)
@@ -450,12 +463,12 @@ pub(crate) fn beams_of(s: &mut Session, curves: &[i32]) -> Result<CadLines, Mesh
     let curves: Vec<(&Curve, f64)> = left.iter().map(|i| &read[*i]).zip(off_by).collect();
     let crossings = crossings(s, &curves, &lines, &points, &beams, near)?;
     notes.extend(told(joined, &twice, crossings));
-    if one.count > 0 {
+    if count > 0 {
         notes.push(format!(
             "In {} joints on a line are up to {} mm apart. They were made one point, or there would \
              be a very short beam between them.",
-            places(one.count),
-            two_digits(one.largest)
+            places(count),
+            two_digits(largest)
         ));
     }
     if stubs > 0 {
@@ -527,9 +540,19 @@ fn two_digits(x: f64) -> String {
 struct OnePoint {
     /// For every point the one that is kept.
     of: BTreeMap<BeamPointId, BeamPointId>,
-    count: usize,
-    /// The farthest that a point moves (mm).
-    largest: f64,
+}
+
+impl OnePoint {
+    /// How many of the points that `counts` accepts move to another one, and the farthest that one of
+    /// them moves (mm).
+    fn moved(&self, points: &[BeamPoint], counts: impl Fn(BeamPointId) -> bool) -> (usize, f64) {
+        let place = |id: BeamPointId| points[id.0 as usize - 1].position.to_array();
+        (self.of.iter())
+            .filter(|(a, b)| a != b && counts(**a))
+            .fold((0, 0.0), |(count, largest), (a, b)| {
+                (count + 1, largest.max(norm(sub(place(*a), place(*b)))))
+            })
+    }
 }
 
 /// Finds neighbours on a line that are nearer to each other than `short` and makes them one
@@ -604,12 +627,7 @@ fn near_joints(
             break;
         }
     }
-    let moved = of.iter().filter(|(a, b)| a != b);
-    OnePoint {
-        count: moved.clone().count(),
-        largest: (moved.map(|(a, b)| norm(sub(place(*a), place(*b))))).fold(0.0, f64::max),
-        of,
-    }
+    OnePoint { of }
 }
 
 /// Free ends of lines that are close to another line but do not touch it: how many, and the

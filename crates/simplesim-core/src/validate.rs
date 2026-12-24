@@ -397,22 +397,22 @@ impl Project {
                 Some(_) => {}
             },
             Target::Beams { frame, beams } => match self.frame(*frame) {
-                None => out.push(format!("{who} uses frame {frame}, which does not exist.")),
+                None => out.push(format!("{who} uses beams {frame}, which do not exist.")),
                 Some(f) => {
                     for b in beams.iter().filter(|b| f.beam(**b).is_none()) {
                         out.push(format!(
-                            "{who} uses beam {}, which is not in frame '{}'.",
+                            "{who} uses beam {}, which is not in beams '{}'.",
                             b.0, f.name
                         ));
                     }
                 }
             },
             Target::BeamPoints { frame, points } => match self.frame(*frame) {
-                None => out.push(format!("{who} uses frame {frame}, which does not exist.")),
+                None => out.push(format!("{who} uses beams {frame}, which do not exist.")),
                 Some(f) => {
                     for x in points.iter().filter(|x| f.point(**x).is_none()) {
                         out.push(format!(
-                            "{who} uses point {}, which is not in frame '{}'.",
+                            "{who} uses point {}, which is not in beams '{}'.",
                             x.0, f.name
                         ));
                     }
@@ -770,7 +770,7 @@ pub fn load_target_problem(p: &Project, kind: &LoadKind, target: &Target) -> Opt
             return Some("is on edges of the part. Loads go on faces: pick faces instead.".into());
         }
         Target::Beams { .. } => ("beams", "beam", false),
-        Target::BeamPoints { .. } => ("points of a frame", "point", true),
+        Target::BeamPoints { .. } => ("points of beams", "point", true),
         _ => return None,
     };
     let why = match kind {
@@ -787,7 +787,7 @@ pub fn load_target_problem(p: &Project, kind: &LoadKind, target: &Target) -> Opt
         }
         LoadKind::Torque { .. } => {
             return Some(
-                "is a torque on beams. Put a torque on points of the frame instead.".into(),
+                "is a torque on beams. Put a torque on points of the beams instead.".into(),
             );
         }
         LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {

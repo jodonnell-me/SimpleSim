@@ -226,7 +226,7 @@ fn chain_points<'a>(beams: impl IntoIterator<Item = &'a Beam>) -> Option<Vec<Bea
 }
 
 fn check_frame(p: &Project, f: &BeamFrame, out: &mut Vec<String>) {
-    let who = format!("Frame '{}'", f.name);
+    let who = format!("Beams '{}'", f.name);
     let mut points = BTreeSet::new();
     for x in &f.points {
         if !points.insert(x.id) {
@@ -241,7 +241,7 @@ fn check_frame(p: &Project, f: &BeamFrame, out: &mut Vec<String>) {
     }
     let mut beams = BTreeSet::new();
     for b in &f.beams {
-        let beam = format!("Beam {} of frame '{}'", b.id.0, f.name);
+        let beam = format!("Beam {} of beams '{}'", b.id.0, f.name);
         if !beams.insert(b.id) {
             out.push(format!("{who} has beam {} twice.", b.id.0));
         }
@@ -305,7 +305,7 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
         for o in &c.own_frames {
             if p.frame(o.frame).is_none() {
                 out.push(format!(
-                    "Material cell '{}' uses frame {}, which does not exist.",
+                    "Material cell '{}' uses beams {}, which do not exist.",
                     c.name, o.frame
                 ));
             }
@@ -317,7 +317,7 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
             }
             if !seen.insert(o.frame) {
                 out.push(format!(
-                    "Material cell '{}' has two materials for frame '{}'.",
+                    "Material cell '{}' has two materials for beams '{}'.",
                     c.name,
                     p.frame_name(o.frame)
                 ));
@@ -329,13 +329,13 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
         for id in s.frames() {
             if p.frame(*id).is_none() {
                 out.push(format!(
-                    "Study '{}' uses frame {id}, which does not exist.",
+                    "Study '{}' uses beams {id}, which do not exist.",
                     s.name
                 ));
             }
             if !seen.insert(*id) {
                 out.push(format!(
-                    "Study '{}' has frame '{}' twice.",
+                    "Study '{}' has beams '{}' twice.",
                     s.name,
                     p.frame_name(*id)
                 ));
@@ -343,7 +343,7 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
         }
         if s.dimension.is_2d() && !s.frames().is_empty() {
             out.push(format!(
-                "Study '{}' is 2D, and beams only work in 3D. Use a 3D study for a frame.",
+                "Study '{}' is 2D, and beams only work in 3D. Use a 3D study for them.",
                 s.name
             ));
         }
@@ -356,17 +356,17 @@ pub fn problems(f: &BeamFrame) -> Vec<String> {
     let name = &f.name;
     if f.beams.is_empty() {
         return vec![format!(
-            "Frame '{name}' has no beams. Draw a beam between two points."
+            "Beams '{name}' have no lines. Draw a beam between two points."
         )];
     }
     let mut out = Vec::new();
     match f.beams.iter().filter(|b| b.section.is_none()).count() {
         0 => {}
         1 => out.push(format!(
-            "1 beam of frame '{name}' has no cross-section. Choose one."
+            "1 beam of beams '{name}' has no cross-section. Choose one."
         )),
         n => out.push(format!(
-            "{n} beams of frame '{name}' have no cross-section. Choose one."
+            "{n} beams of beams '{name}' have no cross-section. Choose one."
         )),
     }
     out
@@ -385,7 +385,7 @@ pub(crate) fn double_points(f: &BeamFrame) -> Vec<String> {
             .take_while(|b| b.position.x - a.position.x < GAP_LIMIT_MIN);
         for b in near.filter(|b| b.position.minus(a.position).length() < GAP_LIMIT_MIN) {
             out.push(format!(
-                "Points {} and {} of frame '{}' are at the same place, but the beams there are \
+                "Points {} and {} of beams '{}' are at the same place, but the beams there are \
                  not joined. Let the beams end at the same point.",
                 a.id.min(b.id).0,
                 a.id.max(b.id).0,
@@ -407,7 +407,7 @@ pub(crate) fn lonely_points(p: &Project, s: &Study) -> Vec<String> {
         for id in points {
             if !f.beams.iter().any(|b| b.a == *id || b.b == *id) {
                 out.push(format!(
-                    "{who} is on point {} of frame '{}', where no beam ends.",
+                    "{who} is on point {} of beams '{}', where no beam ends.",
                     id.0, f.name
                 ));
             }
@@ -438,7 +438,7 @@ fn missing(kind: &'static str, id: u64) -> CommandError {
 }
 
 fn get_mut(p: &mut Project, id: FrameId) -> Result<&mut BeamFrame, CommandError> {
-    p.frame_mut(id).ok_or_else(|| missing("frame", id.0))
+    p.frame_mut(id).ok_or_else(|| missing("set of beams", id.0))
 }
 
 fn touch(p: &Project, frame: FrameId, fx: &mut Effects) {
@@ -456,7 +456,7 @@ pub(crate) fn add(
     fx: &mut Effects,
 ) -> Result<(), CommandError> {
     if name.trim().is_empty() {
-        return Err(rejected("Give the frame a name."));
+        return Err(rejected("Give the beams a name."));
     }
     let id = FrameId(p.allocate_id());
     p.frames.push(BeamFrame {
@@ -510,11 +510,11 @@ fn detach(f: &mut BeamFrame, lines: &BTreeSet<PartEdgeId>) -> Option<String> {
     match cut.len() {
         0 => None,
         1 => Some(format!(
-            "Beam {list} of frame '{name}' no longer follows its line in the CAD file: it stays as \
+            "Beam {list} of beams '{name}' no longer follows its line in the CAD file: it stays as \
              it is when the file is replaced."
         )),
         _ => Some(format!(
-            "Beams {list} of frame '{name}' no longer follow their line in the CAD file: they stay \
+            "Beams {list} of beams '{name}' no longer follow their line in the CAD file: they stay \
              as they are when the file is replaced."
         )),
     }
@@ -578,6 +578,65 @@ pub(crate) fn update_beams(
     Ok(())
 }
 
+/// `Command::DeleteFrame`.
+pub(crate) fn delete_frame(
+    p: &mut Project,
+    frame: FrameId,
+    fx: &mut Effects,
+) -> Result<(), CommandError> {
+    let f = p
+        .frame(frame)
+        .ok_or_else(|| missing("set of beams", frame.0))?;
+    let on_it = |t: &Target| {
+        matches!(t, Target::Beams { frame: on, .. } | Target::BeamPoints { frame: on, .. }
+            if *on == frame)
+    };
+    // A joint that a search found goes with its beams.
+    let found: Vec<&Target> = (p.studies.iter())
+        .flat_map(|s| &s.assembly.joints)
+        .filter(|j| !j.by_hand)
+        .flat_map(|j| [&j.a, &j.b])
+        .collect();
+    let mut users: Vec<String> = Vec::new();
+    for (who, t) in crate::command::all_targets(p) {
+        if on_it(t) && !found.iter().any(|x| std::ptr::eq(*x, t)) && !users.contains(&who) {
+            users.push(who);
+        }
+    }
+    for d in &p.design_studies {
+        let crate::design::DesignParameter::CrossSection { cross_section, .. } = d.parameter else {
+            continue;
+        };
+        let uses = |f: &BeamFrame| f.beams.iter().any(|b| b.section == Some(cross_section));
+        let only_here = (p.study(d.study)).is_some_and(|s| {
+            s.has_frame(frame)
+                && !(s.frames().iter())
+                    .filter(|x| **x != frame)
+                    .any(|x| p.frame(*x).is_some_and(uses))
+        });
+        if only_here && uses(f) {
+            users.push(format!("design study '{}'", d.name));
+        }
+    }
+    if !users.is_empty() {
+        return Err(CommandError::InUse(format!(
+            "Beams '{}' are used by {}. Remove those uses first.",
+            f.name,
+            crate::command::join_and(&users)
+        )));
+    }
+    touch(p, frame, fx);
+    for s in &mut p.studies {
+        s.assembly.frames.retain(|x| *x != frame);
+        (s.assembly.joints).retain(|j| !on_it(&j.a) && !on_it(&j.b));
+    }
+    for c in &mut p.material_cells {
+        c.own_frames.retain(|o| o.frame != frame);
+    }
+    p.frames.retain(|x| x.id != frame);
+    Ok(())
+}
+
 /// `Command::DeleteBeams`.
 pub(crate) fn delete_beams(
     p: &mut Project,
@@ -586,7 +645,9 @@ pub(crate) fn delete_beams(
     points: &[BeamPointId],
     fx: &mut Effects,
 ) -> Result<(), CommandError> {
-    let f = p.frame(frame).ok_or_else(|| missing("frame", frame.0))?;
+    let f = p
+        .frame(frame)
+        .ok_or_else(|| missing("set of beams", frame.0))?;
     if let Some(id) = beams.iter().find(|id| f.beam(**id).is_none()) {
         return Err(missing("beam", id.0.into()));
     }
@@ -598,7 +659,7 @@ pub(crate) fn delete_beams(
         let mut there = (f.beams.iter()).filter(|b| b.a == *id || b.b == *id);
         if let Some(b) = there.find(|b| !beams.contains(&b.id)) {
             return Err(CommandError::InUse(format!(
-                "Point {} of frame '{name}' is an end of beam {}. Delete that beam too.",
+                "Point {} of beams '{name}' is an end of beam {}. Delete that beam too.",
                 id.0, b.id.0
             )));
         }
@@ -628,7 +689,7 @@ pub(crate) fn delete_beams(
         };
         if let Some(what) = used.filter(|_| !found_again(t)) {
             return Err(CommandError::InUse(format!(
-                "{what} of frame '{name}' is used by {who}. Remove that use first."
+                "{what} of beams '{name}' is used by {who}. Remove that use first."
             )));
         }
     }
@@ -824,11 +885,11 @@ pub(crate) fn replace_file(
 ) -> Result<FrameReport, CommandError> {
     let old = p
         .frame(frame)
-        .ok_or_else(|| missing("frame", frame.0))?
+        .ok_or_else(|| missing("set of beams", frame.0))?
         .clone();
     let Some(source) = &old.source else {
         return Err(rejected(format!(
-            "Frame '{}' was drawn here, so it has no CAD file to replace.",
+            "Beams '{}' were drawn here, so they have no CAD file to replace.",
             old.name
         )));
     };

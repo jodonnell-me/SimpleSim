@@ -33,7 +33,7 @@ fn add_frame(
 ) -> Result<(), MeshError> {
     if frame.beams.is_empty() {
         return Err(MeshError::Input(format!(
-            "Frame '{}' has no beams. Draw a beam between two points.",
+            "Beams '{}' have no lines. Draw a beam between two points.",
             frame.name
         )));
     }
@@ -43,7 +43,7 @@ fn add_frame(
     for id in used {
         let p = frame.point(id).ok_or_else(|| {
             MeshError::Input(format!(
-                "Frame '{}' has no point {}, where a beam ends.",
+                "Beams '{}' have no point {}, where a beam ends.",
                 frame.name, id.0
             ))
         })?;

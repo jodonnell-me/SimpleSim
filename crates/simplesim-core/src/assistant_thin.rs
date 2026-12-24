@@ -69,7 +69,7 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
             beams,
             ..
         } => format!(
-            "Add frame '{name}': {}, {}",
+            "Add beams '{name}': {}, {}",
             count(points.len(), "point"),
             count(beams.len(), "beam")
         ),
@@ -78,13 +78,13 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
             points,
             beams,
         } => format!(
-            "Add {} and {} to frame {}",
+            "Add {} and {} to beams {}",
             count(points.len(), "point"),
             count(beams.len(), "beam"),
             frame_name(before, *frame)
         ),
         Command::MoveBeamPoints { frame, points } => format!(
-            "Move {} of frame {}",
+            "Move {} of beams {}",
             count(points.len(), "point"),
             frame_name(before, *frame)
         ),
@@ -120,7 +120,7 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
             }
             what.dedup();
             format!(
-                "Change {} of frame {}: {}",
+                "Change {} of beams {}: {}",
                 count(beams.len(), "beam"),
                 frame_name(before, *frame),
                 if what.is_empty() {
@@ -130,12 +130,15 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
                 }
             )
         }
+        Command::DeleteFrame { frame } => {
+            format!("Delete the beams {}", frame_name(before, *frame))
+        }
         Command::DeleteBeams {
             frame,
             beams,
             points,
         } => format!(
-            "Delete {} and {} of frame {}",
+            "Delete {} and {} of beams {}",
             count(beams.len(), "beam"),
             count(points.len(), "point"),
             frame_name(before, *frame)
@@ -154,7 +157,7 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
             let name = before.study(*study).map_or("?", |s| s.name.as_str());
             let names: Vec<String> = frames.iter().map(|f| frame_name(before, *f)).collect();
             format!(
-                "Frames of study '{name}': {}",
+                "Beams of study '{name}': {}",
                 if names.is_empty() {
                     "none".to_string()
                 } else {
@@ -169,7 +172,7 @@ pub(crate) fn describe(before: &Project, cmd: &Command, after: &Project) -> Opti
                 .and_then(|m| after.material(m))
                 .map_or("the study's material".to_string(), |m| m.name.clone());
             format!(
-                "Material of frame {}: {material}",
+                "Material of beams {}: {material}",
                 frame_name(before, *frame)
             )
         }

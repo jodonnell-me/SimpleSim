@@ -98,7 +98,10 @@ impl Query {
             return Ok(Self::HotSpots);
         }
         if let Some(rest) = word.strip_prefix("beam:") {
-            let bad = || "beam: needs a frame and a beam number, e.g. beam:Frame 1:2.".to_string();
+            let bad = || {
+                "beam: needs the name of the beams and a beam number, e.g. beam:Beams 1:2."
+                    .to_string()
+            };
             let (frame, beam) = rest.rsplit_once(':').ok_or_else(bad)?;
             return Ok(Self::Beam(frame.into(), beam.parse().map_err(|_| bad())?));
         }

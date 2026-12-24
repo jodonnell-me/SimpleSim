@@ -156,7 +156,7 @@ pub fn foreign_part_problems(p: &Project, study: StudyId) -> Vec<String> {
             if parts.is_empty() || matches!(on, StudyItem::Frame(_)) {
                 let noun = match on {
                     StudyItem::Part(_) => "part",
-                    StudyItem::Frame(_) => "frame",
+                    StudyItem::Frame(_) => "beams",
                 };
                 out.push(format!(
                     "{what} is on {noun} '{other}', which is not in this study. Add the {noun} to \
@@ -407,7 +407,10 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
                 1 => format!("1 {one}"),
                 n => format!("{n} {one}s"),
             };
-            let frames = count(s.frames().len(), "frame");
+            let frames = match s.frames().len() {
+                1 => "1 set of beams".to_owned(),
+                n => format!("{n} sets of beams"),
+            };
             match s.parts().len() {
                 0 => frames,
                 n => format!("{}, {frames}", count(n, "part")),
@@ -460,18 +463,29 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
                 return "No mesh settings".into();
             };
             let two_d = s.dimension.is_2d();
+            let has_solids = s.parts().iter().any(|id| !p.is_shell(*id));
+            let has_shells = s.parts().iter().any(|id| p.is_shell(*id));
+            // Only what the study has: solids, else the shells' own choice, else beams.
+            let shells_only = !two_d && !has_solids && has_shells;
             let (quality, element) = match (c.settings.element, two_d) {
+                _ if shells_only && c.settings.draft_shells => ("Draft", "Tri3"),
+                _ if shells_only => ("High", "Tri6"),
                 (ElementOrder::Linear, false) => ("Draft", "Tet4"),
                 (ElementOrder::Linear, true) => ("Draft", "Tri3"),
                 (ElementOrder::Quadratic, false) => ("High", "Tet10"),
                 (ElementOrder::Quadratic, true) => ("High", "Tri6"),
             };
+            let what = if !has_solids && !has_shells && !s.frames().is_empty() {
+                "Beam elements".to_owned()
+            } else {
+                format!("{quality} ({element})")
+            };
             match c.settings.size {
-                MeshSize::Auto => format!("{quality} ({element})"),
+                MeshSize::Auto => what,
                 MeshSize::Value { size } => {
                     let u = p.display_units;
                     format!(
-                        "{quality} ({element}), {} {}",
+                        "{what}, {} {}",
                         number(u.to_display(Quantity::Length, size)),
                         u.unit_label(Quantity::Length)
                     )

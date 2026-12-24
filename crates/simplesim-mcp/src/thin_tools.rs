@@ -872,8 +872,14 @@ fn delete_beams(project: &Project, args: &Value) -> Result<Plan, String> {
     let points: Vec<BeamPointId> = (numbers(args, "points")?.unwrap_or_default().into_iter())
         .map(BeamPointId)
         .collect();
-    if beams.is_empty() && points.is_empty() {
-        return Err("Give \"beams\" or \"points\" to delete.".into());
+    let all = present(args, "all").and_then(Value::as_bool) == Some(true);
+    if beams.is_empty() && points.is_empty() && !all {
+        return Err("Give \"beams\" or \"points\" to delete, or \"all\": true.".into());
+    }
+    // With no line left, the whole set of beams goes, out of its studies too.
+    let every = !frame.beams.is_empty() && frame.beams.iter().all(|b| beams.contains(&b.id));
+    if all || (every && beams.iter().all(|id| frame.beam(*id).is_some())) {
+        return Ok(Plan::one(Command::DeleteFrame { frame: frame.id }));
     }
     Ok(Plan::one(Command::DeleteBeams {
         frame: frame.id,
@@ -1283,9 +1289,9 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "delete_beams",
-            "Deletes beams and points of a frame. One undo step.",
+            "Deletes beams and points of a frame. With all, or when no beam would be left, the whole frame is deleted and taken out of its studies; refused while a load, a fixture, a joint made by hand or a design study uses it. One undo step.",
             json!({"frame": frame_schema(), "beams": number_list("Beam numbers."),
-                "points": number_list("Point numbers.")}),
+                "points": number_list("Point numbers."), "all": {"type": "boolean"}}),
             &[],
         ),
         tool(

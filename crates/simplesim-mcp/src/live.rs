@@ -18,14 +18,17 @@ use std::time::SystemTime;
 
 pub use crate::tools::FineResultsRef;
 use serde_json::{Value, json};
+use simplesim_core::Part;
 use simplesim_core::run::RunResults;
 use simplesim_core::{
     Assistant, Command, FineModelId, Project, QuestionId, Session, StudyId, SuggestedChange,
     SuggestionId, ago_text,
 };
+use simplesim_mesh::PickedShell;
 
 use crate::VERSION;
 use crate::protocol::{self, CallOutcome, Dispatch, Handled};
+use crate::thin_tools::{ShellRequest, shell_plan, shell_request};
 use crate::tools::{self, MaterialChoice, Reader, ToolResult, present, tool};
 
 /// A picture of the 3D view, now or later.
@@ -85,6 +88,36 @@ pub enum LiveReply {
         /// What the picture shows, for the reply text.
         description: String,
     },
+    /// A shell's thickness is to be measured, which takes time and waits for the CAD reader.
+    /// Call [`Measure::run`] away from the window's thread, then hand what it gives to
+    /// [`LiveSession::finish_measure`] on the window's thread.
+    Measure(Box<Measure>),
+}
+
+/// The measuring a `make_shell` suggestion waits for.
+#[derive(Debug)]
+pub struct Measure {
+    line: String,
+    request: ShellRequest,
+}
+
+impl Measure {
+    /// Measures. Waits while a study is being meshed.
+    pub fn run(self) -> Measured {
+        Measured {
+            picked: self.request.measure(),
+            part: self.request.part,
+            line: self.line,
+        }
+    }
+}
+
+/// What [`Measure::run`] found.
+#[derive(Debug)]
+pub struct Measured {
+    line: String,
+    part: Part,
+    picked: Result<PickedShell, String>,
 }
 
 /// One connected AI program: remembers its name from `initialize`.
@@ -130,9 +163,35 @@ impl LiveSession {
     /// an empty line). Same JSON-RPC rules, error codes and reply shape `{ok, message,
     /// data}` as the headless server; never panics.
     pub fn handle_line(&mut self, host: &mut dyn LiveHost, line: &str) -> Option<LiveReply> {
+        if let Some(request) = to_measure(host.project(), line) {
+            return Some(LiveReply::Measure(Box::new(Measure {
+                line: line.to_string(),
+                request,
+            })));
+        }
+        self.answer(host, line, None)
+    }
+
+    /// The reply to the request that waited for `measured`: the suggestion is made now.
+    pub fn finish_measure(
+        &mut self,
+        host: &mut dyn LiveHost,
+        measured: Measured,
+    ) -> Option<LiveReply> {
+        let line = measured.line.clone();
+        self.answer(host, &line, Some(measured))
+    }
+
+    fn answer(
+        &mut self,
+        host: &mut dyn LiveHost,
+        line: &str,
+        measured: Option<Measured>,
+    ) -> Option<LiveReply> {
         let mut live = Live {
             session: self,
             host,
+            measured,
         };
         Some(match protocol::handle_line(&mut live, line)? {
             Handled::Reply(reply) => LiveReply::Now(reply),
@@ -312,10 +371,26 @@ fn suggest_properties(mut props: Value) -> Value {
     props
 }
 
+/// The measuring that the request in `line` needs first: a `make_shell` whose arguments are
+/// right. Anything else, a wrong call too, is answered at once.
+fn to_measure(project: &Project, line: &str) -> Option<ShellRequest> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    if v["method"] != "tools/call" || v["params"]["name"] != "make_shell" || v.get("id").is_none() {
+        return None;
+    }
+    let args = &v["params"]["arguments"];
+    if args["reason"].as_str().is_none_or(|r| r.trim().is_empty()) {
+        return None;
+    }
+    shell_request(project, args).ok()
+}
+
 /// The JSON-RPC dispatch of one live call.
 struct Live<'a> {
     session: &'a mut LiveSession,
     host: &'a mut dyn LiveHost,
+    /// What was measured for this request, away from the window's thread.
+    measured: Option<Measured>,
 }
 
 impl Dispatch for Live<'_> {
@@ -342,7 +417,7 @@ impl Dispatch for Live<'_> {
             .as_deref()
             .unwrap_or(UNNAMED)
             .to_string();
-        call(self.host, &client, name, args)
+        call(self.host, &client, name, args, self.measured.take())
     }
 }
 
@@ -402,7 +477,13 @@ impl Reader for HostReader<'_> {
     }
 }
 
-fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> CallOutcome {
+fn call(
+    host: &mut dyn LiveHost,
+    client: &str,
+    name: &str,
+    args: &Value,
+    measured: Option<Measured>,
+) -> CallOutcome {
     let done = CallOutcome::Done;
     match name {
         "project_info" => done(Ok(tools::project_info(&HostReader(host)))),
@@ -434,7 +515,7 @@ fn call(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> Call
             },
         },
         "withdraw_suggestion" => done(withdraw(host, client, args)),
-        _ => done(suggest_tool(host, client, name, args)),
+        _ => done(suggest_tool(host, client, name, args, measured)),
     }
 }
 
@@ -489,7 +570,13 @@ fn planned(project: &Project, name: &str, args: &Value) -> Result<SuggestedChang
     })
 }
 
-fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value) -> ToolResult {
+fn suggest_tool(
+    host: &mut dyn LiveHost,
+    client: &str,
+    name: &str,
+    args: &Value,
+    measured: Option<Measured>,
+) -> ToolResult {
     let reason = match present(args, "reason") {
         Some(Value::String(r)) if !r.trim().is_empty() => r.clone(),
         Some(Value::String(_)) | None => {
@@ -512,6 +599,16 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         let (command, lines) = crate::fine_tools::command(&HostReader(host), name, args, false)?;
         about = lines;
         SuggestedChange::Commands(vec![command])
+    } else if name == "make_shell" {
+        // Never measures here: that would hold the window up.
+        let request = shell_request(&project, args)?;
+        let measured = measured.ok_or(BUSY)?;
+        if measured.part != request.part {
+            return Err("The part changed while it was measured. Suggest it again.".into());
+        }
+        let plan = shell_plan(&project, &request, measured.picked?)?;
+        about = plan.notes;
+        SuggestedChange::Commands(plan.commands)
     } else if crate::thin_tools::CHANGING.contains(&name) {
         let plan = crate::thin_tools::plan(&project, name, args)?;
         about = plan.notes;

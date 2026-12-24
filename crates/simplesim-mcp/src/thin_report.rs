@@ -26,6 +26,32 @@ const FORCES: [(&str, Quantity); 6] = [
     ("bending_z", Quantity::Moment),
 ];
 
+/// What the signs of the forces inside a beam mean (see `simplesim_core::thin_results`).
+pub const BEAM_SIGNS: &str = "Beam forces are what the part of the beam beyond a cut (towards end \
+    b) puts on the part before it (towards end a), at the middle of the section's area. The beam's \
+    own axes: x runs from end a to end b, y is the section's first axis, z is at right angles to \
+    both (z = x \u{00d7} y). A pull above zero stretches the beam; below zero it is pressed \
+    together. Shear y and shear z are the forces along y and z. Torque, bending y and bending z are \
+    moments about x, y and z by the right-hand rule. A bending y above zero pulls the side of the \
+    section at z above zero and presses the other side. A bending z above zero presses the side \
+    at y above zero and pulls the other side.";
+
+/// Numbers of a section's sizes (mm) as shown values; the type stays text.
+fn shown_sizes(project: &Project, sizes: Value) -> Value {
+    let Value::Object(map) = sizes else {
+        return Value::Null;
+    };
+    (map.into_iter())
+        .map(|(key, v)| {
+            let v = v
+                .as_f64()
+                .map_or(v, |mm| shown(project.display_units, Quantity::Length, mm));
+            (key, v)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 fn section_name(project: &Project, b: &Beam) -> Option<String> {
     (b.section.and_then(|s| project.cross_section(s))).map(|s| s.name.clone())
 }
@@ -93,7 +119,8 @@ pub(crate) fn add_project_data(project: &Project, data: &mut Value) {
             (project.cross_sections.iter())
                 .map(|c| {
                     json!({"id": c.id.0, "name": c.name, "kind": c.shape.label(),
-                        "sizes_mm": serde_json::to_value(c.shape).unwrap_or(Value::Null)})
+                        "sizes": shown_sizes(project,
+                            serde_json::to_value(c.shape).unwrap_or(Value::Null))})
                 })
                 .collect::<Vec<_>>()
         );
@@ -103,13 +130,7 @@ pub(crate) fn add_project_data(project: &Project, data: &mut Value) {
 /// The lines `info` prints about shells, frames and cross-sections; empty without any.
 pub fn info_lines(project: &Project) -> String {
     let u = project.display_units;
-    let len = |v: f64| {
-        format!(
-            "{} {}",
-            u.to_display(Quantity::Length, v),
-            u.unit_label(Quantity::Length)
-        )
-    };
+    let len = |v: f64| u.value_text(Quantity::Length, v);
     let mut text = String::new();
     let shells: Vec<_> = (project.parts.iter())
         .filter_map(|p| Some((p, p.shell.as_ref()?)))
@@ -119,14 +140,22 @@ pub fn info_lines(project: &Project) -> String {
         for (p, s) in shells {
             let faces: Vec<String> = (s.faces.iter())
                 .map(|f| {
+                    let thickness = match (f.typed, f.measured) {
+                        (Some(t), Some(m)) => {
+                            format!("{} typed (measured {})", len(t), len(m))
+                        }
+                        (Some(t), None) => format!("{} typed", len(t)),
+                        (None, Some(m)) => format!("{} measured", len(m)),
+                        (None, None) => "has no thickness".into(),
+                    };
+                    let position = format!("{:?}", s.position(f)).to_lowercase();
                     format!(
-                        "face {} {}",
-                        f.face.0,
-                        f.thickness().map_or("has no thickness".into(), &len)
+                        "face {} {thickness}, the surface is the {position} of the sheet",
+                        f.face.0
                     )
                 })
                 .collect();
-            let _ = writeln!(text, "  {}: {}", p.name, faces.join(", "));
+            let _ = writeln!(text, "  {}: {}", p.name, faces.join("; "));
         }
     }
     if !project.frames.is_empty() {
@@ -162,7 +191,18 @@ pub fn info_lines(project: &Project) -> String {
     if !project.cross_sections.is_empty() {
         let _ = writeln!(text, "Cross-sections:");
         for c in &project.cross_sections {
-            let _ = writeln!(text, "  {}: {} ({})", c.id.0, c.name, c.shape.label());
+            let sizes = serde_json::to_value(c.shape).unwrap_or(Value::Null);
+            let sizes: Vec<String> = (sizes.as_object().into_iter().flatten())
+                .filter_map(|(key, v)| Some(format!("{key} {}", len(v.as_f64()?))))
+                .collect();
+            let _ = writeln!(
+                text,
+                "  {}: {} ({}): {}",
+                c.id.0,
+                c.name,
+                c.shape.label(),
+                sizes.join(", ")
+            );
         }
     }
     text
@@ -295,7 +335,7 @@ pub fn results_data(project: &Project, t: &ThinResults) -> Value {
         "shells": shells,
         "frames": frames,
         "notes": t.notes,
-        "signs": "Beam forces: pull is positive; shear along the section's y and z; torque about the beam; bending about y and z. x runs from end a to end b.",
+        "signs": BEAM_SIGNS,
     })
 }
 
@@ -361,6 +401,9 @@ pub fn results_lines(project: &Project, t: &ThinResults) -> String {
                 v.face.0
             );
         }
+    }
+    if !t.frames.is_empty() {
+        let _ = writeln!(text, "{BEAM_SIGNS}");
     }
     for f in &t.frames {
         let name = project.frame(f.frame).map_or("?", |x| x.name.as_str());
@@ -434,7 +477,10 @@ pub fn beam_lines(
     let frame = crate::thin_tools::frame_of(project, &json!({"frame": named}))?;
     let (_, b) = beam_of(results, frame.id, BeamId(beam))?;
     let u = project.display_units;
-    let mut text = format!("Beam {beam} of {} (from end a):\n", frame.name);
+    let mut text = format!(
+        "{BEAM_SIGNS}\nBeam {beam} of {} (from end a):\n",
+        frame.name
+    );
     for s in &b.stations {
         let _ = writeln!(
             text,
@@ -451,6 +497,7 @@ pub fn beam_lines(
 
 /// The `beam_results` tool.
 pub(crate) fn beam_results(state: &dyn Reader, args: &Value) -> ToolResult {
+    crate::thin_tools::check_call("beam_results", args)?;
     let project = state.project();
     let study: StudyId = study_id(project, args)?;
     let frame = crate::thin_tools::frame_of(project, args)?;
@@ -471,6 +518,7 @@ pub(crate) fn beam_results(state: &dyn Reader, args: &Value) -> ToolResult {
     let mut data = beam_data(project, f, b);
     data["stations"] = json!(stations);
     data["axes"] = json!({"x": b.axes[0], "y": b.axes[1], "z": b.axes[2]});
+    data["signs"] = json!(BEAM_SIGNS);
     let mut message = format!(
         "Beam {beam} of frame '{}': {} places along it.",
         frame.name,

@@ -2,6 +2,7 @@
 //! equation, force per area, the centrifugal load, the cylindrical fixture, design
 //! studies and the report settings. Every tool builds core Commands (one undo step).
 
+use crate::strict::{no_empty_lists, only_keys};
 use crate::tools::{present, study_id, study_schema, tool};
 use crate::units::quantity;
 use serde_json::{Value, json};
@@ -346,6 +347,12 @@ pub(crate) fn design_study_command(project: &Project, args: &Value) -> Result<Co
             },
         },
         Value::Object(o) if o.contains_key("thickness_of") => {
+            only_keys(
+                setting,
+                "The setting {\"thickness_of\"}",
+                &["thickness_of", "faces"],
+            )?;
+            no_empty_lists(setting, &["faces"])?;
             let faces = match present(setting, "faces") {
                 None => None,
                 Some(v) => {
@@ -355,8 +362,7 @@ pub(crate) fn design_study_command(project: &Project, args: &Value) -> Result<Co
                     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
                     let faces: Option<Vec<FaceId>> =
                         list.iter().map(|v| number(v).map(FaceId)).collect();
-                    let faces = faces.ok_or("\"faces\" must hold face numbers.")?;
-                    Some(faces).filter(|f| !f.is_empty())
+                    Some(faces.ok_or("\"faces\" must hold face numbers.")?)
                 }
             };
             DesignParameter::Thickness {
@@ -365,6 +371,11 @@ pub(crate) fn design_study_command(project: &Project, args: &Value) -> Result<Co
             }
         }
         Value::Object(o) if o.contains_key("cross_section") => {
+            only_keys(
+                setting,
+                "The setting {\"cross_section\"}",
+                &["cross_section", "field"],
+            )?;
             let known = || SectionSize::ALL.map(SectionSize::key).join(", ");
             let size = (o.get("field").and_then(Value::as_str))
                 .ok_or_else(|| format!("\"field\" is missing. Use one of: {}.", known()))?;
@@ -379,6 +390,17 @@ pub(crate) fn design_study_command(project: &Project, args: &Value) -> Result<Co
         }
     };
     let v = present(args, "values").ok_or("\"values\" is missing.")?;
+    if matches!(
+        parameter,
+        DesignParameter::Thickness { .. } | DesignParameter::CrossSection { .. }
+    ) {
+        let keys: &[&str] = match present(v, "list") {
+            Some(_) => &["list"],
+            None => &["from", "to", "steps"],
+        };
+        only_keys(v, "\"values\" (numbers in mm)", keys)?;
+        no_empty_lists(v, &["list"])?;
+    }
     let numbers = |list: &Value| -> Result<Vec<f64>, String> {
         list.as_array()
             .ok_or("the list must be a list of numbers")?

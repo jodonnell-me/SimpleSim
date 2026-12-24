@@ -440,13 +440,14 @@ pub(crate) fn make_solid(
     }
     let blocking = loads_on_edges(p, part);
     if !blocking.is_empty() {
-        let (load, them) = match blocking.len() {
+        let (word, them) = match blocking.len() {
             1 => ("load", "it"),
             _ => ("loads", "them"),
         };
         return Err(CommandError::Rejected(format!(
-            "Part '{}' cannot be a solid again while {load} {} on its edges: a solid takes no \
-             load on an edge. Delete {them}, or move {them} to a face, first.",
+            "Part '{}' cannot be a solid again: a solid takes no load on an edge, and what is on \
+             edges of the part blocks the change ({word} {}). Delete {them}, or move {them} to a \
+             face, first.",
             p.part_name(part),
             blocking.join(", ")
         )));

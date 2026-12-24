@@ -102,6 +102,10 @@ impl NodeGraph {
                 more[v].extend_from_slice(group);
             }
         }
+        self.with_neighbours(more)
+    }
+
+    fn with_neighbours(self, more: Vec<Vec<usize>>) -> Self {
         let mut out = Self {
             xadj: vec![0],
             adj: Vec::with_capacity(self.adj.len()),
@@ -118,6 +122,24 @@ impl NodeGraph {
             out.xadj.push(out.adj.len());
         }
         out
+    }
+
+    /// The graph with stars added: the nodes of `middle` become neighbours of each other and of every node
+    /// of `round`, but those of `round` not of each other. Every index must be below the number of nodes.
+    pub fn starred<'a>(
+        self,
+        stars: impl Iterator<Item = (std::ops::Range<usize>, &'a [usize])>,
+    ) -> Self {
+        let mut more: Vec<Vec<usize>> = vec![Vec::new(); self.len()];
+        for (middle, round) in stars {
+            for m in middle.clone() {
+                more[m].extend(middle.clone().chain(round.iter().copied()));
+            }
+            for &r in round {
+                more[r].extend(middle.clone());
+            }
+        }
+        self.with_neighbours(more)
     }
 
     /// Number of nodes.

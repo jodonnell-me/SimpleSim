@@ -78,5 +78,21 @@
     "file": "plate-fine-model.ssim",
     "picture": "plate-fine-model.png",
     "kind": "3D"
+  },
+  {
+    "id": "sheet-bracket",
+    "title": "Sheet metal bracket",
+    "summary": "A bent bracket of 2 mm steel, calculated as a shell and pushed sideways at the top.",
+    "file": "sheet-bracket.ssim",
+    "picture": "sheet-bracket.png",
+    "kind": "3D"
+  },
+  {
+    "id": "tube-frame",
+    "title": "Small tube frame",
+    "summary": "A stand of square steel tubes, calculated as beams, with a weight on top.",
+    "file": "tube-frame.ssim",
+    "picture": "tube-frame.png",
+    "kind": "3D"
   }
 ]

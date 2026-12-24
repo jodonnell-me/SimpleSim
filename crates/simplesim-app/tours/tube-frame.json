@@ -1,0 +1,15 @@
+{
+  "id": "tube-frame",
+  "title": "Small tube frame",
+  "summary": "A small stand of square steel tubes, calculated as beams.",
+  "steps": [
+    { "target": "viewport", "text": "This stand is made of square tubes, 30 mm wide with 3 mm walls. Each tube is a beam: a line with a cross-section." },
+    { "target": "action.beams", "text": "Beams. Points were typed and joined with lines. This tour does not change your project." },
+    { "target": "tree.fixtures", "text": "Fixtures. The four feet are fixed: they can neither move nor turn." },
+    { "target": "tree.loads", "text": "Loads. A weight of 4000 N lies on the two long top tubes, spread evenly along them." },
+    { "target": "action.run", "text": "Run. Click Run. Beams run in a moment." },
+    { "target": "right-panel", "text": "Results. The stress is highest where the top tubes meet the legs. It is far below the yield strength." },
+    { "target": "right-panel", "text": "In Advanced mode, Graphs along a beam shows pull, shear, bending moment and torque along a tube." },
+    { "target": null, "text": "Limits. The corners are calculated as stiff. Real thin tube walls give a little, so the frame moves slightly more." }
+  ]
+}

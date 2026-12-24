@@ -246,7 +246,9 @@ mod tests {
                 "plate-2d",
                 "vessel-axisymmetric",
                 "bolted-bracket",
-                "plate-fine-model"
+                "plate-fine-model",
+                "sheet-bracket",
+                "tube-frame"
             ]
         );
     }

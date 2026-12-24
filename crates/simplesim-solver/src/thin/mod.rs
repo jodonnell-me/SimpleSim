@@ -32,6 +32,7 @@
 pub(crate) mod estimate;
 mod frames;
 mod held;
+mod holes;
 mod joints;
 mod limits;
 mod relief;
@@ -57,6 +58,7 @@ use std::ops::Range;
 
 pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
+pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
 pub(crate) use report::{Sheets, away_from_joints, report};
 

@@ -351,11 +351,18 @@ pub fn csv_string(
     let mut t = String::new();
     // With several parts: which part each node is of (they can stand at the same place).
     let several = (results.assembly.as_deref()).filter(|a| a.parts.len() > 1);
+    // Sheets: each node has the stress of the side where it is higher.
+    let sheets = (results.thin.as_ref()).is_some_and(|t| !t.shells.is_empty());
+    let sides = if sheets {
+        " (sheets: the higher of both sides)"
+    } else {
+        ""
+    };
     let _ = writeln!(
         t,
         "Node,X ({len}),Y ({len}),Z ({len}),UX ({len}),UY ({len}),UZ ({len}),\
          Displacement magnitude ({len}),SXX ({stress}),SYY ({stress}),SZZ ({stress}),\
-         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}),{} (no limit where the stress is zero),\
+         TXY ({stress}),TYZ ({stress}),TZX ({stress}),Von Mises ({stress}){sides},{} (no limit where the stress is zero),\
          Strain XX (no unit),Strain YY (no unit),Strain ZZ (no unit),\
          Shear strain XY (no unit),Shear strain YZ (no unit),Shear strain ZX (no unit),\
          Equivalent strain (no unit){}",

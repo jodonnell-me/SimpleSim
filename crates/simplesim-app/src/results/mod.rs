@@ -11,6 +11,7 @@ pub mod hot_spots;
 pub mod legend;
 pub mod maxmin;
 pub mod picked;
+pub mod picked_thin;
 pub mod plane2d;
 pub mod plot_buttons;
 pub mod plots;
@@ -33,10 +34,13 @@ mod tests_section_pins;
 mod tests_store;
 #[cfg(test)]
 mod tests_thin;
+#[cfg(test)]
+mod tests_thin_review;
 pub mod thin_draw;
 mod thin_hot;
 mod thin_view;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use egui::{Rect, Ui};
@@ -199,6 +203,13 @@ pub struct ResultsPanel {
     /// saved in the project (so no command).
     criterion: FosCriterion,
     probe: Option<Probe>,
+    /// What the probe is on, for "Keep this point".
+    probe_on: picked_thin::On,
+    /// The clicked surface of a sheet or beam that the probe is on (mm).
+    probe_place: [f64; 3],
+    /// The drawing of the whole study that kept points are read from, when the one on screen
+    /// leaves parts out or moves them apart.
+    whole: RefCell<Option<thin_view::Cache>>,
     extremes: Option<maxmin::Extremes>,
     shown: Option<ShownKey>,
     legend_range: [f64; 2],
@@ -209,8 +220,12 @@ pub struct ResultsPanel {
     side: thin_draw::SideShown,
     /// The window is in Advanced mode.
     advanced: bool,
-    /// The drawing of shells and beams that is on screen.
-    thin: Option<thin_view::Cache>,
+    /// The drawing of shells and beams that was made last.
+    thin: RefCell<Option<thin_view::Cache>>,
+    /// What that drawing takes from the project, as of the last frame.
+    materials: thin_draw::Materials,
+    /// The colour map of the last frame.
+    color_map: ColorMap,
     /// Spin into 3D (axisymmetric results). A view setting for this session, not saved.
     spin: Spin,
     /// Show thickness (plane-stress results). A view setting for this session, not saved.
@@ -392,12 +407,34 @@ impl ResultsPanel {
         &self.picked
     }
 
-    /// Keeps the probe's node as a picked point. Returns its number, or `None` without a
+    /// Keeps what the probe is on as a picked point. Returns its number, or `None` without a
     /// probe or results.
     pub fn keep_probe(&mut self) -> Option<usize> {
-        let node = self.probe.as_ref()?.node;
-        let point = *self.results.as_ref()?.mesh.nodes.get(node)?;
-        Some(self.picked.keep(point))
+        let probe = self.probe.as_ref()?;
+        let point = match self.probe_on {
+            picked_thin::On::Solid => *self.results.as_ref()?.mesh.nodes.get(probe.node)?,
+            // The clicked surface, not the middle of the sheet or the beam's line.
+            _ => self.probe_place,
+        };
+        Some(self.picked.keep_on(point, self.probe_on))
+    }
+
+    /// The rows of the picked-points table for the shown plot.
+    pub fn picked_rows(&self, fine_area: bool) -> Vec<picked::Row> {
+        let Some(results) = self.results.as_deref() else {
+            return Vec::new();
+        };
+        if self.picked.is_empty() {
+            return Vec::new();
+        }
+        let whole = results.thin.as_ref().and_then(|_| self.whole_drawn());
+        let shown = picked::Shown {
+            plot: self.plots.current(),
+            criterion: self.criterion,
+            component: self.component.as_ref(),
+            drawn: whole.as_deref(),
+        };
+        picked::rows(&self.picked, results, &shown, fine_area)
     }
 
     /// Keeps a point (mm) in the picked-points table. Returns its number.
@@ -893,6 +930,7 @@ impl ResultsPanel {
         if !self.is_showing() {
             return;
         }
+        self.probe_on = picked_thin::On::Solid;
         if results.thin.is_some() {
             self.set_thin_probe(node, point, value);
             return;
@@ -955,6 +993,17 @@ impl ResultsPanel {
         };
         self.freshness = Some(state);
         self.refresh_component(project);
+        // Another material or unit: the drawing of shells and beams is made again.
+        if state == Freshness::Current
+            && let Some(r) = &self.results
+            && r.thin.is_some()
+        {
+            let materials = thin_draw::Materials::of(project, r);
+            if materials != self.materials {
+                self.materials = materials;
+                self.shown = None;
+            }
+        }
 
         let shape = self.results.as_ref().map_or(Shape::Solid, |r| {
             Shape::choose(r.dimension, self.spin, self.show_thickness)
@@ -984,10 +1033,9 @@ impl ResultsPanel {
         self.probe = None;
         self.extremes = None;
         self.source = None;
-        self.thin = None;
         view.plain_faces.clear();
         if let Some(k) = key {
-            self.build_thin(project, &k, view);
+            self.build_thin(&k, view);
         }
         let built = match (key, &self.results) {
             (Some(k), Some(r)) => {
@@ -997,7 +1045,7 @@ impl ResultsPanel {
                 }
                 if r.thin.is_some() {
                     // Drawn and placed already, above.
-                    self.thin.as_ref().map(|t| t.drawn.view.clone())
+                    self.thin_drawn().map(|d| d.view.clone())
                 } else {
                     plots::build_view_with(
                         r,
@@ -1020,7 +1068,7 @@ impl ResultsPanel {
         {
             self.legend_range = data.range;
             self.extremes = maxmin::find(&data.values, k.plot);
-            let node_of = self.thin.as_ref().map(|t| Arc::clone(&t.drawn.node_of));
+            let node_of = self.thin_drawn().map(|d| Arc::clone(&d.node_of));
             let of = |n: usize| {
                 (node_of.as_ref())
                     .and_then(|m| m.get(n).copied())

@@ -756,7 +756,8 @@ impl MeshEditor {
             self.estimate.slot = Arc::new(Mutex::new(None));
             let slot = self.estimate.slot.clone();
             let ctx = ui.ctx().clone();
-            std::thread::spawn(move || {
+            // A thread that cannot start drops the sender, which the window notices.
+            let _ = simplesim_mesh::background::spawn("mesh-estimate", move || {
                 let r = (asked.iter())
                     .map(|(part, settings)| {
                         simplesim_mesh::estimate_element_count(part, settings)

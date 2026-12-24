@@ -236,7 +236,7 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
             // plot has no value for them.
             let drawn = crate::results::thin_draw::draw(
                 results,
-                Some(project),
+                &crate::results::thin_draw::Materials::of(project, results),
                 plot,
                 req.criterion,
                 ColorMap::Viridis,
@@ -271,9 +271,14 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
                     range: plots::plot_data_with(results, plot, req.criterion, Some(c))?.range,
                     deform: None,
                 },
-                None => {
-                    screenshot::legend_for_results(results, &mut view, false, plot, req.criterion)?
-                }
+                None => screenshot::legend_for_results(
+                    project,
+                    results,
+                    &mut view,
+                    false,
+                    plot,
+                    req.criterion,
+                )?,
             };
             let mut spec = spec;
             if let Some(d) = &drawn {

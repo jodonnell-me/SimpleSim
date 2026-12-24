@@ -25,8 +25,13 @@ use crate::thin_results::{
 const STRAIGHT: f64 = 1.0;
 /// Places between two stations of a graph.
 const BETWEEN: usize = 4;
-/// A value below this share of the largest one is rounding noise and reads 0.
-const NOISE: f64 = 1e-9;
+/// A force of a graph below this share of the largest force anywhere in the frame, or a moment
+/// below this share of the largest moment, is what is left of the arithmetic and reads 0. It
+/// is coarser than for stresses: the forces inside a beam are differences of large numbers.
+const NOISE: f64 = 1e-6;
+/// The same for a kind of which the frame has nothing of its own (moments of a frame that is
+/// only pulled): a share of the largest force times the longest beam, and the other way.
+const FLOOR: f64 = 1e-8;
 
 /// One beam of a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -262,29 +267,45 @@ pub fn samples(frame: &FrameResult, run: &Run) -> Vec<Sample> {
         own.sort_by(|a, b| a.s.total_cmp(&b.s));
         out.extend(own);
     }
-    tidy(&mut out, run.length);
+    tidy(&mut out, frame);
     out
 }
 
-/// Sets rounding noise to 0: forces against the largest force, moments against the largest
-/// moment or what the largest force gives over the length.
-fn tidy(samples: &mut [Sample], length: f64) {
+/// Sets rounding noise to 0, measured against the whole frame (see [`NOISE`]): a beam that
+/// carries nothing has nothing to measure its own noise against.
+fn tidy(samples: &mut [Sample], frame: &FrameResult) {
+    use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
     let largest = |which: &[BeamQuantity]| {
-        (samples.iter())
-            .flat_map(|s| which.iter().map(|q| s.forces.get(*q).abs()))
+        (frame.beams.iter())
+            .flat_map(|b| {
+                let stations = b.stations.iter().map(|s| s.forces);
+                let found = which.iter().map(|q| {
+                    let r = b.range(*q);
+                    r.smallest.abs().max(r.largest.abs())
+                });
+                stations
+                    .flat_map(|f| which.iter().map(move |q| f.get(*q).abs()))
+                    .chain(found)
+            })
             .fold(0.0, f64::max)
     };
-    use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
     let force = largest(&[Pull, ShearY, ShearZ]);
-    let moment = largest(&[Torque, MomentY, MomentZ]).max(force * length);
+    let moment = largest(&[Torque, MomentY, MomentZ]);
+    let length = frame.beams.iter().map(|b| b.length).fold(0.0, f64::max);
+    let force_noise = (NOISE * force).max(if length > 0.0 {
+        FLOOR * moment / length
+    } else {
+        0.0
+    });
+    let moment_noise = (NOISE * moment).max(FLOOR * force * length);
     for s in samples {
         let mut f = s.forces.list();
         for (q, v) in BeamQuantity::ALL.into_iter().zip(&mut f) {
-            let scale = match q {
-                Pull | ShearY | ShearZ => force,
-                Torque | MomentY | MomentZ => moment,
+            let noise = match q {
+                Pull | ShearY | ShearZ => force_noise,
+                Torque | MomentY | MomentZ => moment_noise,
             };
-            if v.abs() <= NOISE * scale {
+            if v.abs() <= noise {
                 *v = 0.0;
             }
         }
@@ -419,6 +440,43 @@ mod tests {
         let back = run_of(&frame, BeamId(2), true).unwrap();
         assert_eq!(back.start, [20.0, 0.0, 0.0]);
         assert_eq!(samples(&frame, &back)[0].forces.shear_y, -4.0);
+    }
+
+    /// A beam that carries nothing beside one with 1000 N reads 0 and not the 0.000947 N that
+    /// the solver leaves. The limit is a millionth of the largest force of the frame: such a
+    /// force adds at most a millionth to any stress, which no result shows. 0.01 N, ten times
+    /// the limit, is a force and stays.
+    #[test]
+    fn noise_is_measured_against_the_whole_frame_and_a_small_force_stays() {
+        let loaded = beam(
+            1,
+            [0.0; 3],
+            ALONG,
+            [
+                forces(1000.0, -1000.0, 0.0),
+                forces(1000.0, -1000.0, 10_000.0),
+            ],
+        );
+        let idle = beam(
+            2,
+            [0.0, 50.0, 0.0],
+            ALONG,
+            [
+                forces(0.000_947, 0.01, 0.000_5),
+                forces(0.000_947, 0.01, 0.0),
+            ],
+        );
+        let frame = FrameResult {
+            frame: FrameId(1),
+            beams: vec![loaded, idle],
+            sections: Vec::new(),
+        };
+        let run = run_of(&frame, BeamId(2), true).unwrap();
+        for s in samples(&frame, &run) {
+            assert_eq!(s.forces.pull, 0.0);
+            assert_eq!(s.forces.shear_y, 0.01);
+            assert_eq!(s.forces.moment_z, 0.0);
+        }
     }
 
     /// Between two places the moment under a spread load is a parabola: 10 long, shear from 5

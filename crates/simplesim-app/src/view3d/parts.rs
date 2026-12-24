@@ -124,17 +124,13 @@ impl PartDisplays {
                 let tx = self.tx.clone();
                 let ctx = ctx.clone();
                 let (id, from, copy) = (part.id, DrawnFrom::of(part), part.clone());
-                let spawned = std::thread::Builder::new()
-                    .name("part-display".into())
-                    .spawn(move || {
-                        let result = simplesim_mesh::split::import_part(&copy)
-                            .map(|p| Arc::new(p.display))
-                            .map_err(|e| {
-                                format!("The part could not be read for the 3D view. {e}")
-                            });
-                        let _ = tx.send((id, from, result));
-                        ctx.request_repaint();
-                    });
+                let spawned = simplesim_mesh::background::spawn("part-display", move || {
+                    let result = simplesim_mesh::split::import_part(&copy)
+                        .map(|p| Arc::new(p.display))
+                        .map_err(|e| format!("The part could not be read for the 3D view. {e}"));
+                    let _ = tx.send((id, from, result));
+                    ctx.request_repaint();
+                });
                 match spawned {
                     Ok(_) => PartState::Loading,
                     Err(e) => PartState::Failed(format!("Could not start reading the part: {e}")),

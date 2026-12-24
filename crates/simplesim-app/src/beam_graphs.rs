@@ -174,7 +174,7 @@ fn chosen(thin: &ThinResults, beam: Option<(FrameId, BeamId)>) -> Option<(&Frame
 }
 
 fn name(thin: &ThinResults, frame: FrameId, beam: BeamId) -> String {
-    let frame = (thin.item(StudyItem::Frame(frame))).map_or("Frame", |i| i.name.as_str());
+    let frame = (thin.item(StudyItem::Frame(frame))).map_or("Beams", |i| i.name.as_str());
     format!("{frame}, beam {}", beam.0)
 }
 

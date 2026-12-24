@@ -47,11 +47,9 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
         let (tx, rx) = channel();
         let copy = part.clone();
         let units = app.doc.project().display_units;
-        let spawned = std::thread::Builder::new()
-            .name("remeasure-shell".into())
-            .spawn(move || {
-                let _ = tx.send(measure_shell(&copy, units));
-            });
+        let spawned = simplesim_mesh::background::spawn("remeasure-shell", move || {
+            let _ = tx.send(measure_shell(&copy, units));
+        });
         match spawned {
             Ok(_) => app.shells.job = Some(Job { part, rx }),
             Err(e) => {

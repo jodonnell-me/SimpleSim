@@ -177,7 +177,8 @@ impl RunWorker {
         let control = RunControl::new();
         let worker_control = control.clone();
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
+        // A thread that cannot start drops the sender, which the window notices.
+        let _ = simplesim_mesh::background::spawn("run", move || {
             // The window may have closed the run already: nobody is listening then.
             let _ = tx.send(work(&worker_control));
         });

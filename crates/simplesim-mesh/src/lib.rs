@@ -10,6 +10,7 @@
 
 mod angles;
 mod assembly;
+pub mod background;
 mod beam_mesh;
 pub mod bodies;
 mod build;
@@ -81,7 +82,7 @@ pub use section::{
     plane_from_axis, section_shape, suggest_axes,
 };
 pub use section_size::COARSE_NOTE_2D;
-pub use session::{is_available, library_path, wait_idle};
+pub use session::{is_available, library_path, shutdown, wait_idle};
 pub use sheet::{
     COVERED, FaceThickness, NARROW, PickedShell, SAME_THICKNESS, SAMPLES, SAMPLES_CURVED,
     SheetThickness, WallBehind, measure_thickness, pick_shell,

@@ -58,16 +58,14 @@ fn stale(project: &Project) -> bool {
 fn start(project: Project, ctx: Option<egui::Context>) -> Result<Job, String> {
     let (tx, rx) = channel();
     let copy = project.clone();
-    std::thread::Builder::new()
-        .name("find-joints".into())
-        .spawn(move || {
-            let result = simplesim_mesh::with_joints(&copy, Vec::new()).map_err(|e| e.to_string());
-            let _ = tx.send(result);
-            if let Some(ctx) = ctx {
-                ctx.request_repaint();
-            }
-        })
-        .map_err(|e| format!("Could not start finding the joints. {e}"))?;
+    simplesim_mesh::background::spawn("find-joints", move || {
+        let result = simplesim_mesh::with_joints(&copy, Vec::new()).map_err(|e| e.to_string());
+        let _ = tx.send(result);
+        if let Some(ctx) = ctx {
+            ctx.request_repaint();
+        }
+    })
+    .map_err(|e| format!("Could not start finding the joints. {e}"))?;
     Ok(Job { project, rx })
 }
 

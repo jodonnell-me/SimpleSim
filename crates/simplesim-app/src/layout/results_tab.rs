@@ -96,7 +96,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             }
         });
     });
-    crate::layout::results_thin::show(app, ui);
+    crate::layout::results_thin::side_list(app, ui);
     crate::layout::results_assembly::part_choice(app, ui);
     if let Some(data) = &data {
         ui.label(match app.results.component() {
@@ -104,6 +104,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
             _ => plots::summary(current, data),
         });
     }
+    crate::layout::results_thin::show(app, ui);
     crate::convergence::messages(app, ui);
     crate::layout::error_estimate::overall_line(app, ui);
     if let Some(note) = crate::results::plane2d::results_note(dimension) {

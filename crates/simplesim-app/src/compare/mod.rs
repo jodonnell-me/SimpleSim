@@ -580,11 +580,12 @@ impl CompareState {
             pane.shape = key.as_ref().map_or(Shape::Solid, |k| k.shape);
             if let (Some(r), Some(k)) = (&pane.results, &key) {
                 pane.data = scale::pane_data(r, k.plot, k.criterion);
-                // Shells and beams: the numbers of what is drawn, over its own nodes.
-                if r.thin.is_some() {
-                    pane.data = crate::results::thin_draw::draw(
+                // Shells and beams: what is drawn and its numbers, over its own nodes, made
+                // with the project's materials as the single view does.
+                let thin = r.thin.is_some().then(|| {
+                    crate::results::thin_draw::draw(
                         r,
-                        None,
+                        &crate::results::thin_draw::Materials::of(project, r),
                         k.plot,
                         k.criterion,
                         settings.color_map,
@@ -592,10 +593,16 @@ impl CompareState {
                         Default::default(),
                         &crate::results::thin_draw::Shown::all(),
                     )
-                    .map(|d| d.data);
+                });
+                if let Some(drawn) = &thin {
+                    pane.data = drawn.as_ref().map(|d| d.data.clone());
                 }
                 pane.max_displacement = scale::max_displacement(r);
-                if let Some(flat) = plots::build_view(r, k.plot, k.criterion, settings.color_map) {
+                let flat = match thin {
+                    Some(drawn) => drawn.map(|d| d.view),
+                    None => plots::build_view(r, k.plot, k.criterion, settings.color_map),
+                };
+                if let Some(flat) = flat {
                     let mut shaped = crate::results::plane2d::shaped_view(flat, k.shape);
                     if let Some((lo, hi)) = crop {
                         shaped.view = crate::fine::crop::crop(&shaped.view, lo, hi);

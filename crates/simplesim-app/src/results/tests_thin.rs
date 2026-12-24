@@ -20,12 +20,12 @@ use super::thin_draw::{DrawnOn, SideShown, cap};
 use crate::document::Document;
 use crate::view3d::ViewState;
 
-fn apply(doc: &mut Document, command: Command) -> u64 {
+pub(super) fn apply(doc: &mut Document, command: Command) -> u64 {
     let made = doc.apply(command).unwrap().created;
     made.first().copied().unwrap_or_default()
 }
 
-fn steel(doc: &mut Document) {
+pub(super) fn steel(doc: &mut Document) {
     let study = doc.active_study().unwrap().id;
     let materials = simplesim_core::materials::starter_materials();
     crate::layout::materials_tab::assign_material(doc, study, &materials[0]).unwrap();
@@ -34,7 +34,7 @@ fn steel(doc: &mut Document) {
 /// A straight row of beams along X with a 20 wide, 40 high rectangle, standing on its
 /// height. `hinged` puts hinges at both ends of the row. The points are held as `fixtures`
 /// say, and a force acts on one point.
-fn row(
+pub(super) fn row(
     at: &[f64],
     hinged: bool,
     fixtures: &[(u32, FixtureKind)],
@@ -116,13 +116,17 @@ fn row(
     (doc, frame)
 }
 
-fn solve(doc: &Document) -> RunResults {
+pub(super) fn solve(doc: &Document) -> RunResults {
     let study = doc.active_study().unwrap().id;
     crate::run::solve_study(doc.project(), study, &RunControl::new()).unwrap()
 }
 
 /// The panel showing `results` as the window does.
-fn shown(doc: &Document, results: RunResults, advanced: bool) -> (ResultsPanel, ViewState) {
+pub(super) fn shown(
+    doc: &Document,
+    results: RunResults,
+    advanced: bool,
+) -> (ResultsPanel, ViewState) {
     let mut panel = ResultsPanel::new();
     let mut view = ViewState::new();
     panel.set_results(results, &mut view);
@@ -131,7 +135,7 @@ fn shown(doc: &Document, results: RunResults, advanced: bool) -> (ResultsPanel, 
     (panel, view)
 }
 
-fn close(a: f64, b: f64, share: f64) {
+pub(super) fn close(a: f64, b: f64, share: f64) {
     assert!(
         (a - b).abs() <= share * b.abs().max(1e-9),
         "{a} against {b}"
@@ -336,7 +340,7 @@ fn the_end_of_every_cross_section_is_closed_with_its_area() {
 }
 
 /// A flat strip 100 × 40 × 2 as a shell, one short edge held, a force at the other.
-fn strip(force: [f64; 3]) -> Document {
+pub(super) fn strip(force: [f64; 3]) -> Document {
     let mut doc = Document::new();
     let bytes =
         simplesim_mesh::testing::cad_of_script("Rectangle(1) = {0,0,0, 100,40};", "step").unwrap();

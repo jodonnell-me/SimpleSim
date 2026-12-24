@@ -479,6 +479,7 @@ pub fn deformed_from_env(value: Option<&str>) -> bool {
 /// shows the deformed shape at the suggested scale and the
 /// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
 pub fn legend_for_results(
+    project: &simplesim_core::Project,
     results: &simplesim_core::run::RunResults,
     view: &mut ViewState,
     deformed: bool,
@@ -497,7 +498,18 @@ pub fn legend_for_results(
     })?;
     // Shells and beams: the range of what is drawn, and the side of the sheets.
     if results.thin.is_some() {
-        spec.range = plots::build_view(results, plot, criterion, ColorMap::Viridis)?.range;
+        spec.range = crate::results::thin_draw::draw(
+            results,
+            &crate::results::thin_draw::Materials::of(project, results),
+            plot,
+            criterion,
+            ColorMap::Viridis,
+            None,
+            Default::default(),
+            &crate::results::thin_draw::Shown::all(),
+        )?
+        .view
+        .range;
         let sheets = results.thin.as_ref().is_some_and(|t| !t.shells.is_empty());
         if sheets && crate::results::thin_draw::has_sides(plot) {
             spec.title = format!("{}, highest of both sides", spec.title);
@@ -794,6 +806,20 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         )?;
         crate::results::plane2d::aim_camera(&results, shape, &mut view);
         view.set_results(simplesim_core::timing::time("results: plot values", || {
+            // Shells and beams with the project, as the window draws them.
+            if results.thin.is_some() {
+                return crate::results::thin_draw::draw(
+                    &results,
+                    &crate::results::thin_draw::Materials::of(loaded.doc.project(), &results),
+                    plot,
+                    criterion,
+                    ColorMap::Viridis,
+                    component.as_ref(),
+                    Default::default(),
+                    &crate::results::thin_draw::Shown::all(),
+                )
+                .map(|d| d.view);
+            }
             plots::build_view_with(
                 &results,
                 plot,
@@ -808,6 +834,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
         );
         legend_spec = legend_for_results(
+            loaded.doc.project(),
             &results,
             &mut view,
             phase.is_some()
@@ -1133,6 +1160,7 @@ mod tests {
         // Default: true size, colour bar only, no label.
         let mut view = ViewState::new();
         let plain = legend_for_results(
+            &simplesim_core::Project::new("p"),
             &results,
             &mut view,
             deformed_from_env(None),
@@ -1145,6 +1173,7 @@ mod tests {
         // With SIMPLESIM_DEFORMED=1: the deformed shape and its label.
         let mut view = ViewState::new();
         let shown = legend_for_results(
+            &simplesim_core::Project::new("p"),
             &results,
             &mut view,
             deformed_from_env(Some("1")),

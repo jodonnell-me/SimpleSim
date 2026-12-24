@@ -157,11 +157,9 @@ impl ShellEditor {
         let control = RunControl::default();
         let (tx, rx) = channel();
         let stop = control.clone();
-        let spawned = std::thread::Builder::new()
-            .name("measure-thickness".into())
-            .spawn(move || {
-                let _ = tx.send(measure(&part, &faces, units, &stop));
-            });
+        let spawned = simplesim_mesh::background::spawn("measure-thickness", move || {
+            let _ = tx.send(measure(&part, &faces, units, &stop));
+        });
         match spawned {
             Ok(_) => {
                 self.job = Some(Job {

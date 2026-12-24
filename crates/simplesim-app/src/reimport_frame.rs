@@ -60,11 +60,9 @@ pub fn frame_entry(app: &mut SimpleSimApp, ui: &mut egui::Ui, frame: FrameId) {
 /// Starts reading `path` for `frame`.
 pub fn start(app: &mut SimpleSimApp, frame: FrameId, path: std::path::PathBuf) {
     let (tx, rx) = channel();
-    let spawned = std::thread::Builder::new()
-        .name("cad-reimport-lines".into())
-        .spawn(move || {
-            let _ = tx.send(read(&path));
-        });
+    let spawned = simplesim_mesh::background::spawn("cad-reimport-lines", move || {
+        let _ = tx.send(read(&path));
+    });
     match spawned {
         Ok(_) => app.setup.reimport.frames.job = Some((frame, rx)),
         Err(e) => app.error = Some(format!("Could not start reading the file. {e}")),

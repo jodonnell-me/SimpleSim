@@ -324,12 +324,9 @@ impl CoordSystemEditor {
         if matches!(self.reader, Reader::NotStarted) {
             let part = project.part(part_id)?.clone();
             let (tx, rx) = channel();
-            let spawned = std::thread::Builder::new()
-                .name("coord-system-edges".into())
-                .spawn(move || {
-                    let _ =
-                        tx.send(simplesim_mesh::solid_topology(&part).map_err(|e| e.to_string()));
-                });
+            let spawned = simplesim_mesh::background::spawn("coord-system-edges", move || {
+                let _ = tx.send(simplesim_mesh::solid_topology(&part).map_err(|e| e.to_string()));
+            });
             self.reader = match spawned {
                 Ok(_) => Reader::Loading(rx),
                 Err(_) => Reader::Failed("Could not start reading the part's corners.".into()),

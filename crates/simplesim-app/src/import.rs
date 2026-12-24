@@ -49,10 +49,10 @@ impl ImportJob {
         let (tx, rx): (Sender<ImportDone>, Receiver<ImportDone>) = channel();
         let thread_name = file_name.clone();
         let thread_bytes = bytes.clone();
-        std::thread::Builder::new()
-            .name("cad-import".into())
-            .spawn(move || run_import(&thread_name, thread_bytes, &tx))
-            .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
+        simplesim_mesh::background::spawn("cad-import", move || {
+            run_import(&thread_name, thread_bytes, &tx)
+        })
+        .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
         Ok(Self { file_name, rx })
     }
 

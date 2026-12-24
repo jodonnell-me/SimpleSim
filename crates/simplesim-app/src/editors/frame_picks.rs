@@ -9,7 +9,7 @@ use crate::view3d::thin::face_point;
 
 /// Why a second frame, or beams together with points, are not taken.
 pub const ONE_KIND: &str =
-    "Pick beams or points of one frame, not both. Make a second one for the other.";
+    "Pick only beams or only points, of one set of beams. Make a second one for the others.";
 
 /// The reason OK is off when beams or points are picked together with faces or edges.
 pub const NOT_WITH_FACES: &str =

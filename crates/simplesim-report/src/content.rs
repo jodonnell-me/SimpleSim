@@ -356,6 +356,48 @@ fn magnitude_text(m: &Magnitude) -> String {
     }
 }
 
+/// How a force is spread over what it acts on: faces, edges, beams or points.
+fn shared_words(target: &Target, distribution: simplesim_core::ForceDistribution) -> String {
+    let (count, one, many) = match target {
+        Target::PartEdges { edges, .. } => (edges.len(), "edge", "edges"),
+        Target::Beams { beams, .. } => (beams.len(), "beam", "beams"),
+        Target::BeamPoints { points, .. } => (points.len(), "point", "points"),
+        _ => (0, "face", "faces"),
+    };
+    match distribution {
+        simplesim_core::ForceDistribution::PerFace => format!("on each {one}"),
+        simplesim_core::ForceDistribution::Total if count == 1 => format!("on the {one}"),
+        simplesim_core::ForceDistribution::Total => format!("shared between the {many}"),
+    }
+}
+
+/// "3D solid", or what the 3D study is made of when it has shells or beams.
+fn model_text(project: &Project, study: &Study) -> String {
+    let shells = (study.parts().iter())
+        .filter_map(|id| project.part(*id))
+        .filter(|p| p.shell.is_some())
+        .count();
+    let solids = study.parts().len() - shells;
+    let beams = !study.frames().is_empty();
+    if study.dimension != Dimension::Solid3d || (shells == 0 && !beams) {
+        return dimension_text(&study.dimension, project.display_units);
+    }
+    let made_of: Vec<&str> = [
+        (solids > 0, "solid"),
+        (shells > 0, "shells"),
+        (beams, "beams"),
+    ]
+    .into_iter()
+    .filter_map(|(there, word)| there.then_some(word))
+    .collect();
+    match made_of.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("3D {} and {last}", rest.join(", "))
+        }
+        _ => format!("3D {}", made_of.concat()),
+    }
+}
+
 fn load_row(project: &Project, l: &Load, name_part: bool) -> Vec<String> {
     let units = project.display_units;
     let force = |n: f64| {
@@ -376,10 +418,7 @@ fn load_row(project: &Project, l: &Load, name_part: bool) -> Vec<String> {
                 ForceDirection::Normal { magnitude } => force(magnitude.abs()),
                 ForceDirection::Vector { force: f, .. } => force(vec_len(f)),
             };
-            let how = match distribution {
-                simplesim_core::ForceDistribution::Total => "shared between the faces",
-                simplesim_core::ForceDistribution::PerFace => "on each face",
-            };
+            let how = shared_words(&l.target, *distribution);
             ("Force", format!("{size}, {how}"))
         }
         LoadKind::Pressure { value } => (
@@ -772,10 +811,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
         ("Project".to_owned(), project.name.clone()),
         ("Study".to_owned(), study.name.clone()),
         ("Study type".to_owned(), "Linear static stress".to_owned()),
-        (
-            "Model".to_owned(),
-            dimension_text(&study.dimension, project.display_units),
-        ),
+        ("Model".to_owned(), model_text(project, study)),
         ("Units shown".to_owned(), units_text(project)),
     ];
     let several = crate::assembly::applies(study);

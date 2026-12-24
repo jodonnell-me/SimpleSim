@@ -224,11 +224,9 @@ impl DirectionEditor {
         if matches!(self.edges, Edges::NotStarted) {
             let part = project.part(part_id)?.clone();
             let (tx, rx) = channel();
-            let spawned = std::thread::Builder::new()
-                .name("direction-edges".into())
-                .spawn(move || {
-                    let _ = tx.send(simplesim_mesh::topology(&part).map_err(|e| e.to_string()));
-                });
+            let spawned = simplesim_mesh::background::spawn("direction-edges", move || {
+                let _ = tx.send(simplesim_mesh::topology(&part).map_err(|e| e.to_string()));
+            });
             self.edges = match spawned {
                 Ok(_) => Edges::Loading(rx),
                 Err(_) => Edges::Failed("Could not start reading the part's edges.".into()),

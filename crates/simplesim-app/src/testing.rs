@@ -8,6 +8,6 @@ pub struct WaitForGmsh;
 
 impl Drop for WaitForGmsh {
     fn drop(&mut self) {
-        simplesim_mesh::wait_idle();
+        simplesim_mesh::background::wait_for_background();
     }
 }

@@ -23,6 +23,7 @@ use super::{SheetTie, Thin};
 use crate::coupling::cross;
 use crate::solve::SolveError;
 use crate::surface::{add_scaled, dot, norm, sub};
+use crate::ties::Grid;
 use simplesim_core::assembly::default_gap_limit;
 use simplesim_core::run::{Point, bounds_of};
 use simplesim_core::units::Quantity;
@@ -275,14 +276,23 @@ struct Joined {
     sheets: HashMap<usize, BTreeSet<usize>>,
     rods: HashMap<usize, BTreeSet<usize>>,
     solids: HashMap<usize, BTreeSet<usize>>,
+    /// Elements of sheets inside a solid that they are joined to, with one ring round them, and its piece. They touch
+    /// it everywhere.
+    buried: HashSet<(usize, usize)>,
 }
 
 impl Joined {
-    fn new(thin: &Thin, ties: &[&SheetTie], at_node: &HashMap<usize, Vec<usize>>) -> Self {
+    fn new(
+        thin: &Thin,
+        ties: &[&SheetTie],
+        at_node: &HashMap<usize, Vec<usize>>,
+        of: &[usize],
+    ) -> Self {
         let mut out = Self {
             sheets: HashMap::new(),
             rods: HashMap::new(),
             solids: HashMap::new(),
+            buried: HashSet::new(),
         };
         for (i, tie) in ties.iter().enumerate() {
             let thickness = |e: &usize| thin.thickness_of(*e).unwrap_or(0.0);
@@ -307,6 +317,14 @@ impl Joined {
             }
             for r in &tie.rods {
                 out.rods.entry(*r).or_default().insert(i);
+            }
+            if let Some(piece) = tie.solids.first().map(|n| of[*n]) {
+                let nodes = tie
+                    .buried
+                    .iter()
+                    .flat_map(|e| thin.mesh.shells.nodes_of(*e));
+                let round = nodes.filter_map(|n| at_node.get(&n)).flatten();
+                out.buried.extend(round.map(|e| (*e, piece)));
             }
             for n in &tie.solids {
                 out.solids.entry(*n).or_default().insert(i);
@@ -577,7 +595,11 @@ fn contacts(
             } else {
                 continue;
             };
-            if joined.holds(thin, key) {
+            let inside = |a: &Patch, b: &Patch| match (a.what, b.what) {
+                (What::Sheet(e), What::Solid(..)) => joined.buried.contains(&(e, b.piece)),
+                _ => false,
+            };
+            if inside(p, q) || inside(q, p) || joined.holds(thin, key) {
                 continue;
             }
             let swap = key[0] != p.what;
@@ -628,12 +650,11 @@ impl Thin<'_> {
             part.is_some_and(|id| !project.is_shell(id))
         };
         let at_node = elements_at_nodes(self);
-        let held = Joined::new(self, ties, &at_node);
+        let held = Joined::new(self, ties, &at_node, of);
         // One note for each two faces or beams that touch.
         let mut places: BTreeMap<[(String, String); 2], (Contact, Point, usize)> = BTreeMap::new();
-        // Edges of sheets that touch another sheet or a solid there, and whether they are joined elsewhere.
-        let free = self.free_edges(&at_node);
-        let mut loose: BTreeMap<[String; 2], Loose> = BTreeMap::new();
+        // The parts that touch somewhere without being joined there.
+        let mut loose: BTreeSet<[String; 2]> = BTreeSet::new();
         for pair in contacts(self, of, &at_node, &held) {
             if pair.contact == Contact::Touching
                 && matches!(
@@ -652,8 +673,7 @@ impl Thin<'_> {
             let mut sides = [0, 1].map(|k| self.name_of(project, pair.what[k]));
             sides.sort();
             if pair.contact == Contact::Touching {
-                let to = loose.entry([0, 1].map(|k| sides[k].0.clone())).or_default();
-                to.add(self, &free, &pair);
+                loose.insert([0, 1].map(|k| sides[k].0.clone()));
             }
             let to = places.entry(sides).or_insert((pair.contact, pair.at, 0));
             if pair.contact > to.0 {
@@ -689,10 +709,14 @@ impl Thin<'_> {
             });
         }
         let mut parts: Vec<String> = Vec::new();
-        for ([one, two], edges) in &loose {
+        for [one, two] in &loose {
             let joined = self.joined_along(project, ties, [one, two]);
-            let touching = joined + edges.length(self);
-            if joined <= 0.0 || joined >= (1.0 - CLEARLY) * touching {
+            if joined <= 0.0 {
+                continue;
+            }
+            let part = |w: What| self.name_of(project, w).0;
+            let touching = touching_along(self, &patches(self, of), part, [one, two]);
+            if joined >= (1.0 - CLEARLY) * touching {
                 continue;
             }
             let [joined, touching] =
@@ -808,44 +832,94 @@ impl Thin<'_> {
     }
 }
 
-/// What touches of the edges of sheets between two parts without being joined there.
-#[derive(Default)]
-struct Loose {
-    /// (element, its edge), by the piece that it belongs to.
-    edges: BTreeMap<usize, BTreeSet<(usize, usize)>>,
-}
+/// Places that are looked at along one edge of an element.
+const LOOKS: usize = 16;
 
-impl Loose {
-    fn add(&mut self, thin: &Thin, free: &HashMap<usize, Vec<usize>>, pair: &Pair) {
-        let half = |w: What| match w {
-            What::Sheet(e) => 0.5 * thin.thickness_of(e).unwrap_or(0.0),
-            _ => 0.0,
-        };
-        let near = 1.01 * (half(pair.what[0]) + half(pair.what[1]));
-        for (k, what) in pair.what.into_iter().enumerate() {
-            let What::Sheet(e) = what else {
+/// How far the free edges of the sheets of one part touch another one (mm), joined or not: the longer one of both ways round.
+/// Only where the edge runs along the other part, so not the upright end of a wall that stands on it.
+fn touching_along(
+    thin: &Thin,
+    all: &[Patch],
+    part: impl Fn(What) -> String,
+    parts: [&String; 2],
+) -> f64 {
+    let Some((lo, hi)) = bounds_of(&thin.mesh.nodes) else {
+        return 0.0;
+    };
+    let limit = default_gap_limit(norm(sub(hi, lo)));
+    let of: Vec<String> = all.iter().map(|p| part(p.what)).collect();
+    let free = thin.free_edges(&elements_at_nodes(thin));
+    let same = parts[0] == parts[1];
+    let one = |own: &String, other: &String| -> f64 {
+        let there: Vec<&Patch> = (all.iter().zip(&of))
+            .filter(|(p, name)| *name == other && !matches!(p.what, What::Rod(_)))
+            .map(|x| x.0)
+            .collect();
+        let deepest = there.iter().map(|p| p.half).fold(0.0, f64::max);
+        let boxes: Vec<(Point, Point)> = there.iter().map(|p| p.bounds(p.half)).collect();
+        let grid = Grid::new(&boxes, limit);
+        let mut long = 0.0;
+        for (e, edges) in &free {
+            if part(What::Sheet(*e)) != *own {
                 continue;
-            };
-            let corners = thin.mesh.shells.tris[e];
-            for edge in free.get(&e).into_iter().flatten() {
-                let ends = [corners[*edge], corners[(*edge + 1) % 3]].map(|n| thin.points[n]);
-                if norm(sub(on_line(pair.at, ends), pair.at)) <= near {
-                    let own = self.edges.entry(pair.pieces[k]).or_default();
-                    own.insert((e, *edge));
-                }
+            }
+            let nodes = thin.mesh.shells.tris[*e];
+            let corners = nodes.map(|n| thin.points[n]);
+            let half = thin.thickness_of(*e).unwrap_or(0.0) / 2.0;
+            let normal = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
+            let normal = normal.map(|v| v / norm(normal).max(f64::MIN_POSITIVE));
+            let face = thin.mesh.shells.face_of(*e).map(|f| f.face);
+            for k in edges {
+                let [a, b] = [corners[*k], corners[(*k + 1) % 3]];
+                let whole = norm(sub(b, a));
+                let way = sub(b, a).map(|v| v / whole.max(f64::MIN_POSITIVE));
+                let out = cross(way, normal);
+                let inwards = dot(out, sub(corners[(*k + 2) % 3], a)) > 0.0;
+                let out = if inwards { out.map(|v| -v) } else { out };
+                let touches = |x: Point| {
+                    let by = half + deepest + limit;
+                    let near = grid.near((x.map(|v| v - by), x.map(|v| v + by)));
+                    near.into_iter().map(|i| there[i]).any(|q| {
+                        let itself = same
+                            && match q.what {
+                                What::Sheet(f) => {
+                                    let own = |n: &usize| nodes.contains(n);
+                                    thin.mesh.shells.face_of(f).map(|f| f.face) == face
+                                        || thin.mesh.shells.tris[f].iter().any(own)
+                                }
+                                _ => false,
+                            };
+                        // Not where it goes through, nor at the side of a solid that is behind the end of the
+                        // sheet, as an upright end that is flush with the block. Lines of folds have no side.
+                        let n = q.normal();
+                        let behind = matches!(q.what, What::Solid(..)) && dot(out, n) > 0.5;
+                        if itself || behind || norm(n) < 0.5 || dot(way, n).abs() > 0.5 {
+                            return false;
+                        }
+                        // As in `contacts` the way can lean to a side of the sheet, whatever triangle is there.
+                        [0.0, -0.5, 0.5].into_iter().any(|side| {
+                            let from = add_scaled(x, side * half, normal);
+                            let d = sub(on_triangle(from, &q.at), x);
+                            let l = norm(d);
+                            let d = d.map(|v| v / l.max(f64::MIN_POSITIVE));
+                            l <= half * dot(normal, d).abs() + q.reach(d) + limit
+                        })
+                    })
+                };
+                let count = (0..LOOKS)
+                    .map(|i| add_scaled(a, (i as f64 + 0.5) / LOOKS as f64, sub(b, a)))
+                    .filter(|x| touches(*x))
+                    .count();
+                long += whole * count as f64 / LOOKS as f64;
             }
         }
-    }
-
-    /// The longer one of what the edges of both parts touch along (mm).
-    fn length(&self, thin: &Thin) -> f64 {
-        let long = |(e, k): &(usize, usize)| {
-            let t = thin.mesh.shells.tris[*e];
-            norm(sub(thin.points[t[*k]], thin.points[t[(*k + 1) % 3]]))
-        };
-        (self.edges.values())
-            .map(|list| list.iter().map(long).sum::<f64>())
-            .fold(0.0, f64::max)
+        long
+    };
+    let there = one(parts[0], parts[1]);
+    if same {
+        there
+    } else {
+        there.max(one(parts[1], parts[0]))
     }
 }
 

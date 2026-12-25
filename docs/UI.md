@@ -1215,8 +1215,11 @@ section wins.
 - **Picked points:** a point on a sheet or a beam keeps what was clicked (the side of the
   sheet, the place on the cross-section). The table shows the clicked place on the surface and
   reads what the probe reads, also after a new run. Nothing is saved with the project.
-- **Numbers that are only rounding** read 0: below a billionth of the plot's highest value; in
-  the graphs below a millionth of the largest force or moment anywhere in the group of beams.
+- **Numbers that are only rounding** read 0: below a billionth of the plot's highest value (a
+  stress of a beam: below a millionth of the highest stress of the beams); in the graphs below
+  a millionth of the largest force or moment anywhere in the group of beams.
+- **Joint along a beam:** the graphs go in vertical steps there, and a kept point on a step
+  keeps its side of it.
 - **Section view:** a study with shells or beams adds "Sheets and beams get no cut face, so a
   solid bar looks hollow."
 - **Compare** shows the same values as the single view. Beams that overlap at a corner are

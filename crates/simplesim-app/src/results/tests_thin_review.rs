@@ -586,7 +586,7 @@ fn a_kept_point_at_a_step_keeps_its_side() {
     let highest = results.highest_von_mises();
     let (mut panel, view) = shown(&doc, results, false);
     let drawn = panel.thin_drawn().unwrap();
-    assert!(drawn.data.values.iter().any(|v| *v == highest) || drawn.data.max >= highest);
+    assert!(drawn.data.max >= highest, "{} {highest}", drawn.data.max);
     let nodes: Vec<usize> = (0..drawn.on.len())
         .filter(|&i| matches!(drawn.on[i], DrawnOn::Beam(f, ..) if f == frame))
         .collect();
@@ -711,6 +711,31 @@ fn the_graphs_window_does_not_open_under_the_work_tree() {
     }
 }
 
+/// Every text the Results tab draws in one frame (after a first one that loads the fonts).
+fn tab_texts(app: &mut crate::app::SimpleSimApp) -> String {
+    app.results
+        .sync(app.doc.project(), &mut app.view, ColorMap::Viridis, false);
+    let ctx = egui::Context::default();
+    let mut out = String::new();
+    for pass in 0..2 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            crate::layout::results_tab::show(app, ui);
+        });
+        if pass == 1 {
+            for clipped in &output.shapes {
+                if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+            }
+        }
+        output.textures_delta.clear();
+    }
+    out
+}
+
+/// The line about the units of the warnings shows once after the display units changed, and
+/// not before: for a study with a sheet and a solid too, which has the lines of an assembly.
 #[test]
 fn the_units_line_shows_once_when_the_units_changed_after_the_run() {
     if !simplesim_mesh::is_available() {

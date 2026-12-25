@@ -896,13 +896,16 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
     `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`). The strain at a
     node of a sheet is that of its whole stress by Hooke's law, so it includes the stress of the pressure.
-  - *The force of a pressure on a sheet* is the pressure times the area of the drawn surface, also when
-    another side is the pushed one (owner decision 2026-12-24). `drawn_surfaces[]`: for each part where that
-    matters by how much the force is off, and a note.
+  - *The force of a pressure on a sheet* is the pressure times the area of the real side that it pushes on, with the
+    thickness (owner decision 2026-12-24; solver, `thin/sides.rs`), and so is that of the normal part of a force
+    per area; its part along the sheet acts on the drawn surface. `pushed_sides[]`: for each part where that
+    area differs from the drawn one by more than 1 %, by how much, and a note; not for Simple mode. An equation
+    counts with its value on that side.
   - `frames[]`: for each beam the forces and moments at its stations, their
     extremes with the place, and the highest stress with its place. Where a joint along the beam acts on a node
     there are two stations at one place, the forces before and after it; at an end they are what a fixture or load puts
-    on the beam (nothing at a free end) and what is inside. `FrameResult::picture` has the
+    on the beam (nothing at a free end) and what is inside. Such a beam has 96 elements, others up to 12
+    (`thin/frames.rs`). `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a
     rounding as large as the thinner wall.
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and

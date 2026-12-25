@@ -179,7 +179,7 @@ fn patches(thin: &Thin, of: &[usize]) -> Vec<Patch> {
             };
             out.extend(parts.iter().map(|t| Patch {
                 at: t.map(|i| at[i]),
-                half: f.thickness / 2.0,
+                half: thin.thickness_of(e).unwrap_or(f.thickness) / 2.0,
                 tip: [0.0; 3],
                 piece: own,
                 what: What::Sheet(e),

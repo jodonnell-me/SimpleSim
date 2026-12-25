@@ -576,7 +576,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Case | Reference | Largest difference | Tolerance |
    |---|---|---|---|
    | Square plate on supports under pressure: movement; moment; stress | Navier's series, without shear (which adds about 0.2 % to the movement) | 0.40; 0.19; 0.23 % | 0.5; 1; 1 % |
-   | Tube under pressure, CAD face as the middle, the top and the bottom: hoop force; movement | thin-wall theory for the pressure on the CAD face | 0.13; 0.12 % | 0.2; 0.5 % |
+   | Tube under pressure, CAD face as the middle, the top and the bottom: hoop force; movement | thin-wall theory for the pressure on the real side | 0.13; 0.12 % | 0.2; 0.5 % |
    | The same tube with a fixed edge: moment at the edge; stress there | edge bending of a long tube | −4.2; −3.9 % | 6 % |
    | Tank with flat ends: moment at the rim, on the tube and on the lid; bulge; moment in the middle | tube and plate joined at the rim | −1.6, +0.9; −1.1; −0.7 % | 3; 2; 1 % |
    | Tank with round ends: stress round and along the tube; in the ends; widening | membrane theory | 0.5; 0.02; 0.01 % | 1 % |
@@ -696,19 +696,44 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Forces along a beam that lies along a joint* (`joints::the_forces_along_a_stiffener`). The joint acts on the nodes of
    the beam, so between two nodes the pull and shear stay and the bending moment is a straight line, and at each node they go
    in a step. The results have the values on both sides. The steps add up to the force of the joint (1e-6), and at a free
-   end the forces are zero. The plate with the flat bar above (600 long, 100 N at its end), against the theory of
-   composite sections, in % of the highest value:
+   end the forces are zero. The error at a node is half a step, so a graph has teeth, and the theory runs through their middle.
+   **Such a beam has 96 elements**, all others 12 as before. The plate with the flat bar above (600 long, 100 N at its
+   end) against the theory of composite sections, in % of the highest value, away from the ends (sheet with elements of
+   20 mm, six nodes; three nodes):
 
-   | The bar drawn as | Length of its elements | At a node, each side: pull, moment | In the middle of an element: pull, moment |
+   | Elements of the bar | At a node: pull, moment | Pull at the fixture (theory 2 317 N) | Movement (mm) |
    |---|---|---|---|
-   | 1 beam | 50 mm | 4.8, 9.6 | 0.7, 1.0 |
-   | 2 beams | 25 mm | 2.5, 4.8 | 0.7, 1.0 |
-   | 4 beams | 12.5 mm | 1.3, 2.7 | 0.7, 1.0 |
+   | 12 (before) | 4.3, 9.6; 4.3, 9.7 | 2 241; 2 231 | 0.8093; 0.8087 |
+   | 24 | 2.1, 4.6; 2.2, 4.9 | 2 270; 2 290 | 0.8053; 0.8052 |
+   | 48 | 1.1, 2.3; 1.5, 3.6 | 2 288; 2 315 | 0.8045; 0.8053 |
+   | **96** | **0.6, 1.4; 1.0, 2.8** | **2 301; 2 319** | **0.8045; 0.8051** |
+   | 192 | 0.3, 0.6; 0.5, 1.0 | 2 303; 2 319 | 0.8043; 0.8043 |
 
-   So a graph has teeth, half a step high to each side, and the theory runs through the middle of the elements. The error at
-   the nodes halves with the length of the elements of the beam. A drawn beam always has up to 12 of them, whatever
-   the mesh settings are: only more beams in one line make them shorter. The highest pull (at the fixture) reads 2 242 N for
-   2 317 N with one beam and 2 275 N with two and four: near the fixture the joint itself is less exact.
+   At the fixture itself the bending moment is up to 2 % above the theory with 96 elements (2.6 % with three nodes and
+   40 mm). On six of the twelve meshes of the test every node is within 1.5 % for the moment; the worst is 3.1 %, with
+   three nodes.
+
+   *Beam elements that are shorter than those of the sheet.* The joint had one hat for every node of the beam. Where these are
+   nearer to each other than the nodes of the sheet (half an element with six nodes, a whole one with three), that
+   asks the sheet for a shape that it does not have, and the joint pulled and pushed from node to node. A bar drawn as four beams had
+   that before too:
+
+   | The bar as 4 beams of 12 elements, plate with | Pull at the fixture | Highest moment (theory 18 868) | Highest stress of the bar |
+   |---|---|---|---|
+   | three nodes, 40 mm: before | 115 N | 57 245 | 215 MPa |
+   | now | 2 320 N | 19 592 | 34.5 MPa |
+   | six nodes, 40 mm: before | 2 343 N | 19 253 | 34.1 MPa |
+   | now | 2 312 N | 19 240 | 34.1 MPa |
+
+   Now a hat is at least 1.5 distances between the nodes of the sheet long, counted with the elements at each place, over several elements of the beam
+   if need be. Where the elements of the beam are longer than that nothing changed. With 2 distances the
+   moment is up to 3.5 % off instead of 2.8. Bars of 100 mm on elements of 40 mm, beyond the edge of the sheet, on a
+   curved sheet and over elements of 2 to 40 mm (`joints::a_bar_along_other_sheets`): drawn as one beam or as four they move
+   the same within 0.2 % and have the same pull within 1 %, the same moment within 3 %.
+
+   *Cost:* a plate of 600 × 2000 mm with 50 bars along it, automatic mesh, highest use of memory of the whole run, one
+   thread: 12 elements a bar 0.8 s and 104 MB (1 547 nodes), 48 1.6 s and 172 MB, 96 2.4 s and 297 MB (5 747 nodes). All
+   beams of a study together get at most about 24 000 elements, so above 250 such beams each has fewer.
 
    *Memory.* No condition of a joint joins more than about 150 nodes, with elements on one side 15 to 20
    times as fine as on the other (edges, faces, a beam, a solid) and with bar Ø 80 on elements of 2.5 mm:
@@ -902,7 +927,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | T of three sheets with one line in common, each leg | +62.6; −3.1 | +35.0; +0.1 | +17.3; −0.4 | +11.7; −0.5 | +7.5; −0.5 | +5.1; −0.6 | +3.7; −0.5 | +2.4; −0.2 |
    | Tube, pressure inside, middle diameter (Lamé's formula) | | −4.5; −7.7 | −4.2; −3.7 | −3.4; −2.3 | −2.6; −1.4 | −1.8; −0.8 | −1.4; −0.5 | −1.0; −0.3 |
    | The same, pressure outside | | +12.5; +5.9 | +7.2; +1.4 | +4.9; +0.5 | +3.3; 0.0 | +2.2; −0.1 | +1.6; −0.2 | +1.0; −0.1 |
-   | The same, pressure inside, drawn as the middle of the wall | | +43; +20.9 | +19.7; +14.6 | +12.7; +11.3 | +8.2; +8.3 | +5.2; +5.8 | +3.8; +4.4 | +2.5; +3.0 |
+   | The same, pressure inside, drawn as the middle of the wall | | −4.5; −7.7 | −4.2; −3.7 | −3.4; −2.3 | −2.6; −1.4 | −1.8; −0.8 | −1.4; −0.5 | −1.0; −0.3 |
    | Short tube Ø 200, its length, pushed sideways | +2.6; −1.8 | +1.3; 0.0 | +0.4; −0.3 | | +0.3; +0.6 | | +0.3; +0.1 | |
    | Quarter ring, middle radius, bent (1: −0.7; −0.8) | 0.0; −1.5 | +0.1; −0.9 | +0.1; −0.4 | | +0.1; −0.4 | | +0.1; −0.1 | |
    | Strip 300 mm long, its **width**, bent (1: +0.1; −0.1) | +0.1; −0.1 | +0.1; −0.1 | +0.1; +0.1 | | +0.2; 0.0 | | | |
@@ -918,35 +943,58 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    |---|---|---|---|---|---|---|---|
    | Without it | −39.5 % | −24.4 % | −17.3 % | −11.9 % | −7.7 % | −5.7 % | −3.7 % |
    | With it | −7.7 % | −3.7 % | −2.3 % | −1.4 % | −0.8 % | −0.5 % | −0.3 % |
-   | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
-   | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
 
    With pressure outside nothing changes, as the highest stress is at the inside.
 
-   *The drawn surface and the pushed side.* The force is the pressure times the area of the **drawn** surface
-   (owner decision 2026-12-24; easy to check by hand). It is exact only where that is the side that the pressure
-   pushes on. Movement; highest stress of closed shapes against Lamé's formulas, in %, and the difference of
-   the force:
+   *The real side that is pushed.* The force of a pressure is the pressure times the area of the side that it
+   pushes on, with the thickness of the sheet (owner decision 2026-12-24: "Pressure on a curved sheet should
+   interact with the real surface"; `thin/sides.rs`, `tests/thin/real_side.rs`). So it does not matter which surface
+   is drawn. Movement; highest stress against Lamé's formulas for thick tubes and balls, in % (Timoshenko, Goodier,
+   3rd ed., §28 and §136, sections to be checked), by diameter over thickness. In brackets the stress by the rule
+   before, for which the drawn area counted:
 
-   | Shape, drawn at | Pressure | Force at 10 | 5 | 10 | 20 |
+   | Shape, drawn at | Pressure | 5 | 10 | 20 | 40 |
    |---|---|---|---|---|---|
-   | Tube, inside | inside | 0 | −4.2; −3.7 | −2.6; −1.4 | −1.4; −0.5 |
-   | Tube, middle | inside | +11 | +19.7; +14.6 | +8.2; +8.3 | +3.8; +4.4 |
-   | Tube, outside | inside | +22 | +43.6; +33.1 | +19.1; +18.0 | +9.0; +9.4 |
-   | Tube, inside | outside | −18 | −28.5; −32.4 | −15.5; −18.2 | −8.1; −9.7 |
-   | Tube, middle | outside | −9 | −10.7; −15.5 | −6.1; −9.1 | −3.3; −4.9 |
-   | Tube, outside | outside | 0 | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 |
-   | Ball, inside | inside | 0 | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 |
-   | Ball, middle | inside | +23 | +36.4; +20.2 | +14.2; +13.9 | +6.4; +8.3 |
-   | Ball, outside | inside | +49 | +96.4; +52.5 | +38.2; +31.5 | +17.3; +17.6 |
-   | Ball, inside | outside | −33 | −46.2; −53.1 | −26.6; −32.2 | −14.4; −17.9 |
-   | Ball, middle | outside | −17 | −16.0; −26.7 | −9.4; −16.2 | −5.2; −9.0 |
-   | Ball, outside | outside | 0 | +21.0; +5.6 | +9.6; +1.4 | +4.5; +0.3 |
+   | Tube, inside | inside | −4.3; −3.7 | −2.6; −1.3 | −1.4; −0.5 | −0.7; −0.2 |
+   | Tube, middle | inside | −4.3; −3.7 (+14.6) | −2.6; −1.3 (+8.3) | −1.4; −0.5 (+4.4) | −0.7; −0.2 (+2.3) |
+   | Tube, outside | inside | −4.3; −3.7 (+33.1) | −2.6; −1.3 (+18.0) | −1.4; −0.5 (+9.4) | −0.7; −0.2 (+4.8) |
+   | Tube, inside | outside | +7.2; +1.4 (−32.4) | +3.3; 0.0 (−18.2) | +1.6; −0.2 (−9.7) | +0.8; −0.1 (−5.0) |
+   | Tube, middle | outside | +7.2; +1.4 (−15.5) | +3.3; 0.0 (−9.1) | +1.6; −0.2 (−4.9) | +0.8; −0.1 (−2.6) |
+   | Tube, outside | outside | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 | +0.8; −0.1 |
+   | Ball, inside | inside | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 | −2.1; −0.2 |
+   | Ball, middle | inside | −12.7; −6.2 (+20.2) | −7.5; −2.0 (+13.9) | −4.0; −0.6 (+8.3) | −2.1; −0.2 (+4.6) |
+   | Ball, outside | inside | −12.7; −6.2 (+52.5) | −7.5; −2.0 (+31.5) | −4.0; −0.6 (+17.6) | −2.1; −0.2 (+9.4) |
+   | Ball, inside | outside | +21.0; +5.6 (−53.1) | +9.6; +1.3 (−32.2) | +4.5; +0.3 (−17.9) | +2.2; +0.1 (−9.4) |
+   | Ball, middle | outside | +21.0; +5.6 (−26.7) | +9.6; +1.3 (−16.2) | +4.5; +0.3 (−9.0) | +2.2; +0.1 (−4.7) |
+   | Ball, outside | outside | +21.0; +5.6 | +9.6; +1.3 | +4.5; +0.3 | +2.2; +0.1 |
 
-   So the error is on the safe side only for a pressure from inside. A note tells it wherever a pressure acts
-   on a curved sheet and the drawn surface is not the pushed side, with the difference of the force from the
-   local curvature; Simple mode has it too when the force is more than 10 % too low, which is about when the stress
-   is.
+   (`real_side::table_of_the_pushed_side`, about 5 minutes; 20 and 40 run on every pull request.) Also on every pull
+   request, for every drawn surface and pressure from both sides:
+
+   | Case | Reference | Off by | Limit |
+   |---|---|---|---|
+   | Reaction of half a tube (thickness a tenth of the radius) | p × width × length of the real side | below 0.001 % | 0.05 % |
+   | Quarter of a tube, cone, quarter of a bent pipe: force and moment | the edges of the real side (theorem of Stokes) | below 0.001 % | 0.1 % |
+   | Closed drum and box, no fixtures, even pressure: force and moment left over | zero | 3e-16 | 1e-9 |
+   | Closed tank with one round and one flat end, the same | zero | 5e-7 (the mesh, also where the drawn side is pushed) | 1e-6 |
+   | The three in water, by an equation of the height | weight of the water that the outside displaces (Archimedes) | 0.001 % | 0.1 % |
+   | Only the floor of a box; a plate with a wall on it | area up to the real walls | round-off | 1e-6 % |
+   | Bracket 5 mm thick with a rounding of 6 mm outside, drawn there, pressure inside | the ends of its legs | below 0.1 % | 0.1 % |
+   | Half a ring, radius 10 times the thickness, held at one end, pressure inside, against the solid: movement; stress | Tet10 | +0.1; −0.4 to +0.4 % (before: up to +10.6; +10.2 %) | 2 % |
+
+   At folds the sides end where they meet. So the pressure on the walls of a box counts up to the real inside
+   or outside corners too. A flat sheet, and one whose drawn surface is the pushed side, have the same results as
+   before to the last bit. A note tells by how much the area differs when that is more than 1 %; Simple mode does
+   not have it.
+
+   *A force per area with a direction.* The part square to the sheet acts on the pushed side, the part along the
+   sheet on the drawn surface. On an open curved piece the sum is then not quite along the direction that was typed: on
+   a quarter of a tube of radius 60 and thickness 8, drawn at the middle, 2 % of it is across, and 4 %
+   if drawn at the other side.
+
+   *Theories for thin sheets* put the pressure on the middle surface. Tests against them
+   (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the
+   drawn area square to the face, which is that, so their references hold as they are.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
@@ -974,7 +1022,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
    to 34 % too much stress. A round tube
    that is drawn at its inside shows 1.4 % too little stress at 10 under a pressure from inside, 3.7 % at 5 and
-   7.7 % at 3; drawn elsewhere the force is another one (see above). The width of a long strip does not matter.
+   7.7 % at 3, and the same drawn elsewhere (see above). The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut
@@ -1419,7 +1467,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Folded sheets* (`crates/simplesim-bench/tests/thin/folds.rs`). An angle, foot 40 mm (outside), 40 mm wide, pushed at the
    end of its upright square to it. How much more it moves than the solid (Tet10 of 1.5 mm, of 1 mm or less for
    1 mm sheets), with elements of 2.5 mm. **Made of its middles, or of the faces on the outside or on the inside of
-   the fold, it is the same to 0.2 %.**
+   the fold, it is the same to 0.3 %** in this table, whose legs make 60 to 150°. For gentle folds between two
+   thicknesses it is not: see below.
 
    | Upright × thickness (mm), angle | Foot held at its end | Its lower face fixed | Bonded on a steel block |
    |---|---|---|---|
@@ -1431,8 +1480,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 40 × 5, foot 3 | +3.7 | −2.5 | +2.5 % |
    | 40 × 3, foot 5 | +6.8 | +7.7 | +9.6 % |
    | 40 × 3, 60° | +8.6 | +9.8 | +10.8 % |
-   | 40 × 3, 120° | +0.9 | −3.1 | −0.3 % |
-   | 40 × 3, 150° | +0.4 | −5.7 | −1.5 % |
+   | 40 × 3, 120° | +0.9 | −3.1 | +1.8 % |
+   | 40 × 3, 150° | +0.4 | −5.7 | +1.6 % |
    | 20, 40, 80 × 3 with a Sliding joint | | | +6.8, +3.2, +1.5 % |
    | 40 × 3 on the block, pulled along the upright | | | −1.9 % |
 
@@ -1448,10 +1497,66 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    a pad as wide as the upright below the corner, which moves as one with the fold (`thin/middles.rs`, `thin/joints.rs`).
    Nothing in either is fitted to these numbers.
 
+   *Worse shapes on a block* (`folds::table_worse`; upright 40 × 3 mm, elements of 2.5 mm, the solid of 1.5 mm; the
+   three ways of making the sheet within 0.1 %). The owner accepted about 10 % for a thicker foot and for acute angles
+   on 2026-12-24. The rows below 60° and above 5 mm are worse than that; the note at the joint gives the figure of
+   the shape.
+
+   | Foot of 4, 5, 6, 8 mm, 90° | +6.2, +9.5, +13.7, +23.5 % |
+   |---|---|
+   | Foot of 3 mm, 80, 75, 60, 45, 30° | +5.1, +6.1, +10.8, +20.8, +47.4 % |
+
+   *Pushed another way* (40 × 3, elements of 2.5 mm, solids of 2 mm with 0.6 mm at the corners): across to the other
+   side +1.2 %, pulled along the upright −3.2 %, pushed along the bend −4.4 %, twisted +1.2 %.
+
+   *Gentle folds between two thicknesses* (`thin/wedges.rs`, `folds::table_gentle…`). The middles of 6 and 3 mm sheets
+   meet 4 mm from the picked fold line at 160° between the legs, 9 mm at 170°, 17 mm at 175°. The solid is a wedge
+   there. Until 2026-12-24 the sheets above 160° kept the length of the picked faces: +119 % (outside) and −59 %
+   (inside) at 170° for 6 and 3 mm on a block. Now they have the thickness and the middle of the wedge. Off against the
+   solid (Tet10 of 1.5 mm), elements of 2.5 mm, middles / outside / inside:
+
+   | Foot and upright | Held | 140° | 150° | 155° | 160° | 166° | 170° | 175° |
+   |---|---|---|---|---|---|---|---|---|
+   | 6 and 3 mm | end of the foot | 5.4 / 5.4 / 5.4 | 5.6 / 5.6 / 5.6 | 5.9 / 0.8 / 0.9 | 6.5 / −0.5 / −0.7 | 7.7 / −0.2 / −0.3 | 8.7 / 0.1 / 0.0 | 5.3 / 0.3 / 0.3 % |
+   | 3 and 6 mm | end of the foot | 2.2 / 2.2 / 2.2 | 2.3 / 2.3 / 2.3 | 2.6 / 0.3 / 0.7 | 3.1 / −0.1 / −0.2 | 4.7 / 0.0 / −0.1 | 7.5 / 0.0 / −0.1 | 31.8 / 0.1 / 0.1 % |
+   | 6 and 3 mm | on a block | 7.8 / 7.8 / 7.7 | 7.5 / 7.1 / 7.4 | 7.7 / −1.0 / 1.8 | 8.0 / −1.6 / −1.2 | 8.5 / −0.8 / −0.3 | 7.3 / −0.2 / 0.2 | −26.2 / −1.7 / −1.4 % |
+   | 3 and 6 mm | on a block | 2.0 / 1.8 / 1.9 | 3.8 / 3.8 / 3.6 | −5.8 / 6.8 / −0.5 | −6.2 / 1.7 / 2.1 | −2.7 / 0.8 / 2.3 | −3.3 / 0.3 / 1.9 | −4.5 / 0.5 / 0.0 % |
+
+   With outside elements of 8 mm the last three columns are −3.1 to +3.1 %. The step between 150 and 155° is where the
+   wedge takes over from the corner (20 to 30° between the normals, mixed): the sheet theory of the corner is that much too soft. Sheets
+   made of **drawn middles** do not change, as a drawing of middles does not say how the thickness changes; they get a note.
+
+   *A step in thickness* at the fold (the solid has an edge below the fold on each of its two backs, `folds::table_steps`), 6
+   and 3 mm, 150 to 180° (a flat sheet at 180°), faces on the outside: held at the end −1.1 to −4.0 % and −0.1 to −0.9 % (thin foot).
+   On a block +0.4 to −3.7 % with the thick foot, but **with the thin foot +3.1 % at 150°, −7.7 % at 160°, −15.3 % at 170°
+   and −17.8 % at 175°** (elements of 8 mm: +19.9 to −4.2 %). There the 6 mm leg hardly bends, and most of the movement is the
+   turn of the glued 3 mm sheet right beside the step, which a sheet does not show exactly. A note at the joint says so. At 180°, where all of it lies
+   on the block, −1.4 and −3.9 % (8 mm: +17 and +3 %, of a movement of 0.003 mm and less).
+
+   *A corner that is only partly on the block* (`folds::table_ends`, `folds::table_starts`; 40 × 40 × 3, block to
+   x or from x; the corner is x = 0 to 3; elements of 2.5 and 5 mm; faces on the outside).
+
+   | Block to x = | 0.5 | 1 | 1.5 | 2 | 2.5 | 2.9 | 3 | 3.1 | 4 | 5 |
+   |---|---|---|---|---|---|---|---|---|---|---|
+   | Now | −10.8; −19.3 | −11.8; −23.6 | −4.2; −13.8 | 0.5; −6.0 | 2.8; −1.3 | 3.0; 0.7 | 2.8; 0.7 | 1.5; −0.8 | 2.9; 1.6 | 3.0; 1.8 % |
+
+   | Block from x = | −1 | 1 | 2 | 2.5 | 2.9 | 3 | 3.1 | 5 |
+   |---|---|---|---|---|---|---|---|---|
+   | Now | 3.4; 2.3 | 4.9; 4.1 | 4.9; 4.9 | 4.6; 5.0 | 4.1; 4.6 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
+   | Before | 3.4; 2.3 | 3.8; 2.4 | 1.9; 0.6 | 1.3; 1.8 | 0.7; 0.8 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
+
+   Before, nothing up to x = 3 was calculated (commit ade813e: the part could move freely), and it was −9.5 % at 3.1.
+   With the block to x = 0.1 the search finds no joint for any of the sheets, only for the solid; to 1.5 mm it finds none for sheets made of
+   drawn middles, and to 3.1 mm none for the faces on the inside, whose drawn faces begin at 1.5 and at 3. The run then stops
+   and says that the part is not held or joined. Below three quarters of the corner a note says that the
+   movement can be up to a quarter too small. About 3 % are left as a step where the block begins right at the inside of the corner
+   (solids: +0.7 %): there the solid corner still keeps the foot from bending up to x = 3, and the sheet bends from its middle at 1.5 on.
+   Legs of one thickness on a block near 180°, where the pad below the fold becomes nothing: +0.8 to +1.5 % from 165 to 176° (before: a step of 3.6 % between 174 and 174.3°).
+
    *What is left* is the theory of sheets. It bends the legs up to the point where the middles meet, half a thickness
    inside the solid corner, and joins them stiffly there. The error in movement falls with the length of the leg: about
-   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse, about 10 %
-   at 13 thicknesses, as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
+   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse (table above),
+   as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
    of +3.2 %, on a much stiffer one +1.6 %.
 
    *Not covered:* angles below 90° cannot be made of picked faces yet (the program takes the two faces for the two

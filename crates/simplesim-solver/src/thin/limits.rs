@@ -68,7 +68,7 @@ use simplesim_core::beams::BeamFrame;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::run::Point;
 use simplesim_core::thin_results::{
-    DrawnSurface, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW, WORTH_TELLING,
+    PushedSide, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW, WORTH_TELLING,
 };
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamId, BeamPointId, CrossSectionId, FaceId, Project};
@@ -117,8 +117,8 @@ const SOFT: f64 = 0.05;
 pub(crate) struct Limits {
     pub slenderness: Vec<Slenderness>,
     pub notes: Vec<String>,
-    /// Where the drawn surface is not the side that a pressure pushes on.
-    pub drawn_surfaces: Vec<DrawnSurface>,
+    /// Where a pressure pushes on a side with another area than the drawn surface.
+    pub pushed_sides: Vec<PushedSide>,
     /// See [`simplesim_core::thin_results::ThinResults::coarse_edges`].
     pub coarse_edges: bool,
 }
@@ -415,7 +415,7 @@ impl Thin<'_> {
         let mut out = Vec::new();
         let mut details = Vec::new();
         let mut coarse_edges = false;
-        let mut drawn_surfaces = Vec::new();
+        let mut pushed_sides = Vec::new();
         let mut stop = Vec::new();
         let folds = self.folds(joined);
         let at_joints: BTreeSet<(usize, usize)> = joined.iter().copied().collect();
@@ -510,7 +510,7 @@ impl Thin<'_> {
                 ));
             }
             out.extend(own.into_iter().map(|x| x.0));
-            drawn_surfaces.extend(self.drawn_surfaces(s));
+            pushed_sides.extend(self.pushed_sides(s));
             let coarse = self.coarse_edges(s, sheets, &at_joints);
             coarse_edges |= coarse.is_some();
             details.extend(coarse.map(|(is, wanted)| {
@@ -534,7 +534,7 @@ impl Thin<'_> {
             slenderness: out,
             notes: details,
             coarse_edges,
-            drawn_surfaces,
+            pushed_sides,
         })
     }
 

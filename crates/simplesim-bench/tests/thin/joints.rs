@@ -4,7 +4,7 @@
 use super::*;
 use simplesim_core::assembly::JointKind;
 use simplesim_core::assembly_results::JointResult;
-use simplesim_core::thin_results::BeamStation;
+use simplesim_core::thin_results::{BeamForces, BeamStation};
 
 /// The largest movement of the nodes of a part that `is` accepts, in a direction.
 fn mean_moved(r: &RunResults, part: PartId, k: usize, is: impl Fn(Point) -> bool) -> f64 {
@@ -1161,7 +1161,9 @@ Rotate { {1,0,0}, {0,0,0}, -Pi/2 } { Surface{1}; }";
 }
 
 /// The forces along a bar that stands along a plate, the cantilever of [`a_stiffened_plate`]. The joint acts on
-/// the nodes of the bar, so its forces go in steps, and both sides of every step are in the results.
+/// the nodes of the bar, so its forces go in steps, and both sides of every step are in the results. The bar has 96
+/// elements, or more if it is drawn as several beams in one line, also where those of the plate are far longer: the
+/// joint used to pull and push from node to node then (fixture 115 N for 2317 N, draft elements of 40 mm).
 #[test]
 fn the_forces_along_a_stiffener() {
     use simplesim_core::thin_results::BeamQuantity;
@@ -1182,9 +1184,19 @@ fn the_forces_along_a_stiffener() {
         ]
     };
     let [top, moment_top] = theory(0.0);
-    let mut before = f64::INFINITY;
-    // A beam has 12 elements whatever the mesh settings say. Drawn as several beams in one line it has more.
-    for (count, limits) in [(1_u32, [5.0, 11.0]), (2, [2.7, 5.5]), (4, [1.8, 3.5])] {
+    let mut all_moves = Vec::new();
+    let meshes = [(false, 25.0), (false, 5.0), (true, 40.0), (true, 20.0)];
+    let cases = meshes
+        .into_iter()
+        .flat_map(|m| [1_u32, 2, 4].map(|n| (n, m)));
+    for (count, (draft, size)) in cases {
+        // Limits in % of the highest: pull and bending moment at a node, moment inside an element. And
+        // how uneven the force per length of the joint may be.
+        let (pull_at_node, bent_at_node, bent_inside, uneven) = if draft {
+            (1.5, 3.5, 1.8, 0.5)
+        } else {
+            (1.0, 1.6, 1.0, 0.2)
+        };
         let m = Model::new();
         let soft = m.material("Nu 0", E, 0.0);
         m.ok(Command::SetStudyMaterial {
@@ -1207,7 +1219,8 @@ fn the_forces_along_a_stiffener() {
         let row = (1..=count).map(|i| beam(i, i, i + 1, bar)).collect();
         let rib = m.frame("Rib", &at, row);
         m.fix(points(rib, &[1]), FixtureKind::Fixed);
-        m.size(25.0);
+        m.size(size);
+        m.mesh(|s| s.draft_shells = draft);
         let r = m.run();
         let j = only_joint(&r);
         let row = &thin(&r).frames[0].beams;
@@ -1220,19 +1233,7 @@ fn the_forces_along_a_stiffener() {
                 })
             })
             .collect();
-        println!("{count} beams: joint {:?}", j.force);
-        for s in &s {
-            println!(
-                "{:7.2} {:?} pull {:9.3} ({:9.3}) shear {:9.3} moment {:10.2} ({:9.2})",
-                s.at,
-                s.node,
-                s.forces.pull,
-                theory(s.at)[0],
-                s.forces.shear_y,
-                -s.forces.moment_z,
-                theory(s.at)[1]
-            );
-        }
+        let name = format!("{count} beams, draft {draft}, {size} mm");
         assert!(s.windows(2).all(|w| w[0].at < w[1].at + 1e-9));
         // Nothing acts at the free end, and the fixture takes all that the joint gives.
         let end = s.last().unwrap();
@@ -1255,35 +1256,146 @@ fn the_forces_along_a_stiffener() {
             let fall = moment(a) - moment(b);
             let want = -a.forces.shear_y * (b.at - a.at);
             assert!((fall - want).abs() < 1e-6 * moment_top, "{fall} {want}");
-            // In the middle of an element both are those of the theory.
+            // In the middle of an element both are those of the theory, away from the ends.
+            let inside = |x: &BeamStation| x.at > h && x.at < l - h;
+            if !inside(a) || !inside(b) {
+                continue;
+            }
             if a.node.is_none() || b.node.is_none() {
                 let mid = if a.node.is_none() { a } else { b };
                 let [pull, bent] = theory(mid.at);
                 within("pull", mid.forces.pull, pull, top, 1.0);
-                within("moment", moment(mid), bent, moment_top, 1.0);
+                within("moment", moment(mid), bent, moment_top, bent_inside);
             }
         }
         near("steps", -steps, j.force[0].abs(), 1e-6);
-        // At a node each side is off by half a step, which halves with the elements.
-        let nodes = || s.iter().filter(|x| x.node.is_some());
+        // At a node each side is off by half a step.
         let worst = [0, 1].map(|k| {
             let off = |x: &BeamStation| {
                 let is = [x.forces.pull, moment(x)][k];
                 100.0 * (is - theory(x.at)[k]).abs() / [top, moment_top][k]
             };
-            let ends = |x: &&BeamStation| x.at > 0.0 && x.at < l;
-            nodes().filter(ends).map(off).fold(0.0, f64::max)
+            let away = |x: &&BeamStation| x.node.is_some() && x.at > h && x.at < l - h;
+            s.iter().filter(away).map(off).fold(0.0, f64::max)
         });
-        println!("{count} beams: worst at a node {worst:.2?} % of the largest");
-        assert!((0..2).all(|k| worst[k] < limits[k]), "{worst:?}");
-        assert!(worst[0] < 0.7 * before);
-        before = worst[0];
+        // At the fixture too, where the plate and the bar do not bend as one.
+        let highest = [0, 1].map(|k| {
+            let all = s.iter().map(|x| [x.forces.pull, moment(x)][k]);
+            let highest = all.fold(0.0, f64::max);
+            100.0 * (highest / [top, moment_top][k] - 1.0)
+        });
+        // The force per length of the joint is even: no pushing back and forth from node to node.
+        let flow: Vec<f64> = (s.windows(2))
+            .filter(|w| w[1].at - w[0].at < 1e-9 && w[0].at > h && w[0].at < l - h)
+            .map(|w| (w[0].forces.pull - w[1].forces.pull) * f64::from(96 * count) / top)
+            .collect();
+        let even = flow.iter().map(|q| (q - 1.0).abs()).fold(0.0, f64::max);
+        let moves = -mean_moved(&r, p, 2, |x| x[0] > l - 0.1);
+        println!(
+            "| {name} | {:.0} N | {:.1}, {:.1} % | {:.2}, {:.2} % | {even:.2} | {moves:.5} |",
+            s[0].forces.pull, highest[0], highest[1], worst[0], worst[1]
+        );
+        assert!(
+            worst[0] < pull_at_node && worst[1] < bent_at_node,
+            "{name}: {worst:?}"
+        );
+        assert!(
+            highest[0].abs() < 1.5 && highest[1].abs() < 3.0,
+            "{name}: {highest:?}"
+        );
+        assert!(flow.len() > 80 && even < uneven, "{name}: {even}");
+        all_moves.push(moves);
         // The range counts both sides.
         for b in row {
             let pulls = || b.stations.iter().map(|x| x.forces.pull);
             let range = b.range(BeamQuantity::Pull);
             assert_eq!(range.largest, pulls().fold(f64::NEG_INFINITY, f64::max));
             assert_eq!(range.smallest, pulls().fold(f64::INFINITY, f64::min));
+        }
+    }
+    // The movement does not depend on how the bar is drawn, nor on the mesh.
+    let finest = all_moves[5];
+    for moves in all_moves {
+        near("moves", moves, finest, 0.4);
+    }
+}
+
+/// The same joint on other shapes: a short bar on elements as long as half of it, a bar that goes on beyond the
+/// sheet, one on a curved sheet, and one over elements of very different sizes. Drawn as one beam it moves and
+/// carries as when it is drawn as four, with four times the elements.
+#[test]
+fn a_bar_along_other_sheets() {
+    if !gmsh() {
+        return;
+    }
+    let (b, t, h) = (40.0, 5.0, 30.0);
+    let far = 0.5 * (t + h);
+    let flat = |l: f64| format!("Rectangle(1) = {{0,{},0, {l},{b}, 0}};", -b / 2.0);
+    let round = "Circle(1) = {0,0,0, 100, -0.3, 0.3}; Extrude {0,0,600} { Curve{1}; }";
+    for (name, script, l, long, fine) in [
+        ("short", flat(100.0), 100.0, 100.0, false),
+        ("beyond", flat(600.0), 600.0, 660.0, false),
+        ("curved", round.to_string(), 600.0, 600.0, false),
+        ("uneven", flat(600.0), 600.0, 600.0, true),
+    ] {
+        // Along Z on the curved sheet, along X on the others.
+        let k = if name == "curved" { 2 } else { 0 };
+        for (draft, size) in [(false, 40.0), (true, 40.0), (false, 10.0), (true, 10.0)] {
+            let run = |count: u32| {
+                let m = Model::new();
+                let p = m.surface("Sheet", &script, t);
+                m.fix(m.edges(p, |x| x[k] < 0.1), FixtureKind::Fixed);
+                let across: Point = std::array::from_fn(|i| if i == 2 - k { -100.0 } else { 0.0 });
+                m.force(m.edges(p, |x| x[k] > l - 0.1), across);
+                let shape = SectionShape::Rectangle {
+                    height: h,
+                    width: 6.0,
+                };
+                let bar = m.section("Bar", shape);
+                let at: Vec<Point> = (0..=count)
+                    .map(|i| {
+                        let s = long * f64::from(i) / f64::from(count);
+                        if k == 2 {
+                            [100.0 + far, 0.0, s]
+                        } else {
+                            [s, 0.0, far]
+                        }
+                    })
+                    .collect();
+                let row = (1..=count).map(|i| beam(i, i, i + 1, bar)).collect();
+                let rib = m.frame("Rib", &at, row);
+                m.fix(points(rib, &[1]), FixtureKind::Fixed);
+                m.size(size);
+                m.mesh(|s| {
+                    s.draft_shells = draft;
+                    if fine {
+                        s.controls = vec![MeshControl {
+                            region: MeshRegion::Box {
+                                min: Vec3::new(280.0, -30.0, -1.0),
+                                max: Vec3::new(320.0, 30.0, 1.0),
+                            },
+                            size: 2.0,
+                            growth: 1.3,
+                        }];
+                    }
+                });
+                let r = m.run();
+                let moves = norm(r.displacement[nearest(&r, at[count as usize])]);
+                let row = &thin(&r).frames[0].beams;
+                let all = || row.iter().flat_map(|b| &b.stations).map(|s| s.forces);
+                let pull = all().map(|f| f.pull.abs()).fold(0.0, f64::max);
+                let bent = |f: BeamForces| f.moment_y.hypot(f.moment_z);
+                [moves, pull, all().map(bent).fold(0.0, f64::max)]
+            };
+            let [one, four] = [1, 4].map(run);
+            println!("| {name} | {draft} | {size} | {one:.5?} | {four:.5?} |");
+            for (is, want, limit) in [
+                (one[0], four[0], 0.2),
+                (one[1], four[1], 1.0),
+                (one[2], four[2], 3.0),
+            ] {
+                near(name, is, want, limit);
+            }
         }
     }
 }

@@ -172,7 +172,7 @@ pub(crate) struct Connected<'a> {
     /// less than all of it.
     pub short_rings: Vec<(&'static str, f64)>,
     /// Holes of a pin that are only a part of a circle: the number of the hole, and the share.
-    pub short_walls: Vec<(usize, f64)>,
+    pub short_walls: Vec<ShortWall>,
     /// x: forces on the parts, one per movement held.
     x: Vec<f64>,
     q: Vec<f64>,
@@ -487,6 +487,53 @@ fn spring<'a>(at: &mut Places, c: &'a Connector, s: &Spring) -> Result<Connected
     Ok(out)
 }
 
+/// A wall of a pin that goes only partly round.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShortWall {
+    /// Which of its holes.
+    pub hole: usize,
+    /// The share of a full circle.
+    pub share: f64,
+    /// The hole itself goes all round: the rest of its wall is not picked.
+    pub goes_on: bool,
+}
+
+/// Whether the round edges of the part at a hole make a full circle, picked or not. `ends`: where the
+/// hole is along the line of the pin.
+fn goes_all_round(
+    project: &Project,
+    t: &Target,
+    (origin, d): (Point, Point),
+    ends: [f64; 2],
+) -> bool {
+    let Some(part) = project.target_part(t).and_then(|p| project.part(p)) else {
+        return false;
+    };
+    let near = assembly::GAP_LIMIT_MIN;
+    let radius = (project.target_faces(t).iter())
+        .find_map(|f| f.radius)
+        .or_else(|| simplesim_core::bolt_holes::circle_of(project, t).map(|(_, c)| c.radius));
+    // Arcs with one middle: how far along the pin, and their lengths together.
+    let mut rounds: Vec<(f64, f64)> = Vec::new();
+    for e in part.edges.iter() {
+        let Some(c) = e.circle else { continue };
+        let from = sub(c.centre.to_array(), origin);
+        let z = dot(from, d);
+        let beside = norm(add_scaled(from, -z, d));
+        let square = dot(c.normal.to_array(), d).abs() > 1.0 - 1e-6;
+        let same = radius.is_some_and(|r| (r - c.radius).abs() < near);
+        if !(square && same && beside < near && z > ends[0] - near && z < ends[1] + near) {
+            continue;
+        }
+        match rounds.iter_mut().find(|r| (r.0 - z).abs() < near) {
+            Some(r) => r.1 += e.length,
+            None => rounds.push((z, e.length)),
+        }
+    }
+    let whole = radius.map_or(f64::INFINITY, |r| 2.0 * PI * r);
+    rounds.iter().any(|r| r.1 > WHOLE_RING * whole)
+}
+
 fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, SolveError> {
     let (project, tm) = (at.project, at.tm);
     let axis = pin_axis(project, p).map_err(|why| refuse(c, &why))?;
@@ -497,10 +544,16 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
     let along = |x: Point| dot(sub(x, origin), d);
     // Every separate hole is a place of its own: a fork has two.
     let mut found: Vec<(f64, Hold)> = Vec::new();
-    let mut short_walls: Vec<(usize, f64)> = Vec::new();
-    let mut check_wall = |hole: usize, share: f64| {
-        if share < WHOLE_RING && short_walls.iter().all(|(h, _)| *h != hole) {
-            short_walls.push((hole, share));
+    let mut short_walls: Vec<ShortWall> = Vec::new();
+    // `ends`: where the wall is along the pin.
+    let mut check_wall = |hole: usize, share: f64, ends: [f64; 2]| {
+        if share < WHOLE_RING && short_walls.iter().all(|w| w.hole != hole) {
+            let goes_on = goes_all_round(project, &p.holes[hole], (origin, d), ends);
+            short_walls.push(ShortWall {
+                hole,
+                share,
+                goes_on,
+            });
         }
     };
     for (i, t) in p.holes.iter().enumerate() {
@@ -509,7 +562,8 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
             let z = along(hole.middle);
             let point = add_scaled(origin, z, d);
             let pieces = hole.around.iter().map(|p| p.as_slice());
-            check_wall(i, round_share(pieces, point, &axes));
+            let half = 0.5 * hole.thickness;
+            check_wall(i, round_share(pieces, point, &axes), [z - half, z + half]);
             let on = at.grips.wall(&hole, point, &axes)?;
             found.push((z, at.hold_sheet(c, (i, t), on, point)?));
             continue;
@@ -533,7 +587,7 @@ fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, 
             let own = &tris[from..to];
             let pieces: Vec<[Point; 3]> = own.iter().map(|t| t.map(|n| tm.mesh.nodes[n])).collect();
             let pieces = pieces.iter().map(|p| p.as_slice());
-            check_wall(i, round_share(pieces, point, &axes));
+            check_wall(i, round_share(pieces, point, &axes), [lo, hi]);
             let h = at.hold(c, (i, t), own, point, &axes, Shape::Wall)?;
             found.push((z, h));
             from = to;
@@ -611,14 +665,20 @@ fn seat(
     let Some(p) = project.part(*part) else {
         return Vec::new();
     };
+    // Two holes on one bolt may be a little off one line, which tilts a short bolt. The face is then
+    // square to its own hole, and level with the edge along its own normal: its middle can be far away.
+    let axis = simplesim_core::bolt_holes::circle_of(project, t)
+        .and_then(|(_, c)| unit(c.normal.to_array()));
+    let edge = axis.map(|a| if dot(a, out) < 0.0 { a.map(|v| -v) } else { a });
     (p.faces.iter())
         .filter(|f| f.kind == FaceKind::Plane)
         .filter(|f| {
-            let square = f
-                .normal
-                .is_some_and(|n| dot(n.to_array(), out) > 1.0 - 1e-6);
-            let off = dot(sub(f.centroid.to_array(), centre), out).abs();
-            square && off < assembly::GAP_LIMIT_MIN
+            let level = |way: Point| {
+                let square = (f.normal).is_some_and(|n| dot(n.to_array(), way) > 1.0 - 1e-6);
+                let off = dot(sub(f.centroid.to_array(), centre), way).abs();
+                square && off < assembly::GAP_LIMIT_MIN
+            };
+            level(out) || edge.is_some_and(level)
         })
         .filter_map(|f| mesh.face_tris.get(&mesh.face_key(*part, f.id)?))
         .flatten()

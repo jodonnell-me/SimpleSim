@@ -213,10 +213,11 @@ Rotate { {0,1,0}, {0,0,0}, -Pi/4 } { Surface{1}; }";
     assert!(push(true).iter().all(|s| s.abs() < 1e-6));
 }
 
-/// The note on a pressure on a curved sheet whose drawn surface is not the pushed side: by how much the force is
-/// off, against the areas of cylinders and spheres, and whether Simple mode has it.
+/// The note on a pressure on a curved sheet whose drawn surface is not the pushed side: how much more or less
+/// area that side has, against the areas of cylinders and spheres. The result is right, so Simple mode does
+/// not have it.
 #[test]
-fn a_pressure_that_does_not_act_on_the_drawn_surface() {
+fn the_note_on_the_pushed_side() {
     if !gmsh() {
         return;
     }
@@ -255,16 +256,18 @@ Delete {{ Volume{{1}}; }} Delete {{ Surface{{2}}; }}"
         m.set_pressure(load, pushed * outwards);
         let r = m.run();
         let t = thin(&r);
-        for d in &t.drawn_surfaces {
+        for d in &t.pushed_sides {
             println!("{}", d.text);
             assert!(r.mesh.notes.contains(&d.text));
-            assert_eq!(
-                t.simple_mode_warnings().contains(&d.text.as_str()),
-                d.share < -0.1
+            assert!(!t.simple_mode_warnings().contains(&d.text.as_str()));
+            let side = if d.share < 0.0 { "inside" } else { "outside" };
+            assert!(
+                d.text
+                    .contains(&format!("acts on the {side} of the real sheet"))
             );
         }
-        assert!(t.drawn_surfaces.len() < 2);
-        t.drawn_surfaces.first().map(|d| d.share)
+        assert!(t.pushed_sides.len() < 2);
+        t.pushed_sides.first().map(|d| d.share)
     };
     for (ball, radius) in [(false, 25.0), (false, 100.0), (true, 25.0), (true, 50.0)] {
         for drawn in [-1.0, 0.0, 1.0] {
@@ -274,7 +277,7 @@ Delete {{ Volume{{1}}; }} Delete {{ Surface{{2}}; }}"
                     assert_eq!(share, None);
                     continue;
                 }
-                let ratio: f64 = (radius + 5.0 * drawn) / (radius + 5.0 * pushed);
+                let ratio: f64 = (radius + 5.0 * pushed) / (radius + 5.0 * drawn);
                 let want = ratio.powi(if ball { 2 } else { 1 }) - 1.0;
                 println!("ball {ball}, radius {radius}, drawn {drawn}, pushed {pushed}: {share:?}");
                 assert!((share.unwrap() - want).abs() < 0.01 + 0.03 * want.abs());
@@ -284,7 +287,7 @@ Delete {{ Volume{{1}}; }} Delete {{ Surface{{2}}; }}"
     // Not on a flat sheet, and not for a force: that does not go with the area.
     let (m, _, on) = halves();
     m.load(on[1].clone(), pressure(3.0));
-    assert_eq!(thin(&m.run()).drawn_surfaces, []);
+    assert_eq!(thin(&m.run()).pushed_sides, []);
     let m = Model::new();
     let script = "Circle(1) = {0,0,0, 25};\nExtrude {0,0,100} { Curve{1}; }";
     let p = m.surface("Part", script, 10.0);
@@ -298,7 +301,7 @@ Delete {{ Volume{{1}}; }} Delete {{ Surface{{2}}; }}"
             distribution,
         },
     );
-    assert_eq!(thin(&m.run()).drawn_surfaces, []);
+    assert_eq!(thin(&m.run()).pushed_sides, []);
 }
 
 /// A square of side `a` round the origin, divided so that a node is in the middle.

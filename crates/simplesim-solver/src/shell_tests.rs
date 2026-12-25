@@ -967,6 +967,45 @@ fn pressure_acts_on_the_area_of_its_side() {
     }
 }
 
+/// A load on the real side: the same to the last bit as on the picked surface where that is the pushed side, for
+/// any force per area; else the normal part has the area of the other side (2πrl with its own r), and the rest
+/// that of the picked surface.
+#[test]
+fn a_load_on_the_real_side() {
+    let (r, t, l) = (50.0, 10.0, 30.0);
+    let m = Model::one((6, 1), true, 0.0, t, |p| {
+        round_z(r, FRAC_PI_2 * p[0], l * p[1])
+    });
+    let shells = m.elements(&iso(1000.0, 0.3));
+    let rule = tri_rule_degree4();
+    let real = |v: f64, w: Result<f64, ShellError>| w.unwrap_or(v);
+    let loads: [&dyn Fn(Point, Point) -> Point; 2] =
+        [&|x, n| n.map(|c| (1.0 + 0.01 * x[0]) * c), &|_, n| {
+            [n[0] + 0.3 * n[1], n[1] - 0.3 * n[0], 0.7]
+        }];
+    for s in &shells {
+        for (sign, side) in [(-1.0, Side::Top), (1.0, Side::Bottom)] {
+            for load in loads {
+                let load = |x: Point, n: Point| Ok(load(x, n).map(|c| sign * c));
+                let (got, areas) = s.pushed_load(side, rule, load, real).unwrap();
+                assert_eq!(got, s.side_load(side, rule, load).unwrap());
+                assert!(areas.iter().all(|[drawn, real]| drawn == real));
+            }
+        }
+    }
+    // Outwards 2 MPa, so on the bottom, and 0.5 MPa along the axis.
+    let load = |_: Point, n: Point| Ok(add_scaled([0.0, 0.0, 0.5], 2.0, n));
+    let on = |s: &Shell| s.pushed_load(Side::Middle, rule, load, real).unwrap();
+    let f = sum(&m.nodes, &m.load(&shells, |s| on(s).0));
+    let want = [2.0 * 45.0 * l, 2.0 * 45.0 * l, 0.5 * FRAC_PI_2 * r * l];
+    for c in 0..3 {
+        assert!((f[c] / want[c] - 1.0).abs() < 1e-6, "{f:?}, not {want:?}");
+    }
+    let areas = shells.iter().map(|s| on(s).1[1]);
+    let [drawn, below] = areas.fold([0.0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+    assert!((below / drawn - 0.9).abs() < 1e-6);
+}
+
 // ------------------------------------------------------------------------ flat plates
 
 /// A quarter of a disc about z: a block near the centre and two round it.

@@ -707,7 +707,8 @@ s() = Surface In BoundingBox {-60,-60,59, 60,60,61};\nDelete { Surface{s()}; }";
 /// A dome or a tube with a flat lid, as two parts with a joint, against both as one part: with pressure inside. Their
 /// real sides end at each other, though the meshes do not match (the lid has smaller elements). The dome is in balance
 /// without fixtures; the tube is held at its far end, and the wall carries p a² / (b² − a²) along it (statics), with a
-/// and b its radii. A lid that is wider than the tube has pressure below the wall and beside it: a note tells it.
+/// and b its radii. A lid that is wider than the tube has pressure beside the wall too, but not below it: a note tells
+/// how much that is.
 #[test]
 fn two_parts_with_a_joint() {
     if !gmsh() {
@@ -796,15 +797,18 @@ s() = Surface In BoundingBox {-110,-110,299, 110,110,301};\nDelete { Surface{s()
         let want = p * a * a / (b * b - a * a);
         for r in [middle, 1.05 * middle] {
             let two = run(tube, t, Some(r));
-            let note = (two.mesh.notes.iter()).find(|n| n.contains("also counts below the edge"));
+            let note =
+                (two.mesh.notes.iter()).find(|n| n.contains("does not count below the edges"));
             println!(
                 "tube, t = {t}, lid {r}: {}, {note:?}",
                 two.applied_total[2] / inner
             );
             // At 5 mm the joint is on the face of the wide lid, not at its edge.
             if t < 6.0 && r > middle {
-                assert!(note.unwrap().contains("Split the face"));
-                assert!(two.applied_total[2] / inner < -1.1);
+                assert!(note.unwrap().contains("Part 'Lid'"));
+                // Without the 5 % below the wall, which counted before (issue #364, 0.9.6).
+                let beside = std::f64::consts::PI * (r * r - b * b) * p;
+                near("tube: the load", two.applied_total[2], -inner - beside, 0.1);
                 continue;
             }
             assert_eq!(note, None);

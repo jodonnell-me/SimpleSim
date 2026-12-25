@@ -83,7 +83,7 @@ pub struct ThinResults {
     pub sheet_corners: Vec<SheetCorners>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
-    /// Pressures that also count below the edge of a sheet that stands on the face.
+    /// How much of the pressures does not count, as sheets stand on the faces: one for each part.
     pub covered: Vec<CoveredLoad>,
     /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
     /// are larger than the narrow band in which it bends. A note says where.
@@ -681,13 +681,13 @@ pub struct PushedSide {
     pub text: String,
 }
 
-/// A sheet stands on a face with a pressure. The pressure also counts below its edge, where nothing can push. Only
-/// there if that is more than 1 % of the load of the part.
+/// Other sheets stand on faces with a pressure. The pressure does not count below their edges, where nothing can push.
+/// One for all of them on a part, if that is more than 1 % of the pressure times the drawn area.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoveredLoad {
     /// The part with the pressure.
     pub part: PartId,
-    /// How much of its load that is (0.1 = 10 %).
+    /// How much that is of the pressure times the whole drawn area that it is put on (0.1 = 10 %).
     pub share: f64,
     /// The note in plain English.
     pub text: String,

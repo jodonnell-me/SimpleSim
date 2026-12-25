@@ -1259,6 +1259,50 @@ impl Shell {
         Ok((out, areas))
     }
 
+    /// The nodal loads of the share of [`Shell::pushed_load`] that acts on `side` (the top or the bottom), and its size
+    /// ∫ v dA. A weight of the rule may be below zero: so what is covered can be taken off.
+    pub fn square_load<E>(
+        &self,
+        [drawn, side]: [Side; 2],
+        rule: &[([f64; 3], f64)],
+        way: Option<Point>,
+        force: impl Fn(Point, Point) -> Result<Point, E>,
+        real: impl Fn(f64, Result<f64, E>) -> f64,
+    ) -> Result<(Vec<f64>, f64), E> {
+        let mut out = vec![0.0; self.unknowns()];
+        let mut size = 0.0;
+        self.each_on_side(drawn, rule, |p, zeta, x, normal, area| {
+            let along = dot(force(x, normal)?, normal);
+            if along == 0.0 || (along > 0.0) != (side == Side::Bottom) {
+                return Ok(());
+            }
+            let (pushed, value) = if side == drawn {
+                (normal.map(|c| area * c), along)
+            } else {
+                let (here, there) = (self.base(p, zeta), self.base(p, side.zeta()));
+                let weight = area / norm(cross(here[0], here[1]));
+                let at = self.position(p, side.zeta());
+                (
+                    cross(there[0], there[1]).map(|c| weight * c),
+                    real(along, force(at, normal).map(|t| dot(t, normal))),
+                )
+            };
+            let on_side = dot(pushed, normal);
+            size += along.abs() * on_side;
+            let push = match way {
+                None => pushed.map(|c| value * c),
+                Some(way) => {
+                    let there = value * dot(way, normal).signum() * on_side;
+                    way.map(|c| there * c)
+                }
+            };
+            self.add_force(&mut out, p, side.zeta(), push);
+            Ok(())
+        })?;
+        self.loads_to_nodes(&mut out);
+        Ok((out, size))
+    }
+
     /// Where the nodes are on one side.
     pub fn nodes_on(&self, side: Side) -> Vec<Point> {
         let up = side.zeta() * self.t / 2.0;

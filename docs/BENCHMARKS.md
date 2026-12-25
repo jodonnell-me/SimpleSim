@@ -681,8 +681,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 100 | 0.1293 (0.0) | 0.1294 (0.0) | 0.1293 (0.0) | 0.1293 (0.0) | 0.1289 (0.0) |
    | 102 | 0.1284 (−0.5) | 0.1297 (+0.4) | 0.1284 (−0.5) | 0.1291 (−0.1) | 0.1258 (−2.3) |
    | 105 | 0.1300 (+0.8) | 0.1287 (−0.3) | 0.1300 (+0.8) | 0.1290 (−0.1) | 0.1277 (−0.7) |
-   | 106 | 0.1306 (+1.4) | 0.1300 (+0.8) | 0.1306 (+1.4) | 0.1301 (+0.9) | 0.1278 (−0.6) |
-   | 112 | 0.1283 (+0.6) | 0.1288 (+0.9) | 0.1283 (+0.6) | 0.1288 (+0.9) | 0.1263 (−0.7) |
+   | 106 | 0.1294 (+0.4) | 0.1287 (−0.2) | 0.1294 (+0.4) | 0.1289 (−0.1) | 0.1278 (−0.6) |
+   | 112 | 0.1271 (−0.3) | 0.1276 (0.0) | 0.1271 (−0.3) | 0.1276 (−0.1) | 0.1263 (−0.7) |
 
    One solid (Tet10 of 7 mm): 0.1138; one part of sheets is 13.5 % above it, as the corner of the solid is stiffer, and the note
    says about that (section 19). A square pot with sides of 200: 0.186 to 0.188 up to a lid of 105, one solid 0.170.
@@ -692,9 +692,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    parts changes nothing, and adaptive meshing from 30 mm stays within 1.1 % of one part.
    *Less exact:* draft elements of 12 mm, down to −4.9 % for lids of 102 to 106, as the lid bends sharply at a line that
    is not a side of its elements.
-   *The pressure:* up to the outside of the wall the load ends at the inside of the wall (28 353 N). A wider lid is a face that the
-   wall stands on, and the pressure counts below the wall and beyond it too (35 299 N for 106; the same as one part
-   29 016 N). A note tells the share below the wall. That hardly moves the middle of the lid, but it is in the reactions.
+   *The pressure:* it counts where the lid is open, inside the wall and beside it, the same as one part or as two
+   (28 353 N up to a lid of 105, 29 016 N for 106; section 19, "Lids that go on beyond their wall").
 
    *What sheets and beams cannot show.* Where two plates meet the material gives way a little, and
    where they overlap it is stiffer; neither is in a model of middles. That is the 3 % of the T, whose
@@ -1080,10 +1079,38 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 10 | 10.8 % of p π a² | below 0.0001 % | +10.9 % | +0.1 % |
    | 5 | 5.2 % | below 0.0001 % | +5.2 % | +0.1 % |
 
-   That is for sheets joined edge to edge. Where an edge stands on the face of another sheet, a pressure on
-   that face counts below the edge too, as nothing divides the face there. With a lid 5 % wider than the tube, 5 mm
-   thick and loaded all over, the load is 16 % too high: 5 % below the wall and 11 % outside it. A note tells
-   how much is below the edge when it is more than 1 %, in Simple mode too from 10 % on.
+   *Lids that go on beyond their wall.* 1 MPa on the inside of a flat lid of a tube (radius 100 at its middle) or a square
+   box (half as wide as 100 mm), elements of 12 mm. The reference is the area of the lid that is open, from the drawing:
+   inside the wall, and beside it if the lid goes on farther than the wall is thick
+   (`thin/cover.rs`, `tests/thin/covered_area.rs`). "Before": in the first builds of 0.9.6.
+
+   | Wall | Lid, half width | Open area × 1 MPa | One part, before | now | Two parts, before | now |
+   |---|---|---|---|---|---|---|
+   | Tube, 10 | 101 | 28 353 N | 25 764 (−9.1 %) | 28 353 | 28 353 | 28 353 |
+   | Tube, 10 | 102 | 28 353 N | 26 402 (−6.9 %) | 28 353 | 28 353 | 28 353 |
+   | Tube, 10 | 104 | 28 353 N | 27 696 (−2.3 %) | 28 353 | 28 353 | 28 353 |
+   | Tube, 10 | 105 | 28 353 N | 28 353 | 28 353 | 28 353 | 28 353 |
+   | Tube, 10 | 106 | 29 016 N | 29 016 | 29 016 | 35 299 (+21.7 %) | 29 016 |
+   | Tube, 10 | 110 | 31 730 N | 31 730 | 31 730 | 38 013 (+19.8 %) | 31 730 |
+   | Tube, 20 | 105 | 25 447 N | 22 070 (−13.3 %) | 25 447 | 25 447 | 25 447 |
+   | Tube, 20 | 111 | 26 141 N | 26 141 | 26 141 | 38 708 (+48.1 %) | 26 141 |
+   | Tube, 4 | 103 | 30 816 N | 30 816 | 30 816 | 33 329 (+8.2 %) | 30 816 |
+   | Box, 10 | 106 | 36 944 N | 36 944 | 36 944 | 44 944 (+21.7 %) | 36 944 |
+
+   All are within 0.001 % now (limit 0.05 %). The strip beyond the wall alone, all of it below the wall, has no load
+   (before: 2589 N the other way). Also on every pull request, against the areas from the drawing: a face that the wall
+   covers in part; the floor of a channel between walls that are thicker than half of it, a short leg in a corner of
+   40°, webs on a plate at 90° and 45° and drawn up to its middle or its surface (round-off, limit 1e-6 %); a lid that
+   is not in the middle of its wall (0.0002 %, limit 0.05 %); a cone with two wide lids and a pipe on a ball, all in
+   balance but for the open strips (limits 0.02 % and 0.01 % of the cross-section); a pressure that grows with x (force and
+   moment, limits 0.1 and 0.2 %); forces per area at 0, 45 and 90° to the lid (limit 0.02 %).
+
+   What is left: only a sheet with a joint covers something. Where the program finds a joint along a part of the wall only (a
+   round lid of 104 mm that is 3 mm beside the middle of the wall: 62 % of the length), the pressure counts below the rest
+   of the wall. At a fold the other sheet is taken as long enough: in a corner of 40° a leg shorter than the place where the inner sides meet covers
+   as much as a longer one. The edge of a sheet on a **solid** covers nothing of a pressure on the solid. A note
+   tells how much joined parts cover when it is more than 1 % of the pressure times the whole drawn area, one for each
+   pressed part, in Simple mode too from 10 % on.
 
    *Theories for thin sheets* put the pressure on the middle surface. Tests against them
    (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the

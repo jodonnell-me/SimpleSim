@@ -10,6 +10,7 @@ mod adaptive;
 mod bars;
 mod connectors;
 mod corner_joints;
+mod covered_area;
 mod design;
 mod estimate;
 mod folds;

@@ -1097,10 +1097,12 @@ section wins.
   sheet should interact with the real surface"). The load is the pressure times the area of the side that
   it pushes on, the top or the bottom of the sheet with its thickness, wherever the surface is drawn. Where sheets
   meet at a fold, or two parts are joined edge to edge, their real sides end where they meet, so a closed tank stays
-  in balance. A force per area with a direction keeps that direction exactly: square to the sheet it counts like
+  in balance. Nothing pushes where another sheet of the part, or of a joined part, stands on the face: a lid that goes on
+  beyond its wall has the load on what is open inside and beside the wall, the same as one part or as two. A force per area with a direction keeps that direction exactly: square to the sheet it counts like
   a pressure, along the sheet on the drawn surface, and in between evenly from one to the other. A force in N stays what was typed, and a flat sheet has the same load as before. When the load
-  differs by more than 1 % from the pressure times the drawn area, a quiet note says so; Simple mode does not
-  show it, as the result is right.
+  differs by more than 1 % from the pressure times the drawn area, a quiet note says so and names the faces; Simple mode
+  does not show it, as the result is right. How much the edges of joined parts cover has one note of its own for each pressed
+  part, with the sum of all joints; from 10 % of the pressure times the drawn area on Simple mode shows it too.
   *This replaces "Drawn middle", the decision of earlier the same day, by which the pressure acted on the area of
   the drawn surface: the stress of a tube of 10 times its wall was then 8 % too high with pressure inside and 9 %
   too low with pressure outside.*

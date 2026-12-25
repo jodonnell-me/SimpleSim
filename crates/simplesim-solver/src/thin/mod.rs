@@ -32,6 +32,7 @@
 //! * Materials that are stiffer in one direction.
 //! * Beams that touch a solid ([`touching`]).
 
+mod cover;
 pub(crate) mod estimate;
 mod frames;
 mod hats;

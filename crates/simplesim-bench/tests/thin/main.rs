@@ -8,6 +8,7 @@
 
 mod adaptive;
 mod connectors;
+mod corner_joints;
 mod design;
 mod estimate;
 mod folds;

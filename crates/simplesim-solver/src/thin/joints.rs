@@ -40,6 +40,17 @@
 //!   also holds ⟦u⟧ along both sides of its end, half its thickness from the middle, if the elements
 //!   of the base are small enough ([`RESOLVES`]). A line alone leaves the base below a thick web free to
 //!   bend.
+//!   *At its ends* the force per length is highest, most of all if one of the sheets is held there and the other one
+//!   is not. With a hat for every corner the last node of an edge with six-node elements can move away from the other
+//!   sheet, as long as the node halfway goes the other way. A wall on a plate that is held at its end gave way by 19 % more
+//!   than with a common mesh (elements of 20 mm). So the last elements have a hat for the node halfway
+//!   too, which makes 1 %. They cannot lock: there is one hat for each node of the edge.
+//! * **Edge on an edge.** The same, with one of the two edges on the whole other sheet: the one that is nearer to
+//!   it on average. They are not the same where a sheet goes on beyond the other one, as a lid that is
+//!   drawn as wide as the outside of its box. The end of the wall is on the middle of the lid, and the rim of the
+//!   lid is half a thickness away from the wall. Held at its rim, the lid would span from outside to outside, and a
+//!   round one of 200 × 10 moved 12 % too much. If both are as near ([`AS_NEAR`]) it makes no difference but
+//!   for the mesh, and the one with the shorter elements is taken.
 //! * **Edge on a solid.** A solid has no turns. The end of the sheet has a thickness, so c goes over
 //!   the strip as wide as the sheet is thick, u_a(c) = u + θ × ζ n, and besides the mean of ⟦u⟧ its
 //!   first moment ∫ ζ ⟦u⟧ dζ is held: square to the face, which carries the bending moment, and along
@@ -132,7 +143,7 @@ use simplesim_core::assembly::{Joint, JointKind};
 use simplesim_core::assembly_results::JointPull;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::patches::{Patch, Patches};
-use simplesim_core::run::{FeMesh, Point};
+use simplesim_core::run::{FeMesh, Point, ShellFaceMesh};
 use simplesim_core::stress::principal_stresses;
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamPointId, DisplayUnits, FaceId, PartId, Project, Target};
@@ -148,6 +159,8 @@ const LEAST_ON: f64 = 0.1;
 const MOSTLY_ON: f64 = 0.9;
 /// A web this many times as thick as its base holds the base over its own width.
 const THICKER: f64 = 1.2;
+/// Two edges are as near to each other's sheet if the difference is less than this share of the thickness.
+const AS_NEAR: f64 = 0.01;
 /// Elements up to this many times the thickness of the web can do that. Larger ones would be held as
 /// a whole, and the base would be up to a fifth too stiff.
 const RESOLVES: f64 = 1.5;
@@ -209,6 +222,10 @@ pub(crate) struct SheetTie {
     spread: f64,
     /// The edges of sheets that it holds: (element, its edge).
     pub edges: Vec<(usize, usize)>,
+    /// Those of them that end on another sheet: of two edges on each other only one side.
+    pub ending: Vec<(usize, usize)>,
+    /// Whether both sides are edges, as at a corner.
+    pub corner: bool,
     /// The elements at those edges that hold the other sheet over their own thickness.
     pub wide: BTreeSet<usize>,
     /// Plain-English notes.
@@ -1424,7 +1441,7 @@ impl Thin<'_> {
             _ => {}
         }
         for side in [&a, &b] {
-            if let Side::Edges(list) = side {
+            if let (Side::Edges(list), false) = (side, tie.corner) {
                 tie.edges
                     .extend(list.iter().filter(|x| tie.shells.contains(&x.0)));
             }
@@ -1645,6 +1662,8 @@ impl Maker<'_> {
             on_faces: false,
             spread: 0.0,
             edges: Vec::new(),
+            ending: Vec::new(),
+            corner: false,
             wide: BTreeSet::new(),
             notes: Vec::new(),
         }
@@ -1654,22 +1673,37 @@ impl Maker<'_> {
         use Side::*;
         match (a, b) {
             (Edges(p), Edges(q)) => {
-                // The hats are those of the side with the shorter elements, whichever comes first.
+                // See "Edge on an edge" in the module notes.
                 let mean = |list: &[(usize, usize)]| {
                     let all: f64 = list.iter().map(|(e, k)| self.edge_length(*e, *k)).sum();
                     all / list.len().max(1) as f64
                 };
+                // The whole faces: the end of a wall can be farther from the rim than one element.
                 let whole = |list: &[(usize, usize)]| {
-                    let mut out: Vec<usize> = list.iter().map(|x| x.0).collect();
-                    out.sort_unstable();
-                    out.dedup();
-                    self.thin.sheets_as_ground(out)
+                    let faces = &self.mesh().shells.faces;
+                    let on = |f: &&ShellFaceMesh| list.iter().any(|x| f.elements.contains(&x.0));
+                    let all = faces.iter().filter(on).flat_map(|f| f.elements.clone());
+                    self.thin.sheets_as_ground(all.collect())
                 };
-                if mean(q) < (1.0 - 1e-9) * mean(p) {
-                    self.edges_on_sheet(q, &whole(p), true)
+                let (on_p, on_q) = (whole(p), whole(q));
+                let ((from_p, near_p), (from_q, near_q)) =
+                    (self.arms(p, &on_q)?, self.arms(q, &on_p)?);
+                let thinnest = (p.iter().chain(q))
+                    .map(|x| self.thin.sheet_of(x.0).0)
+                    .fold(f64::INFINITY, f64::min);
+                let second = if (from_p - from_q).abs() > AS_NEAR * thinnest {
+                    from_q < from_p
                 } else {
-                    self.edges_on_sheet(p, &whole(q), false)
-                }
+                    mean(q) < (1.0 - 1e-9) * mean(p)
+                };
+                let mut tie = if second {
+                    self.edges_on_sheet(q, &on_p, true)?
+                } else {
+                    self.edges_on_sheet(p, &on_q, false)?
+                };
+                tie.corner = true;
+                tie.edges = [near_p, near_q].concat();
+                Ok(tie)
             }
             (Edges(p), Sheets(q)) => {
                 self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false)
@@ -1697,6 +1731,38 @@ impl Maker<'_> {
                 self.joint.name
             ))),
         }
+    }
+
+    /// How far these edges are from the ground on average, where they are near enough to be joined (infinite if
+    /// they are nowhere), and which of them are.
+    fn arms(
+        &self,
+        edges: &[(usize, usize)],
+        ground: &Ground,
+    ) -> Result<(f64, Vec<(usize, usize)>), SolveError> {
+        let (mut length, mut sum) = (0.0, 0.0);
+        let mut near = Vec::new();
+        for &(e, k) in edges {
+            let own = self.own_patch(e)?;
+            let reach = self.far + self.thin.room(e);
+            for (t, w) in points((0.0, 1.0)) {
+                let x = own.point(on_edge(k, t).0).0;
+                let foot = (ground.patches).nearest(x, reach + largest(&ground.room));
+                if let Some(foot) = foot.filter(|f| f.distance <= reach + ground.room[f.patch]) {
+                    let w = w * self.edge_length(e, k);
+                    length += w;
+                    sum += w * foot.distance;
+                    near.push((e, k));
+                }
+            }
+        }
+        near.dedup();
+        let mean = if length > 0.0 {
+            sum / length
+        } else {
+            f64::INFINITY
+        };
+        Ok((mean, near))
     }
 
     fn edge_length(&self, e: usize, k: usize) -> f64 {
@@ -1745,7 +1811,16 @@ impl Maker<'_> {
         let mut used = BTreeSet::new();
         let mut without_width = 0.0_f64;
         let mut wide = BTreeSet::new();
+        let mut ending = Vec::new();
         let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        // At how many of the edges a corner is: one at the ends of the joint.
+        let mut ends: HashMap<usize, usize> = HashMap::new();
+        for &(e, k) in edges {
+            let nodes = self.mesh().shells.nodes_of(e);
+            for n in [nodes[k], nodes[(k + 1) % 3]] {
+                *ends.entry(n).or_default() += 1;
+            }
+        }
         for &(e, k) in edges {
             let nodes = self.mesh().shells.nodes_of(e);
             let corners = [nodes[k], nodes[(k + 1) % 3]];
@@ -1758,6 +1833,12 @@ impl Maker<'_> {
             };
             let there = stretches(16, find);
             let parts = self.on_the_other(self.edge_length(e, k), &there, ground);
+            if !there.is_empty() {
+                ending.push((e, k));
+            }
+            // See "At its ends" in the module notes.
+            let last = nodes.len() == 6 && corners.iter().any(|n| ends.get(n) == Some(&1));
+            let parts = if last { parts.max(2) } else { parts };
             for (from, to, patch) in there {
                 for (t, w) in points((from, to)) {
                     let (rs, way) = on_edge(k, t);
@@ -1853,6 +1934,7 @@ impl Maker<'_> {
         out.length = middle.size;
         out.shells = used;
         out.wide = wide;
+        out.ending = ending;
         if without_width > 0.0 {
             out.notes.push(format!(
                 "Joint '{}': the sheet that stands on the other one is the thicker one, and the elements \

@@ -164,7 +164,7 @@ and the joints are found again after it.
 | Tool | Arguments | What it does |
 |---|---|---|
 | `list_cad_items` | `path` | Everything in a STEP/IGES file: solid bodies, loose surfaces, loose lines. Changes nothing. |
-| `import_cad` | `path`, `surfaces?`, `lines?`, `bodies?`, `name?`, `study?` | Surfaces become a part calculated as a shell, lines a frame of beams. In a file with solids, surfaces and lines are left out unless `true`. Makes "Study 1" when there is none. |
+| `import_cad` | `path`, `surfaces?`, `lines?`, `bodies?`, `name?`, `study?` | Surfaces become a part calculated as a shell, lines a set of beams ("frame"). In a file with solids, surfaces and lines are left out unless `true`. Makes "Study 1" when there is none. |
 | `make_shell` | `faces` or `face_group`, `part?`, `thickness?` | A shell from faces of a thin solid (all the faces of the shell, one side of the sheet). `data.faces` has `measured`, `typed` and `thickness_used` (null when missing); `data.thickness_notes` says why there is no measured one and which walls are left out. |
 | `set_shell` | `part?`, `faces?` (all), `thickness?` (`{value, unit}` or `"measured"`), `position?` (`middle`, `top`, `bottom`; surface files) | Thickness and position of faces of a shell. |
 | `set_part_solid` | `part?` | Back to a solid. |

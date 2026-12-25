@@ -109,6 +109,11 @@ pub fn draw(app: &mut SimpleSimApp, ui: &mut Ui) {
             });
     });
     // The tour of the fine model example points here.
+    crate::ui_help::scroll_if_wanted(
+        ui.ctx(),
+        &drawn.response,
+        crate::ui_help::ids::TREE_FINE_MODELS,
+    );
     crate::ui_help::register(
         ui.ctx(),
         crate::ui_help::ids::TREE_FINE_MODELS,

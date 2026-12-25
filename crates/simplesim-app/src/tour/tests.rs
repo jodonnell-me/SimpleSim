@@ -423,3 +423,39 @@ fn the_keys_work_on_the_box_and_the_window_gets_them_back_when_the_pointer_leave
     assert!(free, "the tour did not take the arrow key");
     assert_eq!(app.tour.current().unwrap().1, step);
 }
+
+#[test]
+fn a_tree_row_that_a_step_points_at_is_in_view_in_a_small_window() {
+    let small = Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 640.0));
+    let frame = |ctx: &Context, app: &mut SimpleSimApp| {
+        let input = RawInput {
+            screen_rect: Some(small),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest());
+        });
+        output.textures_delta.clear();
+    };
+    for tour in all() {
+        let mut app = example_app();
+        app.request_start_action(crate::start::StartAction::OpenExample(tour.id.clone()));
+        let ctx = Context::default();
+        for (number, step) in tour.steps.iter().enumerate() {
+            for _ in 0..8 {
+                frame(&ctx, &mut app);
+            }
+            if let Some(id) = step.target.filter(|id| id.starts_with("tree.")) {
+                let at = crate::ui_help::anchor(&ctx, id);
+                let view = crate::layout::work_tree::rows_view(&ctx).unwrap();
+                assert!(
+                    at.is_some_and(|r| view.expand(1.0).contains(r.center())),
+                    "{} step {}: {id} at {at:?}, rows shown in {view:?}",
+                    tour.id,
+                    number + 1,
+                );
+            }
+            app.tour.go_next();
+        }
+    }
+}

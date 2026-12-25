@@ -4,6 +4,8 @@ A diagram is a graph made from the results. Open **Diagram** in the toolbar and 
 
 ## Shear and moment between two points
 
+For drawn beams, do not use this: use **Graphs along a beam** in the **Results** tab (Advanced mode). See [Forces along a beam](beam-graphs). This diagram does not work in a study with shells or beams.
+
 Use this for beams and bars. Give a point **A** and a point **B**. SimpleSim cuts the part square to the line from A to B at many places. At each cut, it adds up the forces on the cut face. The graphs show:
 
 - the shear force,

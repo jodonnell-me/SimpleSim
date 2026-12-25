@@ -120,6 +120,21 @@ fn the_tube_frame_matches_the_hand_calculation() {
 /// by 0.4 %. The finest is the reference.
 const SOLID_MOVEMENT: f64 = 0.7687;
 
+/// The highest von Mises stress in the bend: the nodes within the inside corner's square,
+/// x and z up to 5 mm (inside radius 3 mm and thickness 2 mm).
+fn bend_stress(results: &RunResults) -> f64 {
+    (results.mesh.nodes.iter())
+        .zip(&results.von_mises)
+        .filter(|(p, _)| p[0] <= 5.0 + 1e-6 && p[2] <= 5.0 + 1e-6)
+        .map(|(_, v)| *v)
+        .fold(0.0, f64::max)
+}
+
+/// The highest stress in the bend of the solid (MPa), from the same meshes as
+/// [`SOLID_MOVEMENT`]: 63.27, 61.98 and 65.11 MPa. It settles less than the movement (5 %
+/// between the meshes); the finest is the reference.
+const SOLID_BEND: f64 = 65.11;
+
 #[test]
 fn the_sheet_bracket_matches_the_solid_calculation() {
     if !gmsh() {
@@ -141,6 +156,14 @@ fn the_sheet_bracket_matches_the_solid_calculation() {
     no_warnings(&results);
     // Well below yield (210 MPa).
     assert!(results.highest_von_mises() < 210.0 / 1.5);
+    // The tour names this one: the highest stress is at the rigidly held holes, and the
+    // bend is where a real bracket is loaded most.
+    within(
+        bend_stress(&results),
+        SOLID_BEND,
+        0.05,
+        "bracket bend stress",
+    );
 }
 
 /// The bracket of the example as a solid, with elements of `size` mm: the same STEP file,
@@ -194,10 +217,12 @@ fn the_solid_bracket_of_the_reference() {
         let started = std::time::Instant::now();
         let results = solid_bracket(size);
         println!(
-            "SOLID {size} mm: {} nodes, movement {:.5} mm, highest stress {:.1} MPa, {:.0} s",
+            "SOLID {size} mm: {} nodes, movement {:.5} mm, highest stress {:.1} MPa, \
+             in the bend {:.2} MPa, {:.0} s",
             results.mesh.nodes.len(),
             largest_movement(&results),
             results.highest_von_mises(),
+            bend_stress(&results),
             started.elapsed().as_secs_f64()
         );
     }

@@ -1178,7 +1178,7 @@ pub(crate) fn list_joints(project: &Project, args: &Value) -> Result<(String, Va
 }
 
 fn frame_schema() -> Value {
-    json!({"description": "The frame of beams: id or name. May be left out when there is one.",
+    json!({"description": "The set of beams (\"frame\"): id or name. May be left out when there is one.",
         "oneOf": [{"type": "integer"}, {"type": "string"}]})
 }
 
@@ -1220,7 +1220,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "import_cad",
-            "Imports a STEP or IGES file with surfaces or lines (also with solids): surfaces become a part calculated as a shell (their thickness is typed with set_shell), lines a frame of beams. When the file has solids, only they are imported unless surfaces or lines is true. Makes Study 1 when the project has none. One undo step. 3D studies only.",
+            "Imports a STEP or IGES file with surfaces or lines (also with solids): surfaces become a part calculated as a shell (their thickness is typed with set_shell), lines a set of beams (\"frame\"). When the file has solids, only they are imported unless surfaces or lines is true. Makes Study 1 when the project has none. One undo step. 3D studies only.",
             json!({"path": {"type": "string"},
                 "bodies": {"type": "array", "description": "Solid body numbers or names (default: all)."},
                 "surfaces": {"type": "boolean"}, "lines": {"type": "boolean"},
@@ -1229,7 +1229,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "replace_frame",
-            "Replaces the lines of a frame of beams that was read from a STEP or IGES file with those of a newer file; beams found again keep their cross-section, and loads and fixtures stay on them. The reply says what was found. One undo step.",
+            "Replaces the lines of a set of beams (\"frame\") that was read from a STEP or IGES file with those of a newer file; beams found again keep their cross-section, and loads and fixtures stay on them. The reply says what was found. One undo step.",
             json!({"path": {"type": "string"}, "frame": frame_schema()}),
             &["path"],
         ),
@@ -1258,7 +1258,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "add_frame",
-            "Draws a frame of beams from points. Without beams the points are joined one after the other. Makes Study 1 when the project has none. One undo step. 3D studies only.",
+            "Draws a set of beams (\"frame\") from points. Without beams the points are joined one after the other. Makes Study 1 when the project has none. One undo step. 3D studies only.",
             json!({"name": {"type": "string"}, "points": points.clone(), "beams": pairs_schema(),
                 "section": section_ref(), "study": study_schema()}),
             &["points"],
@@ -1289,7 +1289,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "delete_beams",
-            "Deletes beams and points of a frame. With all, or when no beam would be left, the whole frame is deleted and taken out of its studies; refused while a load, a fixture, a joint made by hand or a design study uses it. One undo step.",
+            "Deletes beams and points of a frame. With all, or when no beam would be left, the whole set of beams is deleted and taken out of its studies; refused while a load, a fixture, a joint made by hand or a design study uses it. One undo step.",
             json!({"frame": frame_schema(), "beams": number_list("Beam numbers."),
                 "points": number_list("Point numbers."), "all": {"type": "boolean"}}),
             &[],

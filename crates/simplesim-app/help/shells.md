@@ -28,8 +28,10 @@ Use **Fixed** and **Force** as on solids, on faces or edges. Bolts and pins go t
 
 ## Pressure on a curved sheet
 
-The total force is the pressure times the area of the face you picked. A shell lies in the middle of the wall, so for a tube or dome the force is taken on the drawn area. With pressure inside a tube drawn as the middle of its wall, the highest stress shown is too high: about 8 % when the diameter is 10 times the wall, 4 % at 20. Pick the inside face for an exact load.
+The pressure acts on the side of the real sheet that it pushes on, wherever the drawn surface is.
 
 ## Mesh
 
 Shells start at **High quality**. Where a curved sheet is held, the automatic mesh is made finer, so a run takes longer.
+
+Adaptive meshing needs **High quality** shells. With draft shells, SimpleSim refuses it.

@@ -895,7 +895,7 @@ pub fn draw(
         ui.label(
             RichText::new(format!(
                 "{solid_note}Draft shells have flat elements, which are not exact enough for \
-                 curved sheets."
+                 curved sheets. Adaptive meshing needs High quality shells."
             ))
             .weak(),
         );

@@ -1,7 +1,7 @@
 //! A small Markdown reader for the help pages, and the code that draws what it reads.
 //!
 //! The pages use a few kinds of text only: `#` and `##` headings, paragraphs, `-` lists,
-//! `**bold**`, `` `code` `` and links `[text](page-id)`. An image `![alt](x)` shows its alt
+//! numbered `1.` lists, `**bold**`, `` `code` `` and links `[text](page-id)`. An image `![alt](x)` shows its alt
 //! text. Anything else is kept as plain text, so no word of a page is ever lost.
 
 use egui::{RichText, Ui};
@@ -38,6 +38,8 @@ pub enum Block {
     Paragraph(Vec<Span>),
     /// A bulleted list; one entry per `-` line.
     List(Vec<Vec<Span>>),
+    /// A numbered list; one entry per `1.`, `2.`, … line.
+    Numbered(Vec<Vec<Span>>),
 }
 
 /// Reads the text of a page into blocks.
@@ -52,36 +54,54 @@ pub fn parse(source: &str) -> Vec<Block> {
             paragraph.clear();
         }
     }
-    fn flush_list(blocks: &mut Vec<Block>, list: &mut Vec<String>) {
+    fn flush_list(blocks: &mut Vec<Block>, list: &mut Vec<String>, numbered: bool) {
         if !list.is_empty() {
             let items = list.iter().map(|t| parse_inline(t)).collect();
-            blocks.push(Block::List(items));
+            blocks.push(if numbered {
+                Block::Numbered(items)
+            } else {
+                Block::List(items)
+            });
             list.clear();
         }
     }
+    // Whether the list being read is a numbered one.
+    let mut numbered = false;
 
     for raw in source.lines() {
         let line = raw.trim_end();
         let trimmed = line.trim_start();
         if trimmed.is_empty() {
             flush_paragraph(&mut blocks, &mut paragraph);
-            flush_list(&mut blocks, &mut list);
+            flush_list(&mut blocks, &mut list, numbered);
         } else if let Some(text) = trimmed.strip_prefix("## ") {
             flush_paragraph(&mut blocks, &mut paragraph);
-            flush_list(&mut blocks, &mut list);
+            flush_list(&mut blocks, &mut list, numbered);
             blocks.push(Block::Heading {
                 level: 2,
                 spans: parse_inline(text.trim()),
             });
         } else if let Some(text) = trimmed.strip_prefix("# ") {
             flush_paragraph(&mut blocks, &mut paragraph);
-            flush_list(&mut blocks, &mut list);
+            flush_list(&mut blocks, &mut list, numbered);
             blocks.push(Block::Heading {
                 level: 1,
                 spans: parse_inline(text.trim()),
             });
         } else if let Some(text) = trimmed.strip_prefix("- ") {
             flush_paragraph(&mut blocks, &mut paragraph);
+            if numbered {
+                flush_list(&mut blocks, &mut list, numbered);
+                numbered = false;
+            }
+            list.push(text.trim().to_owned());
+        } else if let Some(text) = numbered_item(trimmed, if numbered { list.len() + 1 } else { 1 })
+        {
+            flush_paragraph(&mut blocks, &mut paragraph);
+            if !numbered {
+                flush_list(&mut blocks, &mut list, numbered);
+                numbered = true;
+            }
             list.push(text.trim().to_owned());
         } else if !list.is_empty() && line.starts_with(' ') {
             // A wrapped list line belongs to the entry above it.
@@ -90,13 +110,21 @@ pub fn parse(source: &str) -> Vec<Block> {
                 last.push_str(trimmed);
             }
         } else {
-            flush_list(&mut blocks, &mut list);
+            flush_list(&mut blocks, &mut list, numbered);
             paragraph.push(trimmed);
         }
     }
     flush_paragraph(&mut blocks, &mut paragraph);
-    flush_list(&mut blocks, &mut list);
+    flush_list(&mut blocks, &mut list, numbered);
     blocks
+}
+
+/// The words after the number, when `line` is item `number` of a numbered list: "2. Words".
+/// Any other number starts a list only at 1, so that a sentence that begins with a number
+/// stays a sentence.
+fn numbered_item(line: &str, number: usize) -> Option<&str> {
+    let after = |n: usize| line.strip_prefix(&format!("{n}. "));
+    after(number).or_else(|| after(1))
 }
 
 /// Reads the bold text, code and links inside one line. Marks that are not closed stay
@@ -190,7 +218,9 @@ pub fn link_targets(blocks: &[Block]) -> Vec<String> {
     for block in blocks {
         match block {
             Block::Heading { spans, .. } | Block::Paragraph(spans) => of(spans, &mut out),
-            Block::List(items) => items.iter().for_each(|i| of(i, &mut out)),
+            Block::List(items) | Block::Numbered(items) => {
+                items.iter().for_each(|i| of(i, &mut out))
+            }
         }
     }
     out
@@ -216,6 +246,16 @@ pub fn draw(ui: &mut Ui, blocks: &[Block]) -> Option<String> {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         ui.label("\u{2022}  ");
+                        spans_inline(ui, item, &mut opened);
+                    });
+                }
+                ui.add_space(6.0);
+            }
+            Block::Numbered(items) => {
+                for (number, item) in (1..).zip(items) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.label(format!("{number}. "));
                         spans_inline(ui, item, &mut opened);
                     });
                 }
@@ -286,6 +326,20 @@ mod tests {
     }
 
     #[test]
+    fn numbered_steps_are_a_list_with_one_entry_each() {
+        let blocks = parse("Steps.\n\n1. Click\n2. Type the\n   size.\n3. OK\n\n- a\n");
+        let words = |t: &str| vec![Span::Text(t.into())];
+        assert_eq!(
+            blocks,
+            vec![
+                Block::Paragraph(words("Steps.")),
+                Block::Numbered(vec![words("Click"), words("Type the size."), words("OK")]),
+                Block::List(vec![words("a")]),
+            ]
+        );
+    }
+
+    #[test]
     fn bold_code_and_links() {
         let spans = parse_inline("Use **Run** or `F5`, see [Results](results).");
         assert_eq!(
@@ -313,7 +367,7 @@ mod tests {
             "[no target]",
             "[a](b",
             "### small heading",
-            "1. numbered",
+            "2019. A year",
             "<b>html</b>",
             "*single*",
         ] {

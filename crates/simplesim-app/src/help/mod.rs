@@ -189,7 +189,7 @@ fn clean_line(line: &str) -> String {
         Some(render::Block::Heading { spans, .. }) | Some(render::Block::Paragraph(spans)) => {
             render::plain(spans)
         }
-        Some(render::Block::List(items)) => {
+        Some(render::Block::List(items) | render::Block::Numbered(items)) => {
             items.first().map(|i| render::plain(i)).unwrap_or_default()
         }
         None => String::new(),

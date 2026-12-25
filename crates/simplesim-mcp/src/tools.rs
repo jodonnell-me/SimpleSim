@@ -298,7 +298,7 @@ fn target_properties() -> Value {
 /// The arguments of a load or fixture on a frame of beams.
 fn frame_properties() -> Value {
     json!({
-        "frame": {"description": "A frame of beams (name or id), with beams or points instead of faces.",
+        "frame": {"description": "A set of beams (\"frame\"; name or id), with beams or points instead of faces.",
             "oneOf": [{"type": "integer"}, {"type": "string"}]},
         "beams": {"type": "array", "items": {"type": "integer"},
             "description": "Beam numbers of the frame: the load or fixture is along their whole length."},

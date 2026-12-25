@@ -1221,12 +1221,16 @@ section wins.
   reads what the probe reads, also after a new run. Nothing is saved with the project.
 - **Numbers that are only rounding** read 0: below a billionth of the plot's highest value (a
   stress of a beam: below a millionth of the highest stress of the beams); in the graphs below
-  a millionth of the largest force or moment anywhere in the group of beams.
+  a millionth of the largest force or moment anywhere in the group of beams. The report of a study
+  with shells or beams reads the same way, and so do the forces and moments of joints and
+  connectors in every report (below a billionth of the largest of their kind). A factor of safety
+  is never rounded.
 - **Joint along a beam:** the graphs go in vertical steps there, and a kept point on a step
   keeps its side of it.
 - **Section view:** a study with shells or beams adds "Sheets and beams get no cut face, so a
   solid bar looks hollow."
-- **Compare** shows the same values as the single view. Beams that overlap at a corner are
+- **Compare** shows the same values as the single view, with the side of the sheets chosen there,
+  and its colour bar says which. Beams that overlap at a corner are
   drawn a hair (at most 0.2 %) thinner one than the other, so that the picture does not speckle.
 - Pictures: `docs/screenshots/0.9.6-results-*.png` and `0.9.6-graphs*.png`, made with
   `SIMPLESIM_THIN=results-sheet|results-sheet-side|results-beams|results-beams-advanced|results-shapes|graphs|graphs-cantilever`

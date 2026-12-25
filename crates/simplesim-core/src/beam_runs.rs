@@ -273,49 +273,69 @@ pub fn samples(frame: &FrameResult, run: &Run) -> Vec<Sample> {
         own.sort_by(|a, b| a.s.total_cmp(&b.s));
         out.extend(own);
     }
-    tidy(&mut out, frame);
+    let noise = ForceNoise::of(frame);
+    for s in &mut out {
+        s.forces = noise.tidy(s.forces);
+    }
     out
 }
 
-/// Sets rounding noise to 0, measured against the whole frame (see [`NOISE`]): a beam that
-/// carries nothing has nothing to measure its own noise against.
-fn tidy(samples: &mut [Sample], frame: &FrameResult) {
-    use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
-    let largest = |which: &[BeamQuantity]| {
-        (frame.beams.iter())
-            .flat_map(|b| {
-                let stations = b.stations.iter().map(|s| s.forces);
-                let found = which.iter().map(|q| {
-                    let r = b.range(*q);
-                    r.smallest.abs().max(r.largest.abs())
-                });
-                stations
-                    .flat_map(|f| which.iter().map(move |q| f.get(*q).abs()))
-                    .chain(found)
-            })
-            .fold(0.0, f64::max)
-    };
-    let force = largest(&[Pull, ShearY, ShearZ]);
-    let moment = largest(&[Torque, MomentY, MomentZ]);
-    let length = frame.beams.iter().map(|b| b.length).fold(0.0, f64::max);
-    let force_noise = (NOISE * force).max(if length > 0.0 {
-        FLOOR * moment / length
-    } else {
-        0.0
-    });
-    let moment_noise = (NOISE * moment).max(FLOOR * force * length);
-    for s in samples {
-        let mut f = s.forces.list();
+/// What reads as 0 of the forces inside the beams of one frame. It is measured against the
+/// whole frame (see [`NOISE`]): a beam that carries nothing has nothing to measure its own
+/// noise against.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForceNoise {
+    /// Pull and shear up to this size (N) read 0.
+    force: f64,
+    /// Torque and bending up to this size (N·mm) read 0.
+    moment: f64,
+}
+
+impl ForceNoise {
+    /// The limits of `frame`.
+    pub fn of(frame: &FrameResult) -> Self {
+        use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
+        let largest = |which: &[BeamQuantity]| {
+            (frame.beams.iter())
+                .flat_map(|b| {
+                    let stations = b.stations.iter().map(|s| s.forces);
+                    let found = which.iter().map(|q| {
+                        let r = b.range(*q);
+                        r.smallest.abs().max(r.largest.abs())
+                    });
+                    stations
+                        .flat_map(|f| which.iter().map(move |q| f.get(*q).abs()))
+                        .chain(found)
+                })
+                .fold(0.0, f64::max)
+        };
+        let force = largest(&[Pull, ShearY, ShearZ]);
+        let moment = largest(&[Torque, MomentY, MomentZ]);
+        let length = frame.beams.iter().map(|b| b.length).fold(0.0, f64::max);
+        Self {
+            force: (NOISE * force).max(if length > 0.0 {
+                FLOOR * moment / length
+            } else {
+                0.0
+            }),
+            moment: (NOISE * moment).max(FLOOR * force * length),
+        }
+    }
+
+    /// `forces` as they are shown: what is only rounding as 0.
+    pub fn tidy(&self, forces: BeamForces) -> BeamForces {
+        use BeamQuantity::{MomentY, MomentZ, Pull, ShearY, ShearZ, Torque};
+        let mut f = forces.list();
         for (q, v) in BeamQuantity::ALL.into_iter().zip(&mut f) {
             let noise = match q {
-                Pull | ShearY | ShearZ => force_noise,
-                Torque | MomentY | MomentZ => moment_noise,
+                Pull | ShearY | ShearZ => self.force,
+                Torque | MomentY | MomentZ => self.moment,
             };
             if v.abs() <= noise {
                 *v = 0.0;
             }
         }
-        s.forces = BeamForces::from_list(f);
+        BeamForces::from_list(f)
     }
 }
 

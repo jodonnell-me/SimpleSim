@@ -39,6 +39,7 @@ mod tests_thin_review;
 pub mod thin_draw;
 mod thin_hot;
 mod thin_view;
+pub(crate) use thin_view::side_title;
 
 use std::cell::RefCell;
 use std::sync::Arc;

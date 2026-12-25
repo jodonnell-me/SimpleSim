@@ -3,6 +3,8 @@
 //! notes are in the Mesh section already (`FeMesh::notes`).
 
 use simplesim_core::assembly::has_shells_or_beams;
+use simplesim_core::beam_runs::ForceNoise;
+use simplesim_core::noise::{self, NOISE};
 use simplesim_core::run::RunResults;
 use simplesim_core::thin_results::{BeamForces, SheetSide, ThinResults};
 use simplesim_core::units::Quantity;
@@ -17,12 +19,17 @@ fn value(project: &Project, q: Quantity, v: f64) -> String {
 }
 
 fn shown(project: &Project, q: Quantity, v: f64) -> String {
-    let v = if v.abs() < 1e-9 { 0.0 } else { v };
     number(project.display_units.to_display(q, v))
 }
 
-fn point(project: &Project, p: [f64; 3]) -> String {
-    let [x, y, z] = p.map(|v| shown(project, Quantity::Length, v));
+/// `v` as it is shown: 0 when it is no larger than `limit` (see [`simplesim_core::noise`]).
+fn above(v: f64, limit: f64) -> f64 {
+    if v.abs() <= limit { 0.0 } else { v }
+}
+
+/// A place; a coordinate that is nothing beside `largest` (mm) reads 0.
+fn point(project: &Project, p: [f64; 3], largest: f64) -> String {
+    let [x, y, z] = p.map(|v| shown(project, Quantity::Length, above(v, NOISE * largest)));
     format!("{x}, {y}, {z}")
 }
 
@@ -91,13 +98,22 @@ pub fn set_up(project: &Project, study: &Study) -> Vec<Block> {
             "Material of {}.",
             materials.join("; ")
         )));
+        let coordinates: Vec<f64> = (frames.iter())
+            .flat_map(|f| f.points.iter().flat_map(|p| p.position.to_array()))
+            .collect();
+        let size = noise::largest(&coordinates);
         let rows = frames
             .iter()
             .flat_map(|f| f.beams.iter().map(move |b| (f, b)))
             .map(|(f, b)| {
                 let (a, z) = f.ends(b).map_or_else(
                     || ("?".to_string(), "?".to_string()),
-                    |(a, z)| (point(project, a.to_array()), point(project, z.to_array())),
+                    |(a, z)| {
+                        (
+                            point(project, a.to_array(), size),
+                            point(project, z.to_array(), size),
+                        )
+                    },
                 );
                 let hinge = match (b.hinge_a, b.hinge_b) {
                     (false, false) => "none",
@@ -205,12 +221,14 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                 .map_or_else(|| "not available".to_string(), number),
         ),
     ]));
-    blocks.extend(shell_tables(project, t));
-    blocks.extend(beam_tables(project, t));
+    // A stress that is nothing beside the highest of the run reads 0.
+    let limit = NOISE * results.highest_von_mises();
+    blocks.extend(shell_tables(project, t, limit));
+    blocks.extend(beam_tables(project, t, limit));
     blocks
 }
 
-fn shell_tables(project: &Project, t: &ThinResults) -> Vec<Block> {
+fn shell_tables(project: &Project, t: &ThinResults, limit: f64) -> Vec<Block> {
     if t.shells.is_empty() {
         return Vec::new();
     }
@@ -222,10 +240,10 @@ fn shell_tables(project: &Project, t: &ThinResults) -> Vec<Block> {
                 let most = (s.values.iter())
                     .map(|v| v.von_mises(side))
                     .fold(0.0, f64::max);
-                row.push(shown(project, Quantity::Stress, most));
+                row.push(shown(project, Quantity::Stress, above(most, limit)));
             }
             let both = s.highest().map_or(0.0, |v| v.highest().1);
-            row.push(shown(project, Quantity::Stress, both));
+            row.push(shown(project, Quantity::Stress, above(both, limit)));
             row
         })
         .collect();
@@ -247,7 +265,7 @@ fn shell_tables(project: &Project, t: &ThinResults) -> Vec<Block> {
     ]
 }
 
-fn beam_tables(project: &Project, t: &ThinResults) -> Vec<Block> {
+fn beam_tables(project: &Project, t: &ThinResults, limit: f64) -> Vec<Block> {
     if t.frames.is_empty() {
         return Vec::new();
     }
@@ -256,17 +274,28 @@ fn beam_tables(project: &Project, t: &ThinResults) -> Vec<Block> {
     let mut ends = Vec::new();
     let mut stresses = Vec::new();
     for f in &t.frames {
+        // The forces read as in the graphs: the same limit, from the same place.
+        let noise = ForceNoise::of(f);
         for b in &f.beams {
             let label = format!("{} {}", name(f.frame), b.beam.0);
             for (end, station) in [("a", b.stations.first()), ("b", b.stations.last())] {
                 if let Some(s) = station {
-                    ends.push(forces_row(project, label.clone(), end, &s.forces));
+                    let forces = noise.tidy(s.forces);
+                    ends.push(forces_row(project, label.clone(), end, &forces));
                 }
             }
             stresses.push(vec![
                 label,
-                shown(project, Quantity::Stress, b.highest_stress.von_mises),
-                shown(project, Quantity::Length, b.highest_stress.at),
+                shown(
+                    project,
+                    Quantity::Stress,
+                    above(b.highest_stress.von_mises, limit),
+                ),
+                shown(
+                    project,
+                    Quantity::Length,
+                    above(b.highest_stress.at, NOISE * b.length),
+                ),
                 b.lowest_factor_of_safety
                     .map_or_else(|| "-".to_string(), number),
             ]);

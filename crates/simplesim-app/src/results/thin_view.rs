@@ -26,6 +26,26 @@ pub(super) struct Cache {
     pub(super) drawn: Arc<Drawn>,
 }
 
+/// A colour bar's title with the words for the side of the sheets (the Results tab and
+/// Compare). `sheets` and `solids` say what the results shown have.
+pub(crate) fn side_title(
+    title: String,
+    plot: Plot,
+    side: SideShown,
+    sheets: bool,
+    solids: bool,
+) -> String {
+    if !sheets || !has_sides(plot) {
+        return title;
+    }
+    let words = side.title_words();
+    if solids {
+        format!("{title}, sheets: {words}")
+    } else {
+        format!("{title}, {words}")
+    }
+}
+
 impl ResultsPanel {
     /// Tells the panel which mode the window is in.
     pub fn set_advanced(&mut self, advanced: bool) {
@@ -63,16 +83,13 @@ impl ResultsPanel {
 
     /// The title of the colour bar with the words for the side of the sheets.
     pub(super) fn with_side(&self, title: String) -> String {
-        if !self.has_sheets() || !has_sides(self.plots.current()) {
-            return title;
-        }
-        let words = self.effective_side().title_words();
-        let solids = (self.results.as_ref()).is_some_and(|r| !r.mesh.tets.is_empty());
-        if solids {
-            format!("{title}, sheets: {words}")
-        } else {
-            format!("{title}, {words}")
-        }
+        side_title(
+            title,
+            self.plots.current(),
+            self.effective_side(),
+            self.has_sheets(),
+            (self.results.as_ref()).is_some_and(|r| !r.mesh.tets.is_empty()),
+        )
     }
 
     /// The component of the drawing, for the component plot only.

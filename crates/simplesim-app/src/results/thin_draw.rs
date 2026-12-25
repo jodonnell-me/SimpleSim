@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use simplesim_core::beam_runs::forces_between;
+pub use simplesim_core::noise::{BEAM_NOISE, NOISE};
+pub(super) use simplesim_core::noise::{drop_beam_noise, drop_noise};
 use simplesim_core::report::ComponentQuantity;
 use simplesim_core::run::{FeMesh, Point, RunResults, von_mises};
 use simplesim_core::stress::{FosCriterion, Strengths, principal_stresses};
@@ -628,41 +630,6 @@ fn reduced(plot: Plot, criterion: FosCriterion, c: &Corner) -> Option<f64> {
             .reduce(f64::min)
             .map(clamp_fos),
         _ => None,
-    }
-}
-
-/// A value this far below the largest one of the plot is what is left of the arithmetic.
-pub const NOISE: f64 = 1e-9;
-
-/// Shows rounding noise as 0: "2.29e-17 MPa" beside 45 MPa is nothing.
-pub(super) fn drop_noise(values: &mut [f64]) {
-    let largest = (values.iter().filter(|v| v.is_finite())).fold(0.0_f64, |m, v| m.max(v.abs()));
-    for v in values.iter_mut() {
-        if v.abs() <= NOISE * largest {
-            *v = 0.0;
-        }
-    }
-}
-
-/// The same for a stress of a beam, against the highest stress of the beams. It is coarser:
-/// a beam's stress is its forces times what the calculation of the cross-section gives at a
-/// point, and where the exact stress is nothing (the corner of a rectangle under shear, the
-/// end of a beam without moment) a few millionths of a millionth more than rounding are left.
-/// Showing 0 changes a value by at most a millionth of the highest, far below the last digit
-/// shown of the highest and below what beam theory itself is exact to. Sheets and solids keep
-/// the finer limit.
-pub const BEAM_NOISE: f64 = 1e-6;
-
-pub(super) fn drop_beam_noise(values: &mut [f64], beams: &[usize]) {
-    let largest = (beams.iter().filter_map(|i| values.get(*i)))
-        .filter(|v| v.is_finite())
-        .fold(0.0_f64, |m, v| m.max(v.abs()));
-    for i in beams {
-        if let Some(v) = values.get_mut(*i)
-            && v.abs() <= BEAM_NOISE * largest
-        {
-            *v = 0.0;
-        }
     }
 }
 

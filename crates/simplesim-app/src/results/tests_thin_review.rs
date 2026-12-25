@@ -760,3 +760,297 @@ fn the_units_line_shows_once_when_the_units_changed_after_the_run() {
     let text = tab_texts(&mut app);
     assert_eq!(text.matches(LINE).count(), 1, "{text}");
 }
+
+/// `doc` with a copy of its study meshed with elements of `size` mm, both solved.
+fn two_meshes(
+    mut doc: Document,
+    size: f64,
+) -> (
+    Document,
+    [simplesim_core::StudyId; 2],
+    crate::results::ResultsStore,
+) {
+    let study = doc.active_study().unwrap().id;
+    let other = simplesim_core::StudyId(apply(
+        &mut doc,
+        Command::DuplicateStudy {
+            study,
+            name: "Study 2".into(),
+        },
+    ));
+    let cell = doc.project().study(other).unwrap().mesh_cell;
+    let mut settings = doc.project().mesh_cell(cell).unwrap().settings.clone();
+    settings.size = simplesim_core::MeshSize::Value { size };
+    apply(
+        &mut doc,
+        Command::SetMeshSettings {
+            study: other,
+            settings,
+        },
+    );
+    let doc = with_joints(doc);
+    let mut store = crate::results::ResultsStore::default();
+    for s in [study, other] {
+        let results = Arc::new(solve_in(&doc, s));
+        store.insert(s, results, Duration::from_secs(1));
+    }
+    (doc, [study, other], store)
+}
+
+/// Compare on `doc`, synced with `settings`.
+fn compared(
+    doc: &Document,
+    study: simplesim_core::StudyId,
+    store: &crate::results::ResultsStore,
+    settings: &PaneSettings,
+) -> CompareState {
+    let mut compare = CompareState::default();
+    compare.enter(
+        doc.project(),
+        store,
+        Some(study),
+        (Plot::VonMises, FosCriterion::VonMises),
+        crate::view3d::Camera::default(),
+    );
+    compare.sync(doc.project(), store, settings);
+    compare
+}
+
+/// Every pane of Compare marks the place its number was read from, also on the drawn surfaces
+/// of sheets and beams, with different meshes and in the deformed shape.
+#[test]
+fn compare_marks_the_place_each_pane_read_on_sheets_and_beams() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    let (sheet, _, _) = block_with_sheet();
+    let (beam, _) = cantilever();
+    // The mesh size changes the mesh of the sheet and solid, not the elements along a beam.
+    for (doc, meshes_differ) in [(sheet, true), (beam, false)] {
+        let (doc, [study, _], store) = two_meshes(with_joints(doc), 3.0);
+        let settings = PaneSettings {
+            show_deformed: true,
+            ..PaneSettings::default()
+        };
+        let mut compare = compared(&doc, study, &store, &settings);
+        let meshes = [0, 1].map(|i| compare.panes[i].results.as_ref().unwrap().mesh.clone());
+        assert_eq!(meshes[0].nodes != meshes[1].nodes, meshes_differ);
+        let solver_nodes = compare.panes[0].results.as_ref().unwrap().mesh.nodes.len();
+        let values = compare.panes[0].data.as_ref().unwrap().values.clone();
+        let node = (solver_nodes..values.len())
+            .filter(|&i| values[i].is_finite())
+            .max_by(|&a, &b| values[a].total_cmp(&values[b]))
+            .unwrap();
+        let hit = compare.panes[0].view.results().unwrap().mesh.nodes[node];
+        compare.probe_click(study, node, hit, None);
+        let probe = compare.probe().unwrap().clone();
+        let (at, _) = compare.probe_marker(0).unwrap();
+        assert_eq!(at, hit);
+        let crate::compare::Reading::Value {
+            node: read, value, ..
+        } = probe.readings[1].1
+        else {
+            panic!("{:?}", probe.readings);
+        };
+        let pane = &compare.panes[1];
+        assert_eq!(value, pane.data.as_ref().unwrap().values[read]);
+        let drawn = pane.view.results().unwrap();
+        let scale = pane.view.drawn_scale().unwrap();
+        let expected: [f64; 3] = std::array::from_fn(|k| {
+            drawn.mesh.nodes[read][k] + scale * drawn.displacement[read][k]
+        });
+        let (marker, text) = compare.probe_marker(1).expect("a marker in the other pane");
+        same(marker, expected);
+        assert!(text.starts_with("2: "), "{text}");
+    }
+}
+
+/// Compare shows the side of the sheets chosen in the Results tab, says which, and follows a
+/// change of the choice.
+#[test]
+fn compare_shows_the_chosen_side_of_the_sheets_and_says_which() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    let (doc, _, _) = block_with_sheet();
+    let (doc, [study, _], store) = two_meshes(with_joints(doc), 4.0);
+    let results = (*store.get(study).unwrap().results).clone();
+    let mut app = crate::app::SimpleSimApp::with_settings(Default::default());
+    app.results.set_results(results, &mut app.view);
+    app.results.set_advanced(true);
+    let settings = crate::compare::view::pane_settings(&app);
+    let mut compare = compared(&doc, study, &store, &settings);
+    let mut highest = Vec::new();
+    for side in [SideShown::Middle, SideShown::Bottom, SideShown::Highest] {
+        app.results.set_side(side);
+        app.results
+            .sync(doc.project(), &mut app.view, ColorMap::Viridis, false);
+        let settings = crate::compare::view::pane_settings(&app);
+        compare.sync(doc.project(), &store, &settings);
+        let single = app.results.current_plot_data().unwrap();
+        let pane = compare.panes[0].data.clone().unwrap();
+        assert_eq!((pane.min, pane.max), (single.min, single.max), "{side:?}");
+        assert_eq!(
+            compare.legend_title(app.results.criterion()),
+            app.results.legend_title()
+        );
+        assert!(
+            app.results.legend_title().ends_with(side.title_words()),
+            "{}",
+            app.results.legend_title()
+        );
+        // The one scale and the probe line read the same numbers.
+        let other = compare.panes[1].data.as_ref().unwrap().max;
+        assert_eq!(compare.shared_range.unwrap()[1], pane.max.max(other));
+        let node = (0..single.values.len())
+            .find(|&i| single.values[i] == single.max)
+            .unwrap();
+        let hit = compare.panes[0].view.results().unwrap().mesh.nodes[node];
+        compare.probe_click(study, node, hit, None);
+        let line = compare.probe_line().unwrap();
+        let text = crate::results::plots::value_text(Plot::VonMises, single.max);
+        assert!(line.starts_with(&format!("1: {text}")), "{line}");
+        highest.push(pane.max);
+    }
+    assert!(highest[0] < highest[2], "{highest:?}");
+}
+
+/// The rows of the report's table that has a column whose title starts with `title`.
+fn report_rows(blocks: &[simplesim_report::model::Block], title: &str) -> Vec<Vec<String>> {
+    (blocks.iter())
+        .find_map(|b| match b {
+            simplesim_report::model::Block::Table { columns, rows }
+                if columns.iter().any(|c| c.title.starts_with(title)) =>
+            {
+                Some(rows.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no table with '{title}'"))
+}
+
+fn report(doc: &Document, results: &RunResults) -> Vec<simplesim_report::model::Block> {
+    let input = simplesim_report::ReportInput {
+        project: doc.project(),
+        study: results.study,
+        results: Some(results),
+        pictures: Default::default(),
+        logo: None,
+        date: String::new(),
+        criterion: FosCriterion::VonMises,
+        results_stale: false,
+        advanced: true,
+    };
+    simplesim_report::build(&input).unwrap().blocks
+}
+
+/// The report shows as 0 what is only rounding, measured against the largest of its kind:
+/// small but real values stay.
+#[test]
+fn the_report_shows_rounding_as_nothing_and_keeps_small_values() {
+    let (mut doc, _) = cantilever();
+    let study = doc.active_study().unwrap().id;
+    let mut small = doc.project().frames[0].clone();
+    small.points.iter_mut().for_each(|p| p.position.y += 500.0);
+    let second = FrameId(apply(
+        &mut doc,
+        Command::AddFrame {
+            name: "Small".into(),
+            points: small.points,
+            beams: small.beams,
+            source: None,
+            studies: vec![study],
+        },
+    ));
+    steel(&mut doc);
+    let tip = vec![simplesim_core::BeamPointId(2)];
+    let held = vec![simplesim_core::BeamPointId(1)];
+    apply(
+        &mut doc,
+        Command::AddFixture {
+            study,
+            name: "Fixed 2".into(),
+            target: Target::BeamPoints {
+                frame: second,
+                points: held,
+            },
+            kind: FixtureKind::Fixed,
+        },
+    );
+    apply(
+        &mut doc,
+        Command::AddLoad {
+            study,
+            name: "Force 2".into(),
+            target: Target::BeamPoints {
+                frame: second,
+                points: tip,
+            },
+            kind: LoadKind::Force {
+                direction: ForceDirection::Vector {
+                    force: Vec3::new(0.0, 0.0, -0.0003),
+                    system: None,
+                },
+                distribution: ForceDistribution::Total,
+            },
+        },
+    );
+    let results = solve(&doc);
+    let stat = simplesim_report::plot_stats(
+        doc.project(),
+        &results,
+        &simplesim_core::report::ReportPlot::VonMises,
+        FosCriterion::VonMises,
+    )
+    .unwrap();
+    assert_eq!(stat.min, "0");
+    let blocks = report(&doc, &results);
+    let ends = report_rows(&blocks, "Torque");
+    // Every force and moment at the free end of the loaded beam but its shear is nothing.
+    for row in [&ends[1], &ends[3]] {
+        assert_eq!(row[1], "b");
+        for (i, cell) in row.iter().enumerate().skip(2) {
+            assert!(i == 3 || cell == "0", "{row:?}");
+        }
+    }
+    // The small beam's own forces and stress are real and stay.
+    assert_eq!(ends[2][3].trim_start_matches('-'), "3e-4", "{:?}", ends[2]);
+    assert!(
+        ends[2][6..]
+            .iter()
+            .any(|c| c.trim_start_matches('-') == "0.24")
+    );
+    let stresses = report_rows(&blocks, "Highest stress (");
+    assert_ne!(stresses[1][1], "0", "{stresses:?}");
+    // A factor of safety is never rounded.
+    let safety = results.thin.as_ref().unwrap().frames[1].beams[0]
+        .lowest_factor_of_safety
+        .unwrap();
+    assert_eq!(stresses[1][3], simplesim_report::text::number(safety));
+}
+
+/// The moments of a joint that are only rounding read 0 in the report.
+#[test]
+fn the_report_shows_a_joint_moment_of_rounding_as_nothing() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    let (doc, _, _) = block_with_sheet();
+    let doc = with_joints(doc);
+    let results = solve(&doc);
+    let joint = &results.assembly.as_ref().unwrap().joints[0];
+    let rows = report_rows(&report(&doc, &results), "Moment X");
+    for (cell, values) in [(&rows[0][2], joint.force), (&rows[0][3], joint.moment)] {
+        let largest = values.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let expected: Vec<String> = (values.iter())
+            .map(|&v| {
+                let v = if v.abs() <= 1e-7 * largest { 0.0 } else { v };
+                simplesim_report::text::number(v)
+            })
+            .collect();
+        assert_eq!(cell, &expected.join(", "), "{values:?}");
+    }
+}

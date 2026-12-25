@@ -29,6 +29,7 @@ use simplesim_core::stress::FosCriterion;
 use simplesim_core::{Dimension, FineModelId, Project, StudyId};
 
 use crate::results::plots::{self, Plot, PlotData};
+use crate::results::thin_draw::{SideShown, has_sides};
 use crate::results::{ResultsStore, Shape, Spin};
 use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, StandardView, ViewState};
 
@@ -167,6 +168,8 @@ pub struct PaneSettings {
     pub style: DisplayStyle,
     /// Section view (not used on flat 2D panes, which a cut would hide).
     pub section: Option<SectionPlane>,
+    /// Which side of the sheets every pane shows (as the single view).
+    pub side: SideShown,
 }
 
 impl Default for PaneSettings {
@@ -182,6 +185,7 @@ impl Default for PaneSettings {
             animate: None,
             style: DisplayStyle::default(),
             section: None,
+            side: SideShown::default(),
         }
     }
 }
@@ -193,6 +197,13 @@ struct BuiltKey {
     plot: Plot,
     criterion: FosCriterion,
     shape: Shape,
+    /// The side of the sheets drawn; always the highest of both where no sheet has one.
+    side: SideShown,
+}
+
+/// Whether the results have sheets.
+fn has_sheets(results: &RunResults) -> bool {
+    results.thin.as_ref().is_some_and(|t| !t.shells.is_empty())
 }
 
 /// One study's pane.
@@ -313,6 +324,8 @@ pub struct CompareState {
     design: Option<Vec<DesignRun>>,
     /// The two panes are those of a fine model (`enter_fine`).
     fine: Option<FinePair>,
+    /// The side of the sheets the panes were last built with.
+    side: SideShown,
 }
 
 impl Default for CompareState {
@@ -331,6 +344,7 @@ impl Default for CompareState {
             probe: None,
             design: None,
             fine: None,
+            side: SideShown::default(),
         }
     }
 }
@@ -349,6 +363,19 @@ impl CompareState {
     /// The plot every pane shows.
     pub fn plot(&self) -> Plot {
         self.plot
+    }
+
+    /// The title of the one colour bar: with sheets in a pane it says which side is shown,
+    /// in the words of the Results tab.
+    pub fn legend_title(&self, criterion: FosCriterion) -> String {
+        let results = || self.panes.iter().filter_map(|p| p.results.as_deref());
+        crate::results::side_title(
+            plots::legend_title(self.plot, criterion),
+            self.plot,
+            self.side,
+            results().any(has_sheets),
+            results().any(|r| !r.mesh.tets.is_empty()),
+        )
     }
 
     /// The probe, if one is placed.
@@ -542,6 +569,7 @@ impl CompareState {
             };
             self.panes.push(pane);
         }
+        self.side = settings.side;
         let plot = self.plot;
         let design = self.design.clone();
         let area = self.fine.as_ref().map(|f| f.area);
@@ -565,6 +593,11 @@ impl CompareState {
                     plot,
                     criterion: settings.criterion,
                     shape,
+                    side: if has_sheets(r) && has_sides(plot) {
+                        settings.side
+                    } else {
+                        SideShown::default()
+                    },
                 }
             });
             if key == pane.key {
@@ -590,7 +623,7 @@ impl CompareState {
                         k.criterion,
                         settings.color_map,
                         None,
-                        Default::default(),
+                        k.side,
                         &crate::results::thin_draw::Shown::all(),
                     )
                 });
@@ -882,12 +915,10 @@ impl CompareState {
             // axis from the point; the point itself is where this pane reads.
             return Some((probe.point, text));
         }
-        let p = *results.mesh.nodes.get(*node)?;
-        let scale = pane.view.drawn_scale();
-        let d = scale
-            .and_then(|s| results.displacement.get(*node).map(|u| u.map(|c| c * s)))
-            .unwrap_or([0.0; 3]);
-        Some(([p[0] + d[0], p[1] + d[1], p[2] + d[2]], text))
+        // Where the pane draws the node it read: for shells and beams that node is one of
+        // the drawing, not of the mesh.
+        let at = pane.drawn_position(*node, pane.view.drawn_scale())?;
+        Some((at, text))
     }
 }
 

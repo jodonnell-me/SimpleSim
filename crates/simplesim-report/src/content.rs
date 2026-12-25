@@ -6,6 +6,7 @@ use std::sync::Arc;
 use simplesim_core::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, FixtureField, LoadField, RowState,
 };
+use simplesim_core::noise;
 use simplesim_core::report::{ComponentQuantity, ReportPlot};
 use simplesim_core::result_components::{component_label, component_values};
 use simplesim_core::run::RunResults;
@@ -137,7 +138,22 @@ pub fn plot_stats(
     let su = units.unit_label(Quantity::Stress);
     let lu = units.unit_label(Quantity::Length);
     let name = plot_title(project, plot);
-    let with_unit = |values: Vec<f64>, unit: &str| -> Result<PlotStat, String> {
+    // With shells and beams, what is only rounding reads 0 as on the screens. A stress of a
+    // beam has its own limit there. The factor of safety does not come this way.
+    let beams = noise::beam_nodes(results);
+    let stress_plot = match plot {
+        ReportPlot::Displacement | ReportPlot::EquivalentStrain => false,
+        ReportPlot::Component { component } => component.quantity == ComponentQuantity::Stress,
+        _ => true,
+    };
+    let with_unit = |mut values: Vec<f64>, unit: &str| -> Result<PlotStat, String> {
+        // The error estimate has a value per element, which the screens show as it is.
+        if results.thin.is_some() && *plot != ReportPlot::ErrorEstimate {
+            noise::drop_noise(&mut values);
+            if stress_plot {
+                noise::drop_beam_noise(&mut values, &beams);
+            }
+        }
         let (lo, hi) = range(values.into_iter()).ok_or("There are no values to show.")?;
         let fmt = number;
         Ok(PlotStat {
@@ -253,9 +269,9 @@ fn mark_unreliable(results: &RunResults, plot: &ReportPlot, stat: &mut PlotStat)
 
 /// A force whose components are rounding noise next to the largest one (below a billionth
 /// of it) shows as 0, so "3.474e-11 N" does not appear beside "5000 N".
-fn tidy(v: [f64; 3]) -> [f64; 3] {
-    let scale = v.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
-    v.map(|c| if c.abs() <= 1e-9 * scale { 0.0 } else { c })
+fn tidy(mut v: [f64; 3]) -> [f64; 3] {
+    noise::drop_noise(&mut v);
+    v
 }
 
 /// What a fixture or load acts on. With several parts (`name_part`) the part of the faces

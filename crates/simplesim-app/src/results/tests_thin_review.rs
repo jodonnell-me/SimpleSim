@@ -600,7 +600,18 @@ fn a_kept_point_at_a_step_keeps_its_side() {
         let (probe, at, row) = click_and_keep(&mut panel, &view, node);
         let reading = row.reading.unwrap();
         assert_eq!(panel.value_text(reading.value.unwrap()), probe, "{at:?}");
-        same(row.point, at);
+        // The second bar (index 1) is drawn 0.05 % thinner round its line (y = 20, z = 6);
+        // the point is kept at its true place.
+        let drawn_as = match drawn.on[node] {
+            DrawnOn::Beam(_, BeamId(2), _) => 1.0 - 5e-4,
+            _ => 1.0,
+        };
+        let true_place = [
+            at[0],
+            20.0 + (at[1] - 20.0) / drawn_as,
+            6.0 + (at[2] - 6.0) / drawn_as,
+        ];
+        same(row.point, true_place);
     }
     assert!(at_steps > 0);
 }
@@ -915,6 +926,42 @@ fn compare_shows_the_chosen_side_of_the_sheets_and_says_which() {
         highest.push(pane.max);
     }
     assert!(highest[0] < highest[2], "{highest:?}");
+}
+
+/// A kept point on a beam that is drawn a hair thinner is stored and printed at its true
+/// place, not at that of the drawing.
+#[test]
+fn a_kept_point_on_a_thinned_beam_is_at_the_true_place() {
+    let (doc, _) = row(
+        &[0.0, 350.0, 700.0, 1050.0, 1400.0, 1750.0],
+        false,
+        &[(1, FixtureKind::Fixed)],
+        (6, [0.0, 0.0, -100.0]),
+    );
+    let results = solve(&doc);
+    let (mut panel, view) = shown(&doc, results, false);
+    let drawn = panel.thin_drawn().unwrap();
+    for beam in [2, 5] {
+        let node = (0..drawn.on.len())
+            .find(
+                |&i| matches!(drawn.on[i], DrawnOn::Beam(_, b, x) if b == BeamId(beam) && x == 0.0),
+            )
+            .unwrap();
+        let (probe, at, row) = click_and_keep(&mut panel, &view, node);
+        // The drawing is thinner than the beam.
+        assert!(at[2].abs() < 20.0 - 1e-3, "{at:?}");
+        assert!((row.point[1].abs() - 10.0).abs() < 1e-9, "{:?}", row.point);
+        assert!((row.point[2].abs() - 20.0).abs() < 1e-9, "{:?}", row.point);
+        let reading = row.reading.as_ref().unwrap();
+        assert!(reading.inside);
+        assert_eq!(panel.value_text(reading.value.unwrap()), probe);
+        let csv = super::picked::csv(
+            std::slice::from_ref(&row),
+            Plot::VonMises,
+            simplesim_core::DisplayUnits::MmNMpa,
+        );
+        assert!(csv.contains("2e1,"), "{csv}");
+    }
 }
 
 /// The rows of the report's table that has a column whose title starts with `title`.

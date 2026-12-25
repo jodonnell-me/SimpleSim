@@ -188,8 +188,7 @@ impl ResultsPanel {
             return;
         };
         let offset = self.placing.offset(of);
-        let place =
-            (drawn.view.mesh.nodes.get(node)).map(|p| std::array::from_fn(|k| p[k] - offset[k]));
+        let place = (drawn.true_place(node)).map(|p| std::array::from_fn(|k| p[k] - offset[k]));
         if let (Some(place), Some(results)) = (place, self.results.as_deref()) {
             self.probe_on = picked_thin::anchor(results, &drawn, node, place);
             self.probe_place = place;

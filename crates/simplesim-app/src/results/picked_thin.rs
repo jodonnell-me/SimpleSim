@@ -107,8 +107,8 @@ pub fn anchor(results: &RunResults, drawn: &Drawn, node: usize, place: Point) ->
                     // A corner of the same place and point of the section was drawn before.
                     after: (drawn.on.iter().take(node).enumerate()).any(|(i, on)| {
                         *on == DrawnOn::Beam(frame, beam, at)
-                            && (drawn.view.mesh.nodes.get(i))
-                                .and_then(|p| in_section(results, frame, beam, at, *p))
+                            && (drawn.true_place(i))
+                                .and_then(|p| in_section(results, frame, beam, at, p))
                                 .is_some_and(|[y, z]| {
                                     (y - section[0]).hypot(z - section[1]) <= 1e-9
                                 })
@@ -167,9 +167,8 @@ fn mix(corners: &[(usize, f64)], drawn: &Drawn, inside: bool) -> Found {
             .sum::<f64>()
     };
     let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
-    let places = &drawn.view.mesh.nodes;
     Found {
-        point: std::array::from_fn(|k| sum(&|i| places.get(i).map_or(f64::NAN, |p| p[k]))),
+        point: std::array::from_fn(|k| sum(&|i| drawn.true_place(i).map_or(f64::NAN, |p| p[k]))),
         value: sum(&|i| at(&drawn.data.values, i)),
         displacement: sum(&|i| at(&drawn.moved, i)),
         inside,
@@ -267,7 +266,7 @@ fn beam(
         if (f, b) != (frame, id) {
             continue;
         }
-        let [y, z] = in_section(results, f, b, x, *drawn.view.mesh.nodes.get(i)?)?;
+        let [y, z] = in_section(results, f, b, x, drawn.true_place(i)?)?;
         size = size.max(y.hypot(z));
         let far = (y - section[0]).hypot(z - section[1]);
         match places.last_mut() {

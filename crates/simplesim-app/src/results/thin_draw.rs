@@ -158,6 +158,17 @@ pub struct Drawn {
     /// The size of the movement (mm) that each drawn node shows: that of the middle of the
     /// sheet or of the beam's line.
     pub moved: Arc<Vec<f64>>,
+    /// What each drawn node's place lacks to be the true one (mm): beams that neighbour each
+    /// other are drawn a hair thinner. Zero for everything else.
+    pub unslim: Arc<Vec<Point>>,
+}
+
+impl Drawn {
+    /// The true place of a drawn node (mm): the one to keep and to print.
+    pub fn true_place(&self, node: usize) -> Option<Point> {
+        let p = *self.view.mesh.nodes.get(node)?;
+        Some(add(p, self.unslim.get(node).copied().unwrap_or([0.0; 3])))
+    }
 }
 
 /// Which parts are drawn and how far they are moved (the hidden parts and exploded view).
@@ -214,6 +225,8 @@ struct Corner {
     node: usize,
     on: DrawnOn,
     place: Point,
+    /// See [`Drawn::unslim`].
+    unslim: Point,
     /// How it moves, for the deformed shape.
     moves: Point,
     /// The movement of the middle or line there: the displacement that is shown.
@@ -312,6 +325,7 @@ fn sheet(
             node,
             on: DrawnOn::Sheet(shell.part, value.face),
             place,
+            unslim: [0.0; 3],
             moves: add(u, cross(turn, scale(value.normal, z))),
             value_u: u,
             main,
@@ -562,7 +576,8 @@ fn frame(
             let line = beam.position(station.at);
             let (u, turn) = line_movement(results, thin, beam, station.at);
             for (k, p) in section.loops.iter().flatten().enumerate() {
-                let r = scale(add(scale(y, p.at[0]), scale(z, p.at[1])), slim);
+                let full = add(scale(y, p.at[0]), scale(z, p.at[1]));
+                let r = scale(full, slim);
                 let (along, shear) = if Some(i) == peak_station && Some(k) == peak_point {
                     (peak.along, peak.shear)
                 } else {
@@ -572,6 +587,7 @@ fn frame(
                     node,
                     on: DrawnOn::Beam(f.frame, beam.beam, station.at),
                     place: add(line, r),
+                    unslim: scale(full, 1.0 - slim),
                     moves: add(u, cross(turn, r)),
                     value_u: u,
                     main: State {
@@ -836,6 +852,8 @@ pub fn draw(
     let mut moved: Vec<f64> = results.displacement.iter().map(size).collect();
     moved.resize(first, 0.0);
     moved.extend(build.corners.iter().map(|c| size(&c.value_u)));
+    let mut unslim = vec![[0.0; 3]; first];
+    unslim.extend(build.corners.iter().map(|c| c.unslim));
     Some(Drawn {
         view: ResultsView {
             mesh: drawn,
@@ -857,5 +875,6 @@ pub fn draw(
         units: materials.units,
         sheet_tris: Arc::new(build.sheet_tris),
         moved: Arc::new(moved),
+        unslim: Arc::new(unslim),
     })
 }

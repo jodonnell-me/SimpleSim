@@ -94,7 +94,7 @@ pub(super) fn list(
                 place: place(results, on, drawn.units),
                 spot: HotSpot {
                     node,
-                    point: nodes[node],
+                    point: drawn.true_place(node).unwrap_or(nodes[node]),
                     value: values[node],
                     part: None,
                     face: None,

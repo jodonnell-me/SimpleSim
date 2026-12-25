@@ -37,7 +37,7 @@ pub enum RunError {
     #[error("Pick a material for the part.")]
     NoMaterial,
     /// A frame of beams has no material.
-    #[error("Pick a material for the frame of beams.")]
+    #[error("Pick a material for the beams.")]
     NoFrameMaterial,
     /// No (unsuppressed) fixtures.
     #[error("There is no fixture. Add a fixture to hold the part in place.")]
@@ -218,7 +218,7 @@ pub(crate) fn run_once(
         run_with(project, study, control, |settings| {
             let mesh = if thin {
                 let mut job = StudyToMesh::of(project, study)
-                    .ok_or_else(|| "A part or frame of the study does not exist.".to_string())?;
+                    .ok_or_else(|| "A part or the beams of the study do not exist.".to_string())?;
                 job.beam_elements = crate::thin::beam_elements(project, s);
                 job.held = crate::thin::held_sheets(project, s);
                 mesher.mesh_study(&job, settings, sizes, control)?

@@ -1172,6 +1172,10 @@ section wins.
   and Ctrl+Y take its last step back and forward, and another editor, New, Open or closing
   the window first ask "Keep the beams you are drawing?" (OK / Discard / Stay). Cancel does
   not ask. In a project without a study, OK makes one in the same undo step.
+- New beams go into the study that is shown when OK is clicked, and the editor says which
+  ("OK adds these beams to study 'x'", or that OK makes Study 1). Boxes of an open shell,
+  cross-section or beams editor are rewritten when the units change. An editor panel ends
+  above the Studies area and the status bar and scrolls.
 - A box that holds no number ("1,5", "abc") says so and places or turns nothing. OK and
   Cancel of the Beams editor stay in sight; the list of points and lines scrolls by itself.
 - **Deleting beams** (menu of the beams, also of the grey rows "(not in this study)") takes

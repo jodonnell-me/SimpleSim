@@ -434,7 +434,7 @@ fn a_lid_that_goes_on_beyond_its_wall() {
         (false, true, [6.0, 6.0]),
     ] {
         let mut last: Option<f64> = None;
-        for lid in [100.0, 102.0, 105.0, 106.0, 112.0] {
+        for lid in [100.0, 102.0, 105.0, 106.0, 109.0, 112.0] {
             let pot = Pot {
                 round,
                 draft,
@@ -446,7 +446,7 @@ fn a_lid_that_goes_on_beyond_its_wall() {
             let got = pot.run();
             assert!(got.touch.is_empty(), "{:?}", got.touch);
             // With two parts the sides of the elements of the lid do not lie on the line of the wall, where it bends
-            // sharply. Draft elements show that more: 2.3 % with 6 mm, 1.5 % with 3 mm.
+            // sharply. Draft elements show that more: 2.3 % with 6 mm.
             let percent = if draft { 3.0 } else { 2.0 };
             near("movement", got.end, want.end, percent);
             near("stress", got.stress, want.stress, percent);

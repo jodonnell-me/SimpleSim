@@ -696,19 +696,44 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Forces along a beam that lies along a joint* (`joints::the_forces_along_a_stiffener`). The joint acts on the nodes of
    the beam, so between two nodes the pull and shear stay and the bending moment is a straight line, and at each node they go
    in a step. The results have the values on both sides. The steps add up to the force of the joint (1e-6), and at a free
-   end the forces are zero. The plate with the flat bar above (600 long, 100 N at its end), against the theory of
-   composite sections, in % of the highest value:
+   end the forces are zero. The error at a node is half a step, so a graph has teeth, and the theory runs through their middle.
+   **Such a beam has 96 elements**, all others 12 as before. The plate with the flat bar above (600 long, 100 N at its
+   end) against the theory of composite sections, in % of the highest value, away from the ends (sheet with elements of
+   20 mm, six nodes; three nodes):
 
-   | The bar drawn as | Length of its elements | At a node, each side: pull, moment | In the middle of an element: pull, moment |
+   | Elements of the bar | At a node: pull, moment | Pull at the fixture (theory 2 317 N) | Movement (mm) |
    |---|---|---|---|
-   | 1 beam | 50 mm | 4.8, 9.6 | 0.7, 1.0 |
-   | 2 beams | 25 mm | 2.5, 4.8 | 0.7, 1.0 |
-   | 4 beams | 12.5 mm | 1.3, 2.7 | 0.7, 1.0 |
+   | 12 (before) | 4.3, 9.6; 4.3, 9.7 | 2 241; 2 231 | 0.8093; 0.8087 |
+   | 24 | 2.1, 4.6; 2.2, 4.9 | 2 270; 2 290 | 0.8053; 0.8052 |
+   | 48 | 1.1, 2.3; 1.5, 3.6 | 2 288; 2 315 | 0.8045; 0.8053 |
+   | **96** | **0.6, 1.4; 1.0, 2.8** | **2 301; 2 319** | **0.8045; 0.8051** |
+   | 192 | 0.3, 0.6; 0.5, 1.0 | 2 303; 2 319 | 0.8043; 0.8043 |
 
-   So a graph has teeth, half a step high to each side, and the theory runs through the middle of the elements. The error at
-   the nodes halves with the length of the elements of the beam. A drawn beam always has up to 12 of them, whatever
-   the mesh settings are: only more beams in one line make them shorter. The highest pull (at the fixture) reads 2 242 N for
-   2 317 N with one beam and 2 275 N with two and four: near the fixture the joint itself is less exact.
+   At the fixture itself the bending moment is up to 2 % above the theory with 96 elements (2.6 % with three nodes and
+   40 mm). On six of the twelve meshes of the test every node is within 1.5 % for the moment; the worst is 3.1 %, with
+   three nodes.
+
+   *Beam elements that are shorter than those of the sheet.* The joint had one hat for every node of the beam. Where these are
+   nearer to each other than the nodes of the sheet (half an element with six nodes, a whole one with three), that
+   asks the sheet for a shape that it does not have, and the joint pulled and pushed from node to node. A bar drawn as four beams had
+   that before too:
+
+   | The bar as 4 beams of 12 elements, plate with | Pull at the fixture | Highest moment (theory 18 868) | Highest stress of the bar |
+   |---|---|---|---|
+   | three nodes, 40 mm: before | 115 N | 57 245 | 215 MPa |
+   | now | 2 320 N | 19 592 | 34.5 MPa |
+   | six nodes, 40 mm: before | 2 343 N | 19 253 | 34.1 MPa |
+   | now | 2 312 N | 19 240 | 34.1 MPa |
+
+   Now a hat is at least 1.5 distances between the nodes of the sheet long, counted with the elements at each place, over several elements of the beam
+   if need be. Where the elements of the beam are longer than that nothing changed. With 2 distances the
+   moment is up to 3.5 % off instead of 2.8. Bars of 100 mm on elements of 40 mm, beyond the edge of the sheet, on a
+   curved sheet and over elements of 2 to 40 mm (`joints::a_bar_along_other_sheets`): drawn as one beam or as four they move
+   the same within 0.2 % and have the same pull within 1 %, the same moment within 3 %.
+
+   *Cost:* a plate of 600 × 2000 mm with 50 bars along it, automatic mesh, highest use of memory of the whole run, one
+   thread: 12 elements a bar 0.8 s and 104 MB (1 547 nodes), 48 1.6 s and 172 MB, 96 2.4 s and 297 MB (5 747 nodes). All
+   beams of a study together get at most about 24 000 elements, so above 250 such beams each has fewer.
 
    *Memory.* No condition of a joint joins more than about 150 nodes, with elements on one side 15 to 20
    times as fine as on the other (edges, faces, a beam, a solid) and with bar Ø 80 on elements of 2.5 mm:

@@ -28,7 +28,7 @@
 //!
 //! # Which area
 //! That of the real side that is pushed, with the thickness of the sheet (owner decision 2026-12-24), for a
-//! pressure and for the normal part of a force per area: see [`super::sides`]. A force in N stays what was
+//! pressure and in part for a force per area with a direction: see [`super::sides`]. A force in N stays what was
 //! typed. [`Thin::pushed_sides`] tells the user when the area differs from the drawn one by more than 1 %.
 //!
 //! # A support on the same face
@@ -57,6 +57,8 @@ pub(super) struct Push {
     pub at: Across,
     /// For a force per area on a bent sheet: how much of it acts on the drawn and on the real side.
     pub areas: Areas,
+    /// That force has a direction of its own.
+    pub directed: bool,
 }
 
 /// What a support on a face does with a push on the same face.
@@ -72,8 +74,8 @@ pub(super) enum Takes {
 
 impl Thin<'_> {
     /// The push on element `e` of a load with this force per area. `real`: it acts on the real side, not on the
-    /// drawn surface.
-    pub(super) fn push(&self, e: usize, areas: Areas, real: bool, force: Traction) -> Push {
+    /// drawn surface, and whether it has a direction of its own.
+    pub(super) fn push(&self, e: usize, areas: Areas, real: Option<bool>, force: Traction) -> Push {
         let shells = &self.mesh.shells;
         let along = |x: Point, n: Point| force(x, n).map(|t| dot(t, n));
         let centre = self.middle_of_corners(e);
@@ -90,7 +92,7 @@ impl Thin<'_> {
                 .filter(|v| v.is_finite())
                 .or_else(|| along(centre, normal).ok().filter(|v| v.is_finite()))
                 .unwrap_or(0.0);
-            if real {
+            if real.is_some() {
                 let there = self.to_pushed_side(e, x, normal, value);
                 value = on_real_side(value, along(there, normal));
             }
@@ -104,6 +106,7 @@ impl Thin<'_> {
             element: e,
             at,
             areas,
+            directed: real == Some(true),
         }
     }
 

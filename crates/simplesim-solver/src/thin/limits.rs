@@ -495,6 +495,7 @@ impl Thin<'_> {
             }
             out.extend(own.into_iter().map(|x| x.0));
             pushed_sides.extend(self.pushed_sides(s));
+            details.extend(self.covered(s));
             let coarse = self.coarse_edges(s, sheets, &at_joints);
             coarse_edges |= coarse.is_some();
             details.extend(coarse.map(|(is, wanted)| {

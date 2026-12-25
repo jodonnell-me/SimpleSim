@@ -123,6 +123,9 @@ pub(crate) struct Thin<'a> {
     side_by_side: Vec<String>,
     /// How the loads push on the sides of the shell elements.
     pushes: Vec<push::Push>,
+    /// Edges of sheets that joints hold to edges of others, and those that stand on others.
+    meets: Vec<sides::Meet>,
+    stands: Vec<sides::Stand>,
     /// The real sides of the sheets, once a pressure needs them.
     sides: OnceLock<sides::Sides>,
     /// The fixtures on faces: their elements, and what they do with a push there.
@@ -201,6 +204,8 @@ impl<'a> Thin<'a> {
             below: Vec::new(),
             side_by_side: Vec::new(),
             pushes: Vec::new(),
+            meets: Vec::new(),
+            stands: Vec::new(),
             sides: OnceLock::new(),
             face_supports: Vec::new(),
         };

@@ -897,10 +897,10 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`). The strain at a
     node of a sheet is that of its whole stress by Hooke's law, so it includes the stress of the pressure.
   - *The force of a pressure on a sheet* is the pressure times the area of the real side that it pushes on, with the
-    thickness (owner decision 2026-12-24; solver, `thin/sides.rs`), and so is that of the normal part of a force
-    per area; its part along the sheet acts on the drawn surface. `pushed_sides[]`: for each part where that
-    area differs from the drawn one by more than 1 %, by how much, and a note; not for Simple mode. An equation
-    counts with its value on that side.
+    thickness (owner decision 2026-12-24; solver, `thin/sides.rs`). A force per area with a direction d is that on
+    the drawn surface times 1 + (real area/drawn area − 1) |n·d|, along d. `pushed_sides[]`: for each part where the
+    load differs from that on the drawn area by more than 1 %, by how much, and a note; not for Simple mode. An
+    equation counts with its value on that side.
   - `frames[]`: for each beam the forces and moments at its stations, their
     extremes with the place, and the highest stress with its place. Where a joint along the beam acts on a node
     there are two stations at one place, the forces before and after it; at an end they are what a fixture or load puts

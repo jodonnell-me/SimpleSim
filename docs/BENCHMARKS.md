@@ -960,10 +960,30 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    before to the last bit. A note tells by how much the area differs when that is more than 1 %; Simple mode does
    not have it.
 
-   *A force per area with a direction.* The part square to the sheet acts on the pushed side, the part along the
-   sheet on the drawn surface. On an open curved piece the sum is then not quite along the direction that was typed: on
-   a quarter of a tube of radius 60 and thickness 8, drawn at the middle, 2 % of it is across, and 4 %
-   if drawn at the other side.
+   *A force per area with a direction* d is that on the drawn surface times f = 1 + (real area/drawn area − 1) |n·d|,
+   with the normal n: square to the sheet the rule for a pressure, along the sheet the drawn surface. The share |n·d|
+   acts at the real side, the rest at the drawn surface. (Chosen here; not from a book.) Tested: a quarter of a
+   tube with d along X, drawn at each surface, against the integral (force and moment within 0.1 %, below 1e-10 across
+   it); any direction on a cone and a box (below 1e-12 across it); square to the floor of a box the same as a pressure
+   (1e-8 in movement); no jump where d turns through the direction along a wall.
+
+   *Steps and draft elements.* A tube of two thicknesses, drawn at the middle: the pressure pushes on the ring of the
+   step, π (r₁² − r₂²) (0.0002 % off, limit 0.2 %), and with lids the whole is in balance. Elements with three nodes:
+   a quarter of a tube, a drum and a box, exact to round-off.
+
+   *Two parts with a joint.* A dome or a tube of radius 100 (middle) with a flat lid as another part, pressure
+   inside, the lid with smaller elements than the wall (`real_side::two_parts_with_a_joint`). "Before": without the
+   rule for joints, with meshes that match.
+
+   | Thickness | Force left over or too much, before | now | Stress along the wall of the tube against p a²/(b² − a²), before | now |
+   |---|---|---|---|---|
+   | 10 | 10.8 % of p π a² | below 0.0001 % | +10.9 % | +0.1 % |
+   | 5 | 5.2 % | below 0.0001 % | +5.2 % | +0.1 % |
+
+   That is for sheets joined edge to edge. Where an edge stands on the face of another sheet, a pressure on
+   that face counts below the edge too, as nothing divides the face there. With a lid 5 % wider than the tube, 5 mm
+   thick and loaded all over, the load is 16 % too high: 5 % below the wall and 11 % outside it. A note tells
+   how much is below the edge when it is more than 1 %.
 
    *Theories for thin sheets* put the pressure on the middle surface. Tests against them
    (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the

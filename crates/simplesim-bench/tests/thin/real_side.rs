@@ -59,6 +59,16 @@ impl Skin {
     }
 }
 
+fn unit3(a: Point) -> Point {
+    a.map(|c| c / norm(a))
+}
+
+fn pressure(p: f64) -> LoadKind {
+    LoadKind::Pressure {
+        value: Magnitude::Value(p),
+    }
+}
+
 /// The moment of the loads about the origin.
 fn moment(r: &RunResults) -> Point {
     let m = r.checks.moment_balance.unwrap();
@@ -484,9 +494,25 @@ BooleanFragments{ Surface{1:3}; Delete; }{}";
     }
 }
 
-/// A force per area with a direction: the part along the normal acts on the pushed side, the part along the
-/// sheet on the drawn one. On a quarter of a tube from 0 to 90° with p along X, ∫ cos² = π/4 and
-/// ∫ cos sin = 1/2. A force in N stays what was typed.
+/// A force per area along the unit vector `d`.
+fn along(p: f64, d: Point) -> LoadKind {
+    LoadKind::ForcePerArea {
+        value: Magnitude::Value(p),
+        direction: AreaDirection::Vector {
+            direction: vec3(d),
+            system: None,
+        },
+    }
+}
+
+/// A force per area with a direction grows by f = 1 + (real area/drawn area − 1) |n·d| and keeps its
+/// direction. On a quarter of a tube from 0 to 90° with d along X and |n·d| = cos φ, drawn at r and pushed at s,
+///
+/// ```text
+///   F = p l (r π/2 + (s − r)) ,      M_y = F l/2 ,   M_z = −p l (r²/2 + s²/2)
+/// ```
+///
+/// as the share cos φ acts at s and the rest at r. A force in N stays what was typed.
 #[test]
 fn forces_with_a_direction() {
     if !gmsh() {
@@ -495,46 +521,299 @@ fn forces_with_a_direction() {
     let (r, l, t, p) = (60.0, 90.0, 8.0, 2.0);
     let pi = std::f64::consts::PI;
     for drawn in [-1.0, 0.0, 1.0] {
+        let own = r + drawn * t / 2.0;
+        let script = format!(
+            "Circle(1) = {{0,0,0, {own}, 0, Pi/2}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}"
+        );
+        let s = skin(&script, t, drawn, 15.0, |x| [x[0], x[1], 0.0]);
+        let all = s.m.faces(s.part, |_| true);
         for way in [-1.0, 1.0] {
-            let own = r + drawn * t / 2.0;
-            let script = format!(
-                "Circle(1) = {{0,0,0, {own}, 0, Pi/2}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}"
-            );
-            let s = skin(&script, t, drawn, 15.0, |x| [x[0], x[1], 0.0]);
-            let all = s.m.faces(s.part, |_| true);
-            let kind = LoadKind::ForcePerArea {
-                value: Magnitude::Value(p),
-                direction: AreaDirection::Vector {
-                    direction: Vec3::new(way, 0.0, 0.0),
-                    system: None,
-                },
-            };
-            let load = s.m.load(all.clone(), kind);
+            let load = s.m.load(all.clone(), along(p, [way, 0.0, 0.0]));
             let run = s.m.run();
             // Outwards it pushes on the inside.
-            let more = r - way * t / 2.0 - own;
-            let want = [own * pi / 2.0 + more * pi / 4.0, more / 2.0, 0.0].map(|v| way * p * l * v);
-            let e = 100.0 * norm(sub(run.applied_total, want)) / norm(want);
-            println!(
-                "drawn {drawn}, way {way}: {e:.3} %, across {:.2} %",
-                100.0 * want[1] / want[0]
-            );
-            assert!(e < 0.1);
+            let side = r - way * t / 2.0;
+            let f = way * p * l * (own * pi / 2.0 + side - own);
+            let turn = -way * p * l * (own * own + side * side) / 2.0;
+            let [fx, fy, fz] = run.applied_total;
+            let m = moment(&run);
+            println!("drawn {drawn}, way {way}: {fx} {fy:.1e} {fz:.1e}, not {f}; {m:?}");
+            assert!((fx / f - 1.0).abs() < 1e-3 && fy.hypot(fz) < 1e-10 * f.abs());
+            assert!(norm(sub(m, [0.0, f * l / 2.0, turn])) < 1e-3 * turn.abs());
+            // The note has how much more the load is than on the drawn surface.
+            let share = f / (way * p * l * own * pi / 2.0) - 1.0;
+            let notes = &thin(&run).pushed_sides;
+            if side == own {
+                assert_eq!(*notes, []);
+            } else {
+                assert!(notes.len() == 1 && (notes[0].share - share).abs() < 1e-4);
+                assert!(
+                    notes[0]
+                        .text
+                        .contains("where a force per area pushes on the sheet")
+                );
+                println!("{}", notes[0].text);
+            }
             s.m.ok(Command::Delete { id: load.0 });
-            let direction = ForceDirection::Normal { magnitude: 500.0 };
-            let distribution = ForceDistribution::Total;
-            s.m.load(
-                all.clone(),
-                LoadKind::Force {
-                    direction,
-                    distribution,
-                },
+        }
+        let direction = ForceDirection::Normal { magnitude: 500.0 };
+        let distribution = ForceDistribution::Total;
+        s.m.load(
+            all.clone(),
+            LoadKind::Force {
+                direction,
+                distribution,
+            },
+        );
+        s.m.force(all, [3.0, 4.0, 5.0]);
+        let f = s.m.run().applied_total;
+        // The normal part: 500 N over the drawn area, whose ∫ n dA is (r l, r l, 0).
+        let n = -s.outwards * 500.0 / (pi / 2.0);
+        assert!(norm(sub(f, [n + 3.0, n + 4.0, 5.0])) < 0.5, "{f:?}");
+    }
+}
+
+/// On a cone and a box, with their folds, any direction is kept. On the floor of the box a force per area square to
+/// it is the same as a pressure. And nothing jumps when the direction turns through that along a wall.
+#[test]
+fn a_direction_is_kept() {
+    if !gmsh() {
+        return;
+    }
+    let cone = "Point(1) = {50,0,0};\nPoint(2) = {90,0,60};\nLine(1) = {1,2};
+Extrude { {0,0,1}, {0,0,0}, 2*Pi } { Curve{1}; }";
+    let block = "Box(1) = {0,0,0, 80,100,60};\nDelete { Volume{1}; }";
+    let d = unit3([0.3, -0.5, 0.8]);
+    for (what, script) in [("cone", cone), ("box", block)] {
+        let s = skin(script, 6.0, 0.0, 15.0, |_| [0.0; 3]);
+        s.m.load(s.m.faces(s.part, |_| true), along(2.0, d));
+        let f = s.m.run().applied_total;
+        let size = (0..3).map(|k| f[k] * d[k]).sum::<f64>();
+        let off = norm(sub(f, d.map(|c| size * c))) / size;
+        println!("{what}: {size}, across {off:.1e}");
+        assert!(size > 1e4 && off < 1e-12);
+    }
+    let floor = |kind: LoadKind| {
+        let s = skin(block, 6.0, 0.0, 15.0, |_| [0.0; 3]);
+        s.m.load(s.m.faces(s.part, |f| f.centroid.z < 1e-6), kind);
+        s.m.run()
+    };
+    // The outside is on top: a pressure above zero pushes on it, up here.
+    for (value, up) in [(2.0, 1.0), (-2.0, -1.0)] {
+        let (a, b) = (floor(pressure(value)), floor(along(2.0, [0.0, 0.0, up])));
+        let size = a.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max);
+        for (u, v) in a.displacement.iter().zip(&b.displacement) {
+            assert!(norm(sub(*u, *v)) < 1e-8 * size);
+        }
+        let highest = a.von_mises.iter().copied().fold(0.0, f64::max);
+        for (u, v) in a.von_mises.iter().zip(&b.von_mises) {
+            assert!((u - v).abs() < 1e-6 * highest, "{u} {v}");
+        }
+    }
+    // A wall across X; the direction turns from Y towards both sides.
+    let wall = |turn: f64| {
+        let s = skin(block, 6.0, 0.0, 15.0, |_| [0.0; 3]);
+        let on = s.m.faces(s.part, |f| f.centroid.x < 1e-6);
+        s.m.load(on, along(2.0, [turn.sin(), turn.cos(), 0.0]));
+        let r = s.m.run();
+        [r.applied_total, moment(&r)]
+    };
+    let [f, m] = wall(0.0);
+    near("along the wall", f[1], 2.0 * 100.0 * 60.0, 1e-6);
+    for turn in [-1e-5, 1e-5] {
+        let [g, n] = wall(turn);
+        assert!(norm(sub(f, g)) < 3e-5 * norm(f) && norm(sub(m, n)) < 3e-5 * norm(m));
+    }
+}
+
+/// The same loads on elements with three nodes: a quarter of a tube has its ends at the right places, and the
+/// sides of closed shapes are closed.
+#[test]
+fn draft_elements_on_the_real_side() {
+    if !gmsh() {
+        return;
+    }
+    let (r, l, t, p) = (60.0, 90.0, 8.0, 2.0);
+    let quarter =
+        format!("Circle(1) = {{0,0,0, {r}, 0, Pi/2}};\nExtrude {{0,0,{l}}} {{ Curve{{1}}; }}");
+    let drum = "Cylinder(1) = {0,0,0, 0,0,120, 50};\nDelete { Volume{1}; }";
+    let block = "Box(1) = {0,0,0, 80,100,60};\nDelete { Volume{1}; }";
+    for pushed in [-1.0, 1.0] {
+        let s = skin(&quarter, t, 0.0, 15.0, |x| [x[0], x[1], 0.0]);
+        s.m.mesh(|m| m.draft_shells = true);
+        s.push(p, pushed);
+        let run = s.m.run();
+        assert_eq!(run.mesh.element_name(), "Tri3");
+        let f = -p * pushed * (r + pushed * t / 2.0) * l;
+        let e = [0, 1].map(|k| run.applied_total[k] / f - 1.0);
+        println!("draft, pushed {pushed}: {e:?}");
+        assert!(e.iter().all(|e| e.abs() < 1e-3));
+        for script in [drum, block] {
+            let s = skin(script, t, 0.0, 20.0, |_| [0.0; 3]);
+            s.m.mesh(|m| m.draft_shells = true);
+            s.push(p, pushed);
+            let run = s.m.run();
+            let left = [norm(run.applied_total), norm(moment(&run)) / 100.0];
+            println!("draft, closed, pushed {pushed}: {left:?}");
+            assert!(left.iter().all(|f| *f < 1e-9 * p * 5e4));
+        }
+    }
+}
+
+/// A tube of two thicknesses in one smooth sheet, drawn at the middle. The step is a ring that the pressure pushes on
+/// along the tube: π (r₁² − r₂²) for the radii of the pushed side. With lids the whole stays in balance.
+#[test]
+fn a_step_in_the_thickness() {
+    if !gmsh() {
+        return;
+    }
+    let pi = std::f64::consts::PI;
+    let tube = "Circle(1) = {0,0,0, 50};\nExtrude {0,0,60} { Curve{1}; }
+Circle(20) = {0,0,60, 50};\nExtrude {0,0,60} { Curve{20}; }\nBooleanFragments{ Surface{:}; Delete; }{}";
+    let drum = "Cylinder(1) = {0,0,0, 0,0,60, 50};\nCylinder(2) = {0,0,60, 0,0,60, 50};
+BooleanFragments{ Volume{1:2}; Delete; }{}\nDelete { Volume{:}; }
+s() = Surface In BoundingBox {-60,-60,59, 60,60,61};\nDelete { Surface{s()}; }";
+    for (what, script) in [("tube", tube), ("drum", drum)] {
+        for pushed in [-1.0, 1.0] {
+            let out = |x: Point| {
+                if what == "tube" {
+                    [x[0], x[1], 0.0]
+                } else {
+                    [0.0; 3]
+                }
+            };
+            let s = skin(script, 6.0, 0.0, 12.0, out);
+            let upper = s.m.face_ids(s.part, |f| f.centroid.z > 61.0);
+            s.m.sheet(s.part, |f| {
+                if upper.contains(&f.face) {
+                    f.typed = Some(10.0);
+                }
+            });
+            s.push(2.0, pushed);
+            let r = s.m.run();
+            let [lower, upper] = [3.0, 5.0].map(|d: f64| 50.0 + pushed * d);
+            // Inside and outside the ring is the end of the thicker wall, which looks down: it is pushed up.
+            let step = 2.0 * pi * (lower * lower - upper * upper).abs();
+            let want = if what == "tube" { step } else { 0.0 };
+            let off = norm(sub(r.applied_total, [0.0, 0.0, want])) / step.abs();
+            println!(
+                "{what}, pushed {pushed}: {:?}, step {step}",
+                r.applied_total
             );
-            s.m.force(all, [3.0, 4.0, 5.0]);
-            let f = s.m.run().applied_total;
-            // The normal part: 500 N over the drawn area, whose ∫ n dA is (r l, r l, 0).
-            let n = -s.outwards * 500.0 / (pi / 2.0);
-            assert!(norm(sub(f, [n + 3.0, n + 4.0, 5.0])) < 0.5, "{f:?}");
+            assert!(off < 2e-3, "{off}");
+        }
+    }
+}
+
+/// A dome or a tube with a flat lid, as two parts with a joint, against both as one part: with pressure inside. Their
+/// real sides end at each other, though the meshes do not match (the lid has smaller elements). The dome is in balance
+/// without fixtures; the tube is held at its far end, and the wall carries p a² / (b² − a²) along it (statics), with a
+/// and b its radii. A lid that is wider than the tube has pressure below the wall and beside it: a note tells it.
+#[test]
+fn two_parts_with_a_joint() {
+    if !gmsh() {
+        return;
+    }
+    let (middle, l, p) = (100.0, 300.0, 1.0);
+    let dome = "Sphere(1) = {0,0,0, 100, 0, Pi/2, 2*Pi};\nDelete { Volume{1}; }";
+    let tube = "Cylinder(1) = {0,0,0, 0,0,300, 100};\nDelete { Volume{1}; }
+s() = Surface In BoundingBox {-110,-110,299, 110,110,301};\nDelete { Surface{s()}; }";
+    let no_lid =
+        "\ns() = Surface In BoundingBox {-110,-110,-1, 110,110,1};\nDelete { Surface{s()}; }";
+    let run = |script: &str, t: f64, lid: Option<f64>| {
+        let m = Model::new();
+        m.size(15.0);
+        m.mesh(|s| s.curvature = Some(32));
+        let mut parts = Vec::new();
+        match lid {
+            None => parts.push(m.surface("One", script, t)),
+            Some(r) => {
+                parts.push(m.surface("Wall", &format!("{script}{no_lid}"), t));
+                let disc = m.surface("Lid", &format!("Disk(1) = {{0,0,0, {r}}};"), t);
+                m.mesh(|s| {
+                    s.controls = vec![MeshControl {
+                        region: MeshRegion::Target {
+                            target: m.faces(disc, |_| true),
+                        },
+                        size: 11.0,
+                        growth: 1.3,
+                    }];
+                });
+                parts.push(disc);
+                assert_eq!(m.joints().len(), 1);
+            }
+        }
+        if script == dome {
+            m.ok(Command::SetSolverSettings {
+                study: m.study,
+                settings: SolverSettings {
+                    free_parts: FreeParts::InertiaRelief,
+                },
+            });
+        } else {
+            m.fix(m.edges(parts[0], |x| x[2] > l - 1.0), FixtureKind::Fixed);
+        }
+        // Which way the normals point is found from a run.
+        let trial = m.force(m.faces(parts[0], |_| true), [0.0, 0.0, 1.0]);
+        let first = m.try_run().unwrap();
+        m.ok(Command::Delete { id: trial.0 });
+        for part in &parts {
+            let sheet = thin(&first)
+                .shells
+                .iter()
+                .find(|s| s.part == *part)
+                .unwrap();
+            for id in m.face_ids(*part, |_| true) {
+                let of_face = |v: &&SheetValue| v.face == id;
+                let v = sheet.values.iter().find(of_face).unwrap();
+                let inwards = sub([0.0, 0.0, 20.0], first.mesh.nodes[v.node]);
+                let way = (0..3).map(|k| inwards[k] * v.normal[k]).sum::<f64>();
+                m.pressure(m.faces(*part, |f| f.id == id), p * way.signum());
+            }
+        }
+        m.try_run().unwrap()
+    };
+    // Along the wall halfway up, and von Mises in the middle of the lid.
+    let along = |r: &RunResults, t: f64| {
+        let values = thin(r).shells.iter().flat_map(|s| &s.values);
+        let on = values.filter(|v| (r.mesh.nodes[v.node][2] - l / 2.0).abs() < 15.0);
+        let all: Vec<f64> = on.map(|v| v.membrane[2] / t).collect();
+        all.iter().sum::<f64>() / all.len() as f64
+    };
+    let lid = |r: &RunResults| r.von_mises[nearest(r, [0.0; 3])];
+    for t in [10.0, 5.0] {
+        let (a, b) = (middle - t / 2.0, middle + t / 2.0);
+        let inner = std::f64::consts::PI * a * a * p;
+        let (one, two) = (run(dome, t, None), run(dome, t, Some(middle)));
+        let left = [&one, &two].map(|r| norm(r.applied_total) / inner);
+        println!(
+            "dome, t = {t}: {left:?}, stress {} {}",
+            lid(&two),
+            lid(&one)
+        );
+        assert!(left[0] < 1e-6 && left[1] < 1e-3);
+        near("dome: the lid", lid(&two), lid(&one), 1.0);
+        let one = run(tube, t, None);
+        let want = p * a * a / (b * b - a * a);
+        for r in [middle, 1.05 * middle] {
+            let two = run(tube, t, Some(r));
+            let note = (two.mesh.notes.iter()).find(|n| n.contains("also counts below the edge"));
+            println!(
+                "tube, t = {t}, lid {r}: {}, {note:?}",
+                two.applied_total[2] / inner
+            );
+            // At 5 mm the joint is on the face of the wide lid, not at its edge.
+            if t < 6.0 && r > middle {
+                assert!(note.unwrap().contains("Split the face"));
+                assert!(two.applied_total[2] / inner < -1.1);
+                continue;
+            }
+            assert_eq!(note, None);
+            near("tube: the load", two.applied_total[2], -inner, 0.1);
+            near("tube: along the wall", along(&two, t), want, 0.5);
+            // The wide lid is held at its edge, 5 mm outside the wall, so it is another plate: 6 % more stress.
+            if r == middle {
+                near("tube: the lid", lid(&two), lid(&one), 1.0);
+            }
         }
     }
 }

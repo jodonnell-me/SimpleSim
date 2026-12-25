@@ -98,6 +98,7 @@
 //!   rigid, and it is joined to the top of the sheet and not to its middle; docs/BENCHMARKS.md,
 //!   section 17, has the errors. The stress at the outline of a rigid thing grows with a finer mesh.
 
+use super::sides::{Meet, Stand};
 use super::{AXES, Thin};
 use crate::coupling::cross;
 use crate::loads::{tri_nodes, tri_shape};
@@ -1243,6 +1244,20 @@ impl Thin<'_> {
             units: project.display_units,
         };
         let mut tie = maker.make(&a, &b)?;
+        match (&a, &b) {
+            (Side::Edges(a), Side::Edges(b)) => self.meets.push(Meet {
+                edges: [a.clone(), b.clone()],
+                far,
+            }),
+            (Side::Edges(edges), Side::Sheets(on)) | (Side::Sheets(on), Side::Edges(edges)) => {
+                self.stands.push(Stand {
+                    edges: edges.clone(),
+                    on: on.clone(),
+                    joint: joint.name.clone(),
+                });
+            }
+            _ => {}
+        }
         for side in [&a, &b] {
             if let Side::Edges(list) = side {
                 tie.edges

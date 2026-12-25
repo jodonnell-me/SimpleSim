@@ -534,21 +534,25 @@ impl<'a> Thin<'a> {
             _ => tri_rule_degree4(),
         };
         let per_area = matches!(kind, FaceLoad::Pressure(_) | FaceLoad::Field { .. });
+        let way = match kind {
+            FaceLoad::Field { direction, .. } => *direction,
+            _ => None,
+        };
         for (e, side) in on {
             let shell = self.below_face(part, *e)?;
             let force = |x: Point, normal: Point| traction(kind, whole, x, normal);
             if per_area && !self.is_flat(*e) {
                 let areas = self
-                    .real_side_load(*e, &shell, *side, rule, &force, f)
+                    .real_side_load(*e, &shell, *side, rule, way, &force, f)
                     .map_err(field_loads::named(&load.name))?;
-                pushes.push(self.push(*e, areas, true, &force));
+                pushes.push(self.push(*e, areas, Some(way.is_some()), &force));
                 continue;
             }
             let own = shell
                 .side_load(*side, rule, force)
                 .map_err(field_loads::named(&load.name))?;
             self.put(f, &self.mesh.shells.nodes_of(*e), &own);
-            pushes.push(self.push(*e, Areas::default(), false, &force));
+            pushes.push(self.push(*e, Areas::default(), None, &force));
         }
         Ok(())
     }

@@ -1095,9 +1095,9 @@ section wins.
 - **Pressure on a curved sheet acts on the real surface** (owner decision 2026-12-24: "Pressure on a curved
   sheet should interact with the real surface"). The load is the pressure times the area of the side that
   it pushes on, the top or the bottom of the sheet with its thickness, wherever the surface is drawn. Where sheets
-  meet at a fold, their real sides end where they meet, so a closed tank stays in balance. For a force per area
-  with a direction this goes for the part square to the sheet; the part along the sheet acts on the drawn
-  surface. A force in N stays what was typed, and a flat sheet has the same load as before. When the load
+  meet at a fold, or two parts are joined edge to edge, their real sides end where they meet, so a closed tank stays
+  in balance. A force per area with a direction keeps that direction exactly: square to the sheet it counts like
+  a pressure, along the sheet on the drawn surface, and in between evenly from one to the other. A force in N stays what was typed, and a flat sheet has the same load as before. When the load
   differs by more than 1 % from the pressure times the drawn area, a quiet note says so; Simple mode does not
   show it, as the result is right.
   *This replaces "Drawn middle", the decision of earlier the same day, by which the pressure acted on the area of

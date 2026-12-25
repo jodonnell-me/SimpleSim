@@ -257,6 +257,10 @@ fn table_pots() {
             for sizes in [[12.0, 12.0], [12.0, 6.0], [6.0, 12.0], [24.0, 3.0]] {
                 for lid in lids {
                     for one in [true, false] {
+                        // As one part that leaves a strip too narrow for elements.
+                        if one && lid == 100.05 {
+                            continue;
+                        }
                         Pot {
                             round,
                             draft,
@@ -391,10 +395,26 @@ fn cost_of_a_long_joint() {
         if !pressure {
             m.force(m.faces(a, |_| true), [0.0, 0.0, 1.0]);
         }
+        let study = m.study;
+        let (project, control) = (m.project(), RunControl::new());
         let start = std::time::Instant::now();
-        let r = m.try_run().unwrap();
+        let (r, stages) = std::thread::scope(|s| {
+            let own = control.clone();
+            let run = s
+                .spawn(move || simplesim_solver::adaptive::run(&project, study, &GmshMesher, &own));
+            let mut stages: Vec<(String, f64)> = Vec::new();
+            while !run.is_finished() {
+                let now = control.progress().stage.label().to_string();
+                match stages.iter_mut().find(|x| x.0 == now) {
+                    Some(x) => x.1 += 0.1,
+                    None => stages.push((now, 0.1)),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            (run.join().unwrap().unwrap(), stages)
+        });
         println!(
-            "COST pressure {pressure}: {:.1} s, {} nodes",
+            "COST pressure {pressure}: {:.1} s, {} nodes, {stages:.1?}",
             start.elapsed().as_secs_f64(),
             r.mesh.nodes.len()
         );

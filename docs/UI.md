@@ -1054,7 +1054,8 @@ section wins.
   change it to "surface is the top" or "surface is the bottom". The 3D view shows the thickness.
 - **Sheet joints:** edges and faces that touch in the CAD part are joined automatically although their
   middle surfaces do not touch. The calculation keeps the real distance. Each joint is in the work
-  tree and can be switched off.
+  tree and can be switched off. An edge that only goes through another sheet, as the end of a wall does at the
+  end of the plate below it, gets no joint of its own if the two are joined already.
 - **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice, but not together
   with adaptive meshing: "Adaptive meshing needs high-quality shell elements. Turn adaptive meshing off first
   to use draft elements." With draft shells the estimated error says "with draft shell elements the real

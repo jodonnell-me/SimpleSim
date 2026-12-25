@@ -165,6 +165,82 @@ pub fn tri_aspect_ratio(p: &[Point; 3]) -> f64 {
     a * b * c * s / (8.0 * area * area)
 }
 
+/// The smallest Jacobian determinant of a curved element with 10 or 6 nodes in Gmsh's order, against that of the
+/// straight one between its corners: at its nodes, where the stress is worked out, and at the points of the rules that the
+/// solver integrates with. 1 for a straight element, 0 or less for one that is folded over. `None` for another number of
+/// nodes or an element without a size.
+pub(crate) fn smallest_jacobian(x: &[Point]) -> Option<f64> {
+    // The middle of an edge, a point near a corner and one near the middle of a side: the rules of 4 points
+    // (Tet10), and of 3 and 6 points (Tri6; D. A. Dunavant 1985), as in `simplesim_solver`.
+    let (edges, inner): (&[[usize; 2]], &[f64]) = match x.len() {
+        10 => (
+            &[[0, 1], [1, 2], [2, 0], [0, 3], [2, 3], [1, 3]],
+            &[0.585_410_196_624_968_5],
+        ),
+        6 => (
+            &[[0, 1], [1, 2], [2, 0]],
+            &[2.0 / 3.0, 0.816_847_572_980_459, 0.108_103_018_168_070],
+        ),
+        _ => return None,
+    };
+    let corners = if x.len() == 10 { 4 } else { 3 };
+    let dim = corners - 1;
+    let mut places: Vec<[f64; 4]> = Vec::new();
+    for i in 0..corners {
+        let one = |own: f64| {
+            let rest = (1.0 - own) / dim as f64;
+            let mut l = [0.0; 4];
+            l[..corners].fill(rest);
+            l[i] = own;
+            l
+        };
+        places.push(one(1.0));
+        places.extend(inner.iter().map(|own| one(*own)));
+    }
+    for [a, b] in edges {
+        let mut l = [0.0; 4];
+        (l[*a], l[*b]) = (0.5, 0.5);
+        places.push(l);
+    }
+    // ∂L_i/∂ξ_k with L_0 = 1 − Σ ξ.
+    let slope = |i: usize, k: usize| match i {
+        0 => -1.0,
+        i if i == k + 1 => 1.0,
+        _ => 0.0,
+    };
+    let columns = |l: &[f64; 4]| {
+        let mut j = [[0.0; 3]; 3];
+        for (k, j) in j.iter_mut().enumerate().take(dim) {
+            for i in 0..corners {
+                let by = (4.0 * l[i] - 1.0) * slope(i, k);
+                (0..3).for_each(|d| j[d] += by * x[i][d]);
+            }
+            for (m, [a, b]) in edges.iter().enumerate() {
+                let by = 4.0 * (l[*b] * slope(*a, k) + l[*a] * slope(*b, k));
+                (0..3).for_each(|d| j[d] += by * x[corners + m][d]);
+            }
+        }
+        j
+    };
+    let side = |i: usize| sub(x[i], x[0]);
+    let across = cross(side(1), side(2));
+    let size = |j: &[Point; 3]| {
+        let normal = if dim == 3 { j[2] } else { across };
+        dot(cross(j[0], j[1]), normal)
+    };
+    let straight = if dim == 3 {
+        size(&[side(1), side(2), side(3)])
+    } else {
+        dot(across, across)
+    };
+    if straight == 0.0 || !straight.is_finite() {
+        return None;
+    }
+    let all = places.iter().map(|l| size(&columns(l)) / straight);
+    // A number that is none must not get lost in the smallest one.
+    all.reduce(|a, b| if a.is_nan() || a < b { a } else { b })
+}
+
 /// Scaled Jacobian of a quadratic tetrahedron: the smallest over the largest Jacobian
 /// determinant at its ten nodes. `corners` are the four corner nodes and `mids` the six
 /// mid-edge nodes in [`TET_EDGES`] order. 1 for a straight-sided element; 0 or less if
@@ -319,6 +395,40 @@ mod tests {
         let thin = [[0.0; 3], [1.0, 0.0, 0.0], [0.5, 0.01, 0.0]];
         assert!(tri_aspect_ratio(&thin) > 40.0);
         assert!(tri_aspect_ratio(&[[0.0; 3], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]).is_infinite());
+    }
+
+    #[test]
+    fn the_smallest_jacobian() {
+        // Unit corners, straight, in both windings, then with one node moved.
+        let corners = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mid = |a: Point, b: Point| std::array::from_fn(|k| 0.5 * (a[k] + b[k]));
+        let tet = |c: [Point; 4]| {
+            let edges = [[0, 1], [1, 2], [2, 0], [0, 3], [2, 3], [1, 3]];
+            let mut x = c.to_vec();
+            x.extend(edges.map(|[a, b]| mid(c[a], c[b])));
+            x
+        };
+        let [a, b, c, d] = corners;
+        for c in [[a, b, c, d], [b, a, c, d]] {
+            assert!((smallest_jacobian(&tet(c)).unwrap() - 1.0).abs() < 1e-12);
+        }
+        // The middle of the edge along x at x = 1/2 + s: dx/dξ at its ends is 1 ± 4 s, zero for s = 1/4.
+        for (s, want) in [(0.1, 0.6), (0.25, 0.0), (0.3, -0.2)] {
+            let mut x = tet(corners);
+            x[4][0] += s;
+            assert!((smallest_jacobian(&x).unwrap() - want).abs() < 1e-12);
+            let mut tri = vec![a, b, c, x[4], mid(b, c), mid(c, a)];
+            assert!((smallest_jacobian(&tri).unwrap() - want).abs() < 1e-12);
+            // The other winding is as good.
+            tri.swap(1, 0);
+            tri.swap(4, 5);
+            assert!((smallest_jacobian(&tri).unwrap() - want).abs() < 1e-12);
+        }
+        assert_eq!(smallest_jacobian(&[a; 10]), None);
+        assert_eq!(smallest_jacobian(&corners), None);
+        let mut x = tet(corners);
+        x[4][0] = f64::NAN;
+        assert!(smallest_jacobian(&x).unwrap().is_nan());
     }
 
     #[test]

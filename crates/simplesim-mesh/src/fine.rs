@@ -981,7 +981,7 @@ fn mesh_piece(
     let quadratic = area.element == ElementOrder::Quadratic;
     set_options(s, size, min_size, CURVATURE, quadratic)?;
     check_cancel(control)?;
-    timing::time("mesh: Gmsh generate", || s.generate(3))?;
+    timing::time("mesh: Gmsh generate", || s.generate(3, &mut notes))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 

@@ -87,7 +87,7 @@ pub(crate) fn limit_triangles(
         shapes.push((s.occ_mass(2, f)?, border));
     }
     for _ in 0..6 {
-        s.generate(1)?;
+        s.generate(1, &mut Vec::new())?;
         let mut pieces: BTreeMap<i32, usize> = BTreeMap::new();
         for c in lengths.keys() {
             pieces.insert(*c, s.element_nodes(1, *c)?.len() / 2);
@@ -128,7 +128,7 @@ impl Skin {
         s.set_number("Mesh.MeshSizeExtendFromBoundary", 1.0)?;
         s.set_number("Mesh.ElementOrder", 1.0)?;
         limit_triangles(s, least, size, SKIN)?;
-        s.generate(2)?;
+        s.generate(2, &mut Vec::new())?;
         let (tags, coords) = s.nodes()?;
         let xyz: BTreeMap<usize, V> = tags.into_iter().zip(coords).collect();
         let at = |n: usize| xyz.get(&n).copied().unwrap_or_default();

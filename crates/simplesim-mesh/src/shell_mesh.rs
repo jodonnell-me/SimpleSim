@@ -542,7 +542,7 @@ fn mesh_opened(
     // the user did not ask for. The same with the sizes of an adaptive pass, so that the bends stay as
     // they are in the first one.
     if !has_fields || sizes.most.is_some() {
-        s.generate(2)?;
+        s.generate(2, &mut notes)?;
     }
     if let Some(most) = sizes.most {
         // The count before was an estimate.
@@ -558,8 +558,8 @@ fn mesh_opened(
             coarse = true;
             min_size = next.max(floor);
             s.set_number("Mesh.MeshSizeMin", min_size)?;
-            s.generate(1)?;
-            s.generate(2)?;
+            s.generate(1, &mut notes)?;
+            s.generate(2, &mut notes)?;
         }
     }
     if has_fields {
@@ -633,8 +633,8 @@ fn mesh_opened(
         s.set_number("Mesh.MeshSizeExtendFromBoundary", 0.0)?;
         controls::set_background(s, &fields)?;
         check_cancel(control)?;
-        s.generate(1)?;
-        s.generate(2)?;
+        s.generate(1, &mut notes)?;
+        s.generate(2, &mut notes)?;
     }
     let elements = count(s)?;
     // The user does not choose the size of an adaptive pass.

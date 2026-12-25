@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod adaptive;
+mod bars;
 mod connectors;
 mod corner_joints;
 mod design;

@@ -818,6 +818,41 @@ s() = Surface In BoundingBox {-110,-110,299, 110,110,301};\nDelete { Surface{s()
     }
 }
 
+/// A web on a plate of 100 mm with a pressure on that side: the strip below the web is its thickness over 100 mm of
+/// the load. Above 10 % Simple mode tells it too, below only the details.
+#[test]
+fn a_pressure_below_a_web() {
+    if !gmsh() {
+        return;
+    }
+    for (web, simple) in [(8.0, false), (12.0, true)] {
+        let mut told = 0;
+        for sign in [1.0, -1.0] {
+            let m = Model::new();
+            let plate = m.surface("Plate", "Rectangle(1) = {0,0,0, 100,60, 0};", 4.0);
+            let script = "Point(1) = {50,0,2}; Point(2) = {50,0,62}; Line(1) = {1,2};
+Extrude {0,60,0} { Curve{1}; }";
+            m.surface("Web", script, web);
+            assert_eq!(m.joints().len(), 1);
+            m.fix(m.edges(plate, |x| x[0] < 1e-6), FixtureKind::Fixed);
+            m.pressure(m.faces(plate, |_| true), sign * 0.01);
+            m.size(5.0);
+            let r = m.run();
+            let Some(c) = thin(&r).covered.first() else {
+                continue;
+            };
+            told += 1;
+            println!("{}", c.text);
+            within("share", c.share, web / 100.0, 1.0, 1.0);
+            assert_eq!(c.part, plate);
+            assert!(r.mesh.notes.contains(&c.text));
+            let shown = thin(&r).simple_mode_warnings().contains(&c.text.as_str());
+            assert_eq!((shown, c.in_simple_mode()), (simple, simple));
+        }
+        assert_eq!(told, 1, "only on the side of the web");
+    }
+}
+
 /// Half a ring with pressure inside, held at one end, against the solid: how far the free end moves, and the
 /// highest stress halfway round, at the inside.
 #[test]

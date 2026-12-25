@@ -68,7 +68,8 @@ use simplesim_core::beams::BeamFrame;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::run::Point;
 use simplesim_core::thin_results::{
-    PushedSide, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW, WORTH_TELLING,
+    CoveredLoad, PushedSide, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW,
+    WORTH_TELLING,
 };
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamId, BeamPointId, CrossSectionId, FaceId, Project};
@@ -104,6 +105,8 @@ const SHORT_SPAN: f64 = 0.614;
 /// [`GIVES`] for these.
 const THICK_TUBE: f64 = 5.0 + 1e-9;
 const TUBES_GIVE: f64 = 0.33;
+/// See [`Lands::dents`].
+const DENT: f64 = 0.12;
 /// A step to an open section that is larger by less than this is none.
 const SMALL_STEP: f64 = 0.9;
 /// How much more an open section gives way than a block, and a block below an open section than below a stamp as large
@@ -119,6 +122,8 @@ pub(crate) struct Limits {
     pub notes: Vec<String>,
     /// Where a pressure pushes on a side with another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
+    /// Where a pressure also counts below the edge of a sheet that stands on the face.
+    pub covered: Vec<CoveredLoad>,
     /// See [`simplesim_core::thin_results::ThinResults::coarse_edges`].
     pub coarse_edges: bool,
 }
@@ -293,9 +298,8 @@ fn goes_on(frame: &BeamFrame, most: f64) -> BTreeMap<End, End> {
 /// * a piece that is shorter than its own cross-section is high, between others, has its own length.
 ///
 /// One entry for every cross-section in a member or between two supports. `height`: of a cross-section;
-/// One entry for every cross-section in a member or between two supports. `height`: of a cross-section;
 /// `held`: the directions in which a support stops a point; `rests`: whether one holds a beam along its
-/// length, so that it does not bend. in which a support stops a point.
+/// length, so that it does not bend.
 fn members<'h>(
     frame: &BeamFrame,
     height: impl Fn(CrossSectionId) -> f64,
@@ -416,6 +420,7 @@ impl Thin<'_> {
         let mut details = Vec::new();
         let mut coarse_edges = false;
         let mut pushed_sides = Vec::new();
+        let mut covered = Vec::new();
         let mut stop = Vec::new();
         let folds = self.folds(joined);
         let at_joints: BTreeSet<(usize, usize)> = joined.iter().copied().collect();
@@ -511,7 +516,7 @@ impl Thin<'_> {
             }
             out.extend(own.into_iter().map(|x| x.0));
             pushed_sides.extend(self.pushed_sides(s));
-            details.extend(self.covered(s));
+            covered.extend(self.covered(s));
             let coarse = self.coarse_edges(s, sheets, &at_joints);
             coarse_edges |= coarse.is_some();
             details.extend(coarse.map(|(is, wanted)| {
@@ -536,6 +541,7 @@ impl Thin<'_> {
             notes: details,
             coarse_edges,
             pushed_sides,
+            covered,
         })
     }
 
@@ -953,6 +959,7 @@ impl Thin<'_> {
         let ends: BTreeMap<usize, BeamPointId> =
             f.mesh.points.iter().map(|(p, n)| (*n, *p)).collect();
         let mut at: BTreeMap<BeamPointId, Vec<Meets>> = BTreeMap::new();
+        let mut landing: BTreeMap<BeamPointId, Vec<Lands>> = BTreeMap::new();
         let mut work = 0.0;
         for r in &self.rods[f.rods.clone()] {
             let section = &f.sections[r.section];
@@ -962,12 +969,24 @@ impl Thin<'_> {
                 continue;
             };
             for k in 0..2 {
-                let Some(point) = ends.get(&r.nodes[k]).filter(|_| !r.hinges[k]) else {
+                let Some(point) = ends.get(&r.nodes[k]) else {
                     continue;
                 };
                 // The forces inside are what the rest puts on the part before a cut.
                 let sign = if k == 0 { -1.0 } else { 1.0 };
                 let [x, y, z] = r.beam.axes;
+                let force = [both[k].axial, both[k].shear_y, both[k].shear_z];
+                landing.entry(*point).or_default().push(Lands {
+                    end: (*beam, k == 1),
+                    axes: r.beam.axes,
+                    force: std::array::from_fn(|c| {
+                        force[0] * x[c] + force[1] * y[c] + force[2] * z[c]
+                    }),
+                    shape: section.section.shape,
+                });
+                if r.hinges[k] {
+                    continue;
+                }
                 let moment = |m: &Forces| -> Point {
                     std::array::from_fn(|c| {
                         sign * (m.torque * x[c] + m.moment_y * y[c] + m.moment_z * z[c])
@@ -1203,6 +1222,36 @@ impl Thin<'_> {
         let shear: f64 = (self.rods[f.rods.clone()].iter())
             .map(|r| f.shear_work(r, &end_forces(self, r, u)))
             .sum();
+        // Beams that press on the wall of a wider tube or on a web.
+        let mut dents: Vec<(f64, BeamPointId)> = Vec::new();
+        for (point, list) in &landing {
+            let held = (f.mesh.points.get(point)).is_some_and(|n| self.beams_held.contains_key(n));
+            if held {
+                continue;
+            }
+            for own in list.iter().filter(|m| !next.contains_key(&m.end)) {
+                // It stands on what goes on through the point, or else on the widest that ends there.
+                let through = || list.iter().filter(|m| next.contains_key(&m.end));
+                let widest = (list.iter().filter(|m| m.end != own.end))
+                    .max_by(|a, b| a.size().total_cmp(&b.size()));
+                let on: Vec<&Lands> = match through().next() {
+                    Some(_) => through().collect(),
+                    None => widest.into_iter().collect(),
+                };
+                let below = on.iter().filter_map(|o| own.dents(o));
+                let least = below.fold(f64::INFINITY, f64::min);
+                if least.is_finite() {
+                    dents.push((least / young, *point));
+                }
+            }
+        }
+        let dent = dents.iter().map(|d| d.0).sum::<f64>();
+        let mut pressed: Vec<BeamPointId> = (dents.iter())
+            .filter(|d| dent > WORTH_TELLING * (work + shear) && d.0 > 0.1 * dent)
+            .map(|d| d.1)
+            .collect();
+        pressed.sort_unstable();
+        pressed.dedup();
         let block = blocks.iter().sum::<f64>().max(0.0);
         // Of the movement without it.
         let block = block / (work + shear - block).max(f64::MIN_POSITIVE);
@@ -1216,7 +1265,10 @@ impl Thin<'_> {
             .map(|x| x.1)
             .collect();
         points.sort_unstable();
-        if !measured && points.is_empty() && !steps_count && !block_counts {
+        points.dedup();
+        // The sentence on the wall says more.
+        points.retain(|p| !pressed.contains(p));
+        if !measured && points.is_empty() && !steps_count && !block_counts && pressed.is_empty() {
             return None;
         }
         let name = &f.frame.name;
@@ -1253,6 +1305,15 @@ impl Thin<'_> {
                 10.0 * (10.0 * block.min(1.0)).round().max(1.0)
             ));
         }
+        if !pressed.is_empty() {
+            text.push(format!(
+                "'{name}': at {} a narrow beam presses on the thin wall of a wider one. The wall can bend in below \
+                 the narrow beam, and the calculation does not include that. The real movement and the stress there \
+                 are higher than shown. SimpleSim has no number for it. Calculate the joint as a solid or with \
+                 sheets.",
+                named("point", pressed.iter().map(|p| p.0))
+            ));
+        }
         if !points.is_empty() {
             text.push(format!(
                 "'{name}': thin walls meet at {}. The joint there is calculated as stiff, but it can be \
@@ -1267,6 +1328,7 @@ impl Thin<'_> {
             steps: if steps_count { steps } else { 0.0 },
             blocks: if block_counts { block } else { 0.0 },
             without_number: points,
+            pressed,
             text: text.join(" "),
         })
     }
@@ -1414,6 +1476,74 @@ fn box_of(shape: &SectionShape) -> Option<[f64; 2]> {
 /// point away from the corner.
 fn turn(a: Point, b: Point) -> f64 {
     norm(cross(a, b)).atan2(-dot(a, b))
+}
+
+/// The end of a beam at a point, hinged or not, with the force inside it there.
+struct Lands {
+    end: End,
+    axes: [Point; 3],
+    force: Point,
+    shape: SectionShape,
+}
+
+impl Lands {
+    /// The larger side of the section.
+    fn size(&self) -> f64 {
+        box_of(&self.shape).map_or(0.0, |[a, b]| a.max(b))
+    }
+
+    /// How much work, times E, the wall of a wider tube does, or the web of an I or a channel, that this beam presses on or pulls at. 0 on anything
+    /// else; `None` if `tube` goes the same way.
+    ///
+    /// A wall of the width W and the thickness t bends in by about
+    ///
+    /// ```text
+    ///   DENT (1 − b/W)^2.7 W²/(E t³) N
+    /// ```
+    ///
+    /// below a beam of the width b, and half as much if the tube is round. The web of an I or a channel does the same
+    /// between its flanges. Fitted to eleven solids of tubes, and right for three of webs
+    /// (docs/BENCHMARKS.md, section 19); only to know where it matters.
+    fn dents(&self, tube: &Self) -> Option<f64> {
+        let [x, y, z] = tube.axes;
+        let out = self.axes[0];
+        let across = add_scaled(out, -dot(out, x), x);
+        let way = unit(across).filter(|_| norm(across) > LEAST_SINE)?;
+        // The side that it stands on, its width and the direction along that.
+        let (normal, wide, wall, along, less) = match tube.shape {
+            SectionShape::RoundTube { diameter, wall } => (way, diameter, wall, cross(x, way), 0.5),
+            SectionShape::RectangularTube { width, wall, .. }
+                if dot(way, y).abs() >= dot(way, z).abs() =>
+            {
+                (y, width, wall, z, 1.0)
+            }
+            SectionShape::RectangularTube { height, wall, .. } => (z, height, wall, y, 1.0),
+            // On the web. A flange is held by the web below it: no more than the beams show.
+            SectionShape::ISection {
+                height,
+                web,
+                flange,
+                ..
+            }
+            | SectionShape::Channel {
+                height,
+                web,
+                flange,
+                ..
+            } if dot(way, z).abs() > dot(way, y).abs() => (z, height - 2.0 * flange, web, y, 1.0),
+            _ => return Some(0.0),
+        };
+        let [height, width] = box_of(&self.shape)?;
+        let own = match self.shape {
+            SectionShape::RoundBar { diameter } | SectionShape::RoundTube { diameter, .. } => {
+                diameter
+            }
+            _ => height * dot(along, self.axes[1]).abs() + width * dot(along, self.axes[2]).abs(),
+        };
+        let narrow = (1.0 - own / wide).max(0.0);
+        let push = dot(self.force, normal);
+        Some(0.5 * push * push * less * DENT * narrow.powf(2.7) * wide * wide / wall.powi(3))
+    }
 }
 
 /// About a right angle.

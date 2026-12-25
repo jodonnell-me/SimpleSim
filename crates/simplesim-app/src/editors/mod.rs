@@ -443,6 +443,16 @@ impl Editor {
         }
     }
 
+    /// Keeps an open editor in step with the units and the study that is shown.
+    fn follow(&mut self, project: &Project, shown: Option<&Study>) {
+        match self {
+            Self::Shell(e) => e.set_units(project.display_units),
+            Self::CrossSection(e) => e.set_units(project.display_units),
+            Self::Beams(e) => e.follow(project, shown),
+            _ => {}
+        }
+    }
+
     pub(crate) fn draw(
         &mut self,
         project: &Project,
@@ -763,6 +773,7 @@ pub fn frame(app: &mut SimpleSimApp, ctx: &egui::Context) {
     }
     crate::import_window::show(app, ctx);
     crate::reimport::frame(app, ctx);
+    follow(app);
     unfinished::check(app);
     // Hidden faces come back when the editor closes.
     if app.setup.editor.is_none() {
@@ -1533,7 +1544,17 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     unfinished::remember(app);
 }
 
+/// See [`Editor::follow`]; also the editor that waits behind another one.
+fn follow(app: &mut SimpleSimApp) {
+    let (project, shown) = (app.doc.project(), app.doc.active_study());
+    let waiting = app.setup.suspended.as_deref_mut();
+    for editor in app.setup.editor.iter_mut().chain(waiting) {
+        editor.follow(project, shown);
+    }
+}
+
 fn show_editor_panel(app: &mut SimpleSimApp, ui: &mut Ui) {
+    follow(app);
     let Some(mut editor) = app.setup.editor.take() else {
         return;
     };

@@ -477,6 +477,14 @@ pub fn cell_summary(p: &Project, study: StudyId, cell: CellKind) -> String {
             };
             let what = if !has_solids && !has_shells && !s.frames().is_empty() {
                 "Beam elements".to_owned()
+            } else if !two_d && has_solids && has_shells {
+                // Shells have their own choice: both are said.
+                let shells = if c.settings.draft_shells {
+                    "Draft (Tri3)"
+                } else {
+                    "High (Tri6)"
+                };
+                format!("Solids: {quality} ({element}); shells: {shells}")
             } else {
                 format!("{quality} ({element})")
             };

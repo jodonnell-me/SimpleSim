@@ -175,7 +175,7 @@ pub fn dialog(app: &mut SimpleSimApp, ctx: &Context) {
         (Some(Answer::Stay), _) => stay(app, asking.drawing),
         (Some(Answer::Discard), _) => {
             if let Some(what) = asking.then {
-                app.request_discard(what);
+                app.request_discard_in(what, Some(ctx));
             }
         }
         (Some(Answer::Keep), Ok(commands)) => {
@@ -183,7 +183,7 @@ pub fn dialog(app: &mut SimpleSimApp, ctx: &Context) {
             match super::apply_commands(app, commands, &description) {
                 Ok(()) => {
                     if let Some(what) = asking.then {
-                        app.request_discard(what);
+                        app.request_discard_in(what, Some(ctx));
                     }
                 }
                 Err(why) => {

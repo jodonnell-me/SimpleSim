@@ -296,7 +296,22 @@ pub fn tree_rows(
                     ElementOrder::Quadratic => "high quality",
                 },
             };
-            format!("{size}, {kind}")
+            // Solids and shells in one study have a choice each.
+            let both = study.is_some_and(|s| {
+                !s.dimension.is_2d()
+                    && s.parts().iter().any(|p| project.is_shell(*p))
+                    && s.parts().iter().any(|p| !project.is_shell(*p))
+            });
+            if both {
+                let shells = if c.settings.draft_shells {
+                    "draft"
+                } else {
+                    "high quality"
+                };
+                format!("{size}, solids {kind}, shells {shells}")
+            } else {
+                format!("{size}, {kind}")
+            }
         })
         .unwrap_or_else(|| "Automatic size, draft".into());
     let face_groups: Vec<TreeChild> = project

@@ -369,6 +369,16 @@ fn surfaces_and_lines_are_imported_joined_and_switched() {
     let frame = &info["data"]["frames"][0];
     assert_eq!(frame["beams"][1]["hinge_b"], json!(true));
     assert_eq!(frame["points"][2]["position"]["x"], json!(90.0));
+    // Every line and a number that is not there: nothing is deleted.
+    for (args, says) in [
+        (json!({"beams": [1, 2, 99]}), "no beam 99"),
+        (json!({"beams": [1, 2], "points": [99]}), "no point 99"),
+        (json!({"all": true, "points": [99]}), "no point 99"),
+    ] {
+        refused(&mut s, "delete_beams", args, says);
+    }
+    let kept = ok(&mut s, "project_info", json!({}));
+    assert_eq!(kept["data"]["frames"][0]["beams"], frame["beams"]);
     ok(&mut s, "delete_beams", json!({"beams": [2], "points": [3]}));
 }
 

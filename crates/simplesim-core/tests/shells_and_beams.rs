@@ -1558,6 +1558,20 @@ fn what_is_in_use_cannot_be_deleted() {
 }
 
 #[test]
+fn a_study_of_shells_and_solids_names_both_mesh_qualities() {
+    let mut w = world();
+    w.bracket_shell();
+    w.ok(Command::SetStudyParts {
+        study: w.study,
+        parts: vec![w.a, w.b],
+    });
+    assert_eq!(
+        cells::cell_summary(w.p(), w.study, CellKind::Mesh),
+        "Solids: Draft (Tet4); shells: High (Tri6)"
+    );
+}
+
+#[test]
 fn delete_frame_takes_beams_out_of_their_studies_and_names_what_uses_them() {
     let mut w = world();
     let frame = w.rack();

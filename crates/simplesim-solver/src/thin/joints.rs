@@ -186,6 +186,8 @@ pub(crate) struct SheetTie {
     spread: f64,
     /// The edges of sheets that it holds: (element, its edge).
     pub edges: Vec<(usize, usize)>,
+    /// The elements at those edges that hold the other sheet over their own thickness.
+    pub wide: BTreeSet<usize>,
     /// Plain-English notes.
     pub notes: Vec<String>,
 }
@@ -1424,6 +1426,7 @@ impl Maker<'_> {
             on_faces: false,
             spread: 0.0,
             edges: Vec::new(),
+            wide: BTreeSet::new(),
             notes: Vec::new(),
         }
     }
@@ -1522,6 +1525,7 @@ impl Maker<'_> {
         let mut middle = Middle::default();
         let mut used = BTreeSet::new();
         let mut without_width = 0.0_f64;
+        let mut wide = BTreeSet::new();
         let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
         for &(e, k) in edges {
             let nodes = self.mesh().shells.nodes_of(e);
@@ -1580,6 +1584,7 @@ impl Maker<'_> {
                     if stands && web > THICKER * base && size > RESOLVES * web {
                         without_width = without_width.max(web);
                     } else if stands && web > THICKER * base {
+                        wide.insert(e);
                         for (n, side) in [-0.5, 0.5].into_iter().enumerate() {
                             let c = add_scaled(o.at, side * web, across);
                             let foot = ground.patches.nearest(c, web);
@@ -1628,6 +1633,7 @@ impl Maker<'_> {
         let mut out = self.tie(holds, &middle);
         out.length = middle.size;
         out.shells = used;
+        out.wide = wide;
         if without_width > 0.0 {
             out.notes.push(format!(
                 "Joint '{}': the sheet that stands on the other one is the thicker one, and the elements \

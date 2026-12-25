@@ -185,7 +185,13 @@ impl Thin<'_> {
         } else {
             taken
         };
-        ends + (0.5 * own.thickness - give) * own.length * near.soft * squares
+        // The joint of a thick sheet on a thin one holds that over the whole block already.
+        let over = if tie.wide.contains(&own.element) {
+            0.0
+        } else {
+            0.5 * own.thickness - give
+        };
+        ends + over * own.length * near.soft * squares
     }
 
     /// Work per length of a sheet and per moment squared (both per length of the fold).

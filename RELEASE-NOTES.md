@@ -416,6 +416,8 @@ The plan after 0.9.6 is below. The order can change after your comments.
   4 mm wall and a 12 mm lid (12 % too much). Two parts with a joint are more exact (up to 6 %) if
   the lid ends at the wall. If a thick lid goes beyond a thin wall, they move 13 % to 15 % too much,
   and not every such shape has a note.
+- **A sheet that goes only a little way into a solid** (about one sheet thickness) moves up to 11 %
+  too much. There is no note. Draw it to the surface, or at least 1.5 thicknesses deep.
 - **Large elements at a T joint** of shells (40 mm in our test) make it 10 % to 12 % too stiff. There
   is no note. Use a smaller element size there.
 - **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.

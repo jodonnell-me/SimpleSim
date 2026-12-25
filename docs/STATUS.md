@@ -102,6 +102,7 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   6 points of the solids. One tested shape has no note: a round pot with a 4 mm wall and a 12 mm lid (+12 %).
 - Two parts, a thin wall with a thick lid that goes beyond it: 13 % too much (4 and 12 mm, no note) and 15 %
   (6 and 12 mm, the note says 10 %; no note with draft elements).
+- A sheet wall that goes about one thickness into a solid block moves up to 11 % too much, without a note.
 - Large elements (40 mm) on a T joint make it 10 % to 12 % too stiff, without a note.
 - Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. The screens branch has not

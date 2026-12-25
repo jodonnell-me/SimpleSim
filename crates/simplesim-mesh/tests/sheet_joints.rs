@@ -594,6 +594,15 @@ BooleanFragments{ Surface{:}; Delete; }{}",
     let j = w.joints();
     assert_eq!(j.len(), 1, "{j:?}");
     is(&j[0], ("edges", 1), ("faces", 1), Some(80.0), 0.0, 0.0);
+    // A wall that is drawn from the middle of a solid plate is joined to the side that it comes out of.
+    let mut w = Shop::new();
+    let plate = w.solid("Plate", "Box(1) = {-50,0,-2.5, 100,80,5};");
+    w.surface("Wall", &wall, 5.0);
+    let j = w.joints();
+    assert_eq!(j.len(), 1, "{j:?}");
+    is(&j[0], ("edges", 1), ("faces", 1), Some(80.0), 0.0, 2.5);
+    let top = w.face(plate, [0.0, 0.0, 1.0], [0.0, 40.0, 2.5]);
+    assert!(matches!(&j[0].b, Target::Faces { faces, .. } if faces == &[top]));
     // Three sides of a box: a joint at each of the edges that two of them share.
     let mut w = Shop::new();
     w.surface("Floor", "Rectangle(1) = {0,0,0, 60,40};", 4.0);

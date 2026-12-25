@@ -594,7 +594,13 @@ impl<'a> Search<'a> {
             let Some((_, foot)) = other.middle_near(middle) else {
                 continue;
             };
-            let crosses = dot(rim.along, other.normal(&foot)).abs() > CROSSES;
+            let normal = other.normal(&foot);
+            // The end of a sheet that is inside a solid is joined to the side that the sheet comes out of, not to the
+            // one behind its end.
+            if b.solid && dot(rim.out, normal) > CROSSES {
+                continue;
+            }
+            let crosses = dot(rim.along, normal).abs() > CROSSES;
             if through.is_some_and(|t| t != crosses) {
                 continue;
             }

@@ -106,11 +106,15 @@ struct Pot {
     adaptive: bool,
     /// Whether the lid is the first part of the study.
     lid_first: bool,
+    /// How thick the wall and the lid are.
+    thick: [f64; 2],
 }
 
 /// How a pot moves: its middle, the stress there, the whole force, what the corner note says, and the notes on parts that touch.
 struct Moved {
     end: f64,
+    /// The largest movement.
+    most: f64,
     stress: f64,
     force: f64,
     corner: Option<f64>,
@@ -125,6 +129,7 @@ const POT: Pot = Pot {
     draft: false,
     adaptive: false,
     lid_first: false,
+    thick: [10.0, 10.0],
 };
 
 impl Pot {
@@ -161,11 +166,17 @@ impl Pot {
         let flat = flat(self.lid);
         let (wall_part, lid_part) = if self.one {
             let both = format!("{wall}{rest}{flat}BooleanFragments{{ Surface{{:}}; Delete; }}{{}}");
-            let p = m.surface("One", &both, 10.0);
+            let p = m.surface("One", &both, self.thick[0]);
+            let project = m.project();
+            let faces = &project.part(p).unwrap().faces;
+            m.sheet(p, |f| {
+                let face = faces.iter().find(|x| x.id == f.face).unwrap();
+                f.typed = Some(self.thick[usize::from(face.centroid.z.abs() < 1e-6)]);
+            });
             (p, p)
         } else {
-            let wall = || m.surface("Wall", &format!("{wall}{rest}"), 10.0);
-            let lid = || m.surface("Lid", &flat, 10.0);
+            let wall = || m.surface("Wall", &format!("{wall}{rest}"), self.thick[0]);
+            let lid = || m.surface("Lid", &flat, self.thick[1]);
             if self.lid_first {
                 let lid = lid();
                 (wall(), lid)
@@ -219,6 +230,7 @@ impl Pot {
         let notes = &r.mesh.notes;
         let out = Moved {
             end: r.displacement[n][2],
+            most: r.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max),
             stress: r.von_mises[n],
             force: r.applied_total[2],
             corner: thin(&r).sheet_corners.first().map(|s| 100.0 * s.share),
@@ -230,8 +242,9 @@ impl Pot {
         };
         let joints: Vec<String> = m.joints().iter().map(|j| j.name.clone()).collect();
         println!(
-            "POT {self:?}: moves {:.5}, stress {:.2}, force {:.0}, corner {:.1?}, {} nodes, {joints:?} {:?}",
+            "POT {self:?}: moves {:.5}, most {:.5}, stress {:.2}, force {:.0}, corner {:.1?}, {} nodes, {joints:?} {:?}",
             out.end,
+            out.most,
             out.stress,
             out.force,
             out.corner,
@@ -532,5 +545,301 @@ fn the_corner_of_one_and_of_two_parts() {
             let two = Pot { sizes, lid, ..POT }.run().corner.unwrap();
             assert!((two - said).abs() < 1.5, "{two} %, one part {said} %");
         }
+    }
+}
+
+/// A pot as a solid: walls and lid of these thicknesses, the lid out to `lid` from the axis.
+fn solid_pot(round: bool, [wall, flat]: [f64; 2], lid: f64, size: f64) -> f64 {
+    let (l, m) = (if round { 200.0 } else { 150.0 }, Model::new());
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size };
+        s.element = ElementOrder::Quadratic;
+    });
+    let (h, o, i) = (flat / 2.0, 100.0 + wall / 2.0, 100.0 - wall / 2.0);
+    let lid = lid.max(o);
+    let bar = |n: u32, r: f64, a: f64, b: f64| {
+        if round {
+            format!("Cylinder({n}) = {{0,0,{a}, 0,0,{}, {r}}};\n", b - a)
+        } else {
+            format!(
+                "Box({n}) = {{{0},{0},{a}, {1},{1},{2}}};\n",
+                -r,
+                2.0 * r,
+                b - a
+            )
+        }
+    };
+    let script = format!(
+        "{}{}{}BooleanDifference(9) = {{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }};
+BooleanUnion{{ Volume{{9}}; Delete; }}{{ Volume{{3}}; Delete; }}",
+        bar(1, o, -h, l),
+        bar(2, i, h, l + 1.0),
+        bar(3, lid, -h, h)
+    );
+    let p = m.solid("Pot", &script);
+    m.fix(
+        m.faces(p, |f| (f.centroid.z - l).abs() < 1e-3),
+        FixtureKind::Fixed,
+    );
+    let most = if round { 3.15 } else { 4.05 } * i * i;
+    m.pressure(
+        m.faces(p, |f| (f.centroid.z - h).abs() < 1e-3 && f.area < most),
+        1.0,
+    );
+    let r = m.try_run().unwrap();
+    let u = r.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max);
+    println!(
+        "SOLIDPOT round {round} {wall}/{flat} lid {lid} size {size}: most {u:.5}, force {:.0}, {} nodes",
+        r.applied_total[2],
+        r.mesh.nodes.len()
+    );
+    u
+}
+
+/// Pots of two thicknesses: round or square, wall and lid, half the width of the lid, and how far the solid moves (mm): Tet10,
+/// `table_unequal_solids`, the finest there.
+const UNEQUAL: [(bool, [f64; 2], f64, f64); 9] = [
+    (true, [20.0, 10.0], 100.0, 0.07501),
+    (true, [20.0, 10.0], 105.0, 0.07501),
+    (true, [16.0, 10.0], 105.0, 0.08487),
+    (true, [10.0, 6.0], 100.0, 0.38599),
+    (true, [4.0, 12.0], 100.0, 0.15218),
+    (false, [20.0, 10.0], 100.0, 0.09979),
+    (false, [20.0, 4.0], 100.0, 1.19771),
+    (false, [10.0, 4.0], 100.0, 1.55240),
+    (false, [10.0, 4.0], 105.0, 1.55240),
+];
+
+#[test]
+#[ignore = "the solids of `UNEQUAL`, minutes"]
+fn table_unequal_solids() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, _, _) in UNEQUAL {
+        for k in [1.2, 0.9] {
+            solid_pot(round, thick, 0.0, (k * thick[0].min(thick[1])).max(4.0));
+        }
+    }
+    for lid in [112.0, 120.0] {
+        solid_pot(true, [20.0, 10.0], lid, 9.0);
+    }
+}
+
+/// A thick sheet and a thin one in a corner: near the solid, whichever of them is the first part and has the smaller
+/// elements. The last review found 25 % between two orders.
+#[test]
+fn a_corner_of_two_thicknesses() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, lid, solid) in UNEQUAL {
+        let mut all: Vec<f64> = Vec::new();
+        for sizes in [[12.0, 12.0], [6.0, 12.0], [12.0, 6.0]] {
+            let pot = Pot {
+                round,
+                thick,
+                lid,
+                sizes,
+                ..POT
+            };
+            let got = pot.run();
+            near("against the solid", got.most, solid, 7.0);
+            if sizes[0] == sizes[1] {
+                let turned = Pot {
+                    lid_first: true,
+                    ..pot
+                }
+                .run();
+                near("the other order", turned.most, got.most, 1e-3);
+            }
+            assert!(got.touch.is_empty(), "{:?}", got.touch);
+            all.push(got.most);
+        }
+        for got in &all {
+            near("another mesh", *got, all[0], 2.0);
+        }
+    }
+}
+
+/// From equal thickness on the block at the corner counts more and more, without a step.
+#[test]
+fn a_corner_from_equal_to_unequal() {
+    if !gmsh() {
+        return;
+    }
+    let run = |wall: f64| {
+        Pot {
+            thick: [wall, 10.0],
+            ..POT
+        }
+        .run()
+        .most
+    };
+    let equal = run(10.0);
+    near("hardly thicker", run(10.02), equal, 0.3);
+    let (below, above) = (run(11.99), run(12.01));
+    near("round the limit", above, below, 0.3);
+    assert!(below < equal);
+}
+
+/// The T of 600 with its own sizes for wall and plate; the plate as a sheet or as a solid, or all as one solid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Plate {
+    Sheet,
+    Solid,
+    Fused,
+}
+
+fn sized_tee(plate: Plate, [wall_size, plate_size]: [f64; 2]) -> (f64, Vec<String>) {
+    let long = 600.0;
+    let m = Model::new();
+    let coarse = wall_size.max(plate_size);
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size: coarse };
+        s.element = ElementOrder::Quadratic;
+    });
+    let block = format!("Box(1) = {{-100,0,-2.5, 200,{long},5}};");
+    let wall = format!(
+        "Point(1) = {{0,0,0}}; Point(2) = {{0,{long},0}}; Line(1) = {{1,2}};\nExtrude {{0,0,100}} {{ Curve{{1}}; }}"
+    );
+    let base = match plate {
+        Plate::Sheet => m.surface("Plate", &format!("Rectangle(1) = {{-100,0,0, 200,{long}}};"), 5.0),
+        Plate::Solid => m.solid("Plate", &block),
+        Plate::Fused => m.solid(
+            "Plate",
+            &format!("Geometry.OCCUnionUnify = 0;\n{block}\nBox(2) = {{-2.5,0,2.5, 5,{long},97.5}};\nBooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"),
+        ),
+    };
+    let mut targets = vec![(plate_size, base)];
+    if plate != Plate::Fused {
+        targets.push((wall_size, m.surface("Wall", &wall, 5.0)));
+    }
+    for (size, part) in targets {
+        if size < coarse {
+            let target = m.faces(part, |_| true);
+            m.mesh(|s| {
+                s.controls = vec![MeshControl {
+                    region: MeshRegion::Target {
+                        target: target.clone(),
+                    },
+                    size,
+                    growth: 1.3,
+                }];
+            });
+        }
+    }
+    let end = if plate == Plate::Sheet {
+        m.edges(base, |x| x[1].abs() < 1e-3)
+    } else {
+        m.faces(base, |f| f.centroid.y.abs() < 1e-3 && f.centroid.z < 2.5)
+    };
+    m.fix(end, FixtureKind::Fixed);
+    let acceleration = Vec3::new(0.0, 0.0, -G);
+    m.load(Target::Body, LoadKind::Gravity { acceleration });
+    let r = m.try_run().unwrap();
+    let got = r.displacement[nearest(&r, [0.0, long, 0.0])][2];
+    let notes: Vec<String> = r
+        .mesh
+        .notes
+        .iter()
+        .filter(|n| n.contains("Joint"))
+        .cloned()
+        .collect();
+    println!(
+        "SIZED {plate:?} wall {wall_size} plate {plate_size}: {got:.6}, {} nodes, {:?} {notes:?}",
+        r.mesh.nodes.len(),
+        m.joints()
+            .iter()
+            .map(|j| (j.b.clone(), j.facts.and_then(|f| f.length)))
+            .collect::<Vec<_>>()
+    );
+    (got, notes)
+}
+
+#[test]
+#[ignore = "the solid of `a_wall_with_larger_elements_than_its_plate`, minutes"]
+fn table_fused_tee() {
+    if !gmsh() {
+        return;
+    }
+    for size in [10.0, 7.0, 5.0, 4.0, 3.5] {
+        sized_tee(Plate::Fused, [size; 2]);
+    }
+}
+
+/// The elements of the wall can be larger or smaller than those of the plate, which is a sheet or a solid.
+#[test]
+fn a_wall_with_larger_elements_than_its_plate() {
+    if !gmsh() {
+        return;
+    }
+    // One part of sheets with 8 mm (`table_tee`), and one solid: 0.411 with 7 mm, 0.433 with 3.5 and still rising, which
+    // goes to about 0.455 (`table_fused_tee`); 0.452 is from the review, with other meshes.
+    for (plate, want) in [(Plate::Sheet, 0.5016), (Plate::Solid, 0.452)] {
+        for sizes in [
+            [20.0, 8.0],
+            [40.0, 8.0],
+            [8.0, 8.0],
+            [8.0, 20.0],
+            [20.0, 20.0],
+        ] {
+            let (got, notes) = sized_tee(plate, sizes);
+            near("free end", -got, want, 7.0);
+            assert!(
+                !notes.iter().any(|n| n.contains("could be connected")),
+                "{notes:?}"
+            );
+        }
+    }
+}
+
+/// A strip on a web of the same thickness, held at one end and pushed at the other, by the size of the elements of
+/// both: where the joint gets more conditions than the web has nodes.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md"]
+fn table_divided_hats() {
+    if !gmsh() {
+        return;
+    }
+    for (web, strip) in [
+        (3.0, 3.0),
+        (6.0, 6.0),
+        (24.0, 12.5),
+        (24.0, 11.5),
+        (24.0, 10.0),
+        (24.0, 6.5),
+        (24.0, 3.5),
+        (24.0, 2.8),
+        (24.0, 1.2),
+    ] {
+        let m = Model::new();
+        let top = m.surface("Top", "Rectangle(1) = {0,0,0, 120,40, 0};", 2.0);
+        let low = m.surface(
+            "Web",
+            "Rectangle(1) = {0,0,0, 120,20, 0};
+Rotate { {1,0,0}, {0,0,0}, -Pi/2 } { Surface{1}; }\nTranslate {0,20,-1} { Surface{1}; }",
+            2.0,
+        );
+        for p in [top, low] {
+            m.fix(m.edges(p, |x| x[0] < 1e-6), FixtureKind::Fixed);
+        }
+        m.force(m.edges(top, |x| x[0] > 119.9), [0.0, 0.0, -10.0]);
+        m.size(web);
+        if strip < web {
+            let target = m.faces(top, |_| true);
+            m.mesh(|s| {
+                s.controls = vec![MeshControl {
+                    region: MeshRegion::Target {
+                        target: target.clone(),
+                    },
+                    size: strip,
+                    growth: 1.3,
+                }];
+            });
+        }
+        let r = m.run();
+        let end = r.displacement[nearest(&r, [120.0, 20.0, 0.0])][2];
+        println!("HATS web {web}, strip {strip}: {:.3} µm", 1e3 * end);
     }
 }

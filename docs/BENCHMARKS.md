@@ -706,8 +706,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 12 (before) | 4.3, 9.6; 4.3, 9.7 | 2 241; 2 231 | 0.8093; 0.8087 |
    | 24 | 2.1, 4.6; 2.2, 4.9 | 2 270; 2 290 | 0.8053; 0.8052 |
    | 48 | 1.1, 2.3; 1.5, 3.6 | 2 288; 2 315 | 0.8045; 0.8053 |
-   | **96** | **0.6, 1.4; 1.0, 2.8** | **2 301; 2 319** | **0.8045; 0.8051** |
+   | **96** | **0.6, 1.3; 0.8, 2.1** | **2 302; 2 318** | **0.8038; 0.8038** |
    | 192 | 0.3, 0.6; 0.5, 1.0 | 2 303; 2 319 | 0.8043; 0.8043 |
+
+   (The rows but that of 96 were measured before the hats were laid out as below.)
 
    At the fixture itself the bending moment is up to 2 % above the theory with 96 elements (2.6 % with three nodes and
    40 mm). On six of the twelve meshes of the test every node is within 1.5 % for the moment; the worst is 3.1 %, with
@@ -730,6 +732,25 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    moment is up to 3.5 % off instead of 2.8. Bars of 100 mm on elements of 40 mm, beyond the edge of the sheet, on a
    curved sheet and over elements of 2 to 40 mm (`joints::a_bar_along_other_sheets`): drawn as one beam or as four they move
    the same within 0.2 % and have the same pull within 1 %, the same moment within 3 %.
+
+   *However it is drawn* (`thin/bars.rs`, `crates/simplesim-solver/src/thin/hats.rs`). The hats used to be put together from
+   the first end of each beam, in the order of the list, and a line was cut where the next beam was drawn the other way. The
+   turn about the beam was also summed with opposite signs there. Now their places follow from the
+   geometry alone: equal lengths along the whole line of beams that is on the sheet, seen the same from both
+   ends, and at corners and crossings one hat. The same bars with all, some or every second beam drawn from its other
+   end and another order of the list, largest difference in movement, force and moment, in shares of the largest:
+
+   | Bars (six and three nodes, 13 to 40 mm) | Before | Now |
+   |---|---|---|
+   | 600 mm on the sheet, twisted, as 1, 2, 4 beams | 5e-5, 1e-2, 2e-2 | below 1e-8 |
+   | beyond one or both ends of the sheet | 2e-2, 1e-1, 4e-1 | below 1e-8 |
+   | an arc of 16 beams, a ring of 48 | 3e-1, 4e-1, 8e-1 | below 1e-8 |
+   | a corner and a crossing | 1e-2, 5e-2, 1e-1 | below 1e-8 |
+
+   Drawn as one, two or four beams they move the same within 0.01 %, and the highest pull is the same within 1.2 %.
+   The highest moment is the same within 1.4 %, and within 4.3 % where the bar begins before the sheet does: it is
+   then a peak between two nodes. If the list has the beams so that one does not go on from any before it, the search
+   for joints makes two joints of one line; with those the moment differs by up to 1.2 %.
 
    *Cost:* a plate of 600 × 2000 mm with 50 bars along it, automatic mesh, highest use of memory of the whole run, one
    thread: 12 elements a bar 0.8 s and 104 MB (1 547 nodes), 48 1.6 s and 172 MB, 96 2.4 s and 297 MB (5 747 nodes). All

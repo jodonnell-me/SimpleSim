@@ -904,7 +904,8 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   - `frames[]`: for each beam the forces and moments at its stations, their
     extremes with the place, and the highest stress with its place. Where a joint along the beam acts on a node
     there are two stations at one place, the forces before and after it; at an end they are what a fixture or load puts
-    on the beam (nothing at a free end) and what is inside. `FrameResult::picture` has the
+    on the beam (nothing at a free end) and what is inside. Such a beam has 96 elements, others up to 12
+    (`thin/frames.rs`). `FrameResult::picture` has the
     stress round the section for a picture of the real shape. Peaks in inside corners count, for a
     rounding as large as the thinner wall.
   - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and

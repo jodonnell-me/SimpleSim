@@ -952,3 +952,119 @@ fn thin_foils_on_a_bolt() {
         within("bending", c.bending().unwrap(), 0.8, 0.8, 0.1);
     }
 }
+
+/// The same for plates calculated as solids: the bolt is on the line between the middles of its two edges, and
+/// the faces under its head and its nut are measured from their own edges.
+#[test]
+fn solid_plates_with_holes_a_little_off_one_line() {
+    if !gmsh() {
+        return;
+    }
+    for t in [2.0, 0.5] {
+        let run_with = |off: f64| {
+            let m = Model::new();
+            let plate = |x: f64, z: f64, hole: f64| {
+                format!(
+                    "Box(1) = {{{x},-20,{z}, 100,40,{t}}};\nCylinder(2) = {{{hole},0,{z}, 0,0,{t}, 4.5}};
+BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"
+                )
+            };
+            let a = m.solid("A", &plate(-80.0, 0.0, 0.0));
+            let b = m.solid("B", &plate(-20.0, t, off));
+            all_joints(&m, JointKind::NotJoined);
+            let head = ring(&m, b, [off, 0.0, 2.0 * t], 4.5);
+            let nut = ring(&m, a, [0.0; 3], 4.5);
+            connect(&m, bolt(steel(&m), head, nut, 0.0));
+            m.fix(m.faces(a, |f| f.centroid.x < -79.9), FixtureKind::Fixed);
+            m.force(m.faces(b, |f| f.centroid.x > 79.9), [0.0, 0.0, 0.01]);
+            m.size(8.0);
+            let r = run_apart(&m);
+            let c = &assembly(&r).connectors[0];
+            let top = r.displacement.iter().map(|u| u[2]).fold(0.0, f64::max);
+            [c.pull.unwrap(), c.bending().unwrap(), top]
+        };
+        let want = run_with(0.0);
+        for off in [0.002, 0.008] {
+            let got = run_with(off);
+            println!("@@ solid plates {t}, off {off}: {got:?}, in line {want:?}");
+            near("pull", got[0], want[0], 0.01);
+            near("bending", got[1], want[1], 0.01);
+            // The mesh is another one too.
+            near("movement", got[2], want[2], 2.0);
+        }
+    }
+}
+
+/// A full hole whose wall is in pieces, with one of them picked for the pin: the note says that a part is
+/// not picked, and not that the hole has an opening.
+#[test]
+fn a_part_of_the_wall_of_a_full_hole() {
+    if !gmsh() {
+        return;
+    }
+    for solid in [true, false] {
+        let m = Model::new();
+        // The wall is three arcs of 120°.
+        let mut s = String::from("Point(10) = {0,0,0};\n");
+        for (i, [x, y]) in [[-20, -20], [20, -20], [20, 20], [-20, 20]]
+            .iter()
+            .enumerate()
+        {
+            s += &format!("Point({}) = {{{x},{y},0}};\n", i + 1);
+            s += &format!(
+                "Point({}) = {{4.5*Cos({i}*2*Pi/3),4.5*Sin({i}*2*Pi/3),0}};\n",
+                i + 11
+            );
+        }
+        s += "Line(1) = {1,2}; Line(2) = {2,3}; Line(3) = {3,4}; Line(4) = {4,1};
+Circle(5) = {11,10,12}; Circle(6) = {12,10,13}; Circle(7) = {13,10,11};
+Curve Loop(1) = {1:4}; Curve Loop(2) = {5:7}; Plane Surface(1) = {1,2};
+Recursive Delete { Point{10}; Point{14}; }\n";
+        if solid {
+            s += "Extrude {0,0,3} { Surface{1}; }";
+        }
+        let part = match solid {
+            true => m.solid("Plate", &s),
+            false => m.surface("Plate", &s, 3.0),
+        };
+        let wall = match solid {
+            true => m.faces(part, |f| f.kind == FaceKind::Cylinder && f.centroid.y > 1.0),
+            false => m.edges(part, |x| {
+                x[1] > -1e-6 && (x[0].hypot(x[1]) - 4.5).abs() < 1e-6
+            }),
+        };
+        let count = match &wall {
+            Target::Faces { faces, .. } => faces.len(),
+            Target::PartEdges { edges, .. } => edges.len(),
+            _ => 0,
+        };
+        assert_eq!(count, 1, "solid {solid}");
+        let other = m.solid(
+            "Arm",
+            "Box(1) = {-20,-20,5, 40,40,3};\nCylinder(2) = {0,0,5, 0,0,3, 4.5};
+BooleanDifference{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
+        );
+        let bore = m.faces(other, |f| f.kind == FaceKind::Cylinder);
+        let kind = Pin {
+            hold_turning: true,
+            ..pin(vec![wall, bore], steel(&m))
+        };
+        connect(&m, ConnectorKind::Pin(kind));
+        let side = |p: PartId, solid: bool| match solid {
+            true => m.faces(p, |f| f.centroid.x < -19.9),
+            false => m.edges(p, |x| x[0] < -19.9),
+        };
+        m.fix(side(part, solid), FixtureKind::Fixed);
+        m.force(side(other, true), [0.0, 100.0, 0.0]);
+        m.size(5.0);
+        let r = run_apart(&m);
+        let notes = &assembly(&r).notes;
+        let told = |what: &str| notes.iter().filter(|n| n.contains(what)).count();
+        assert_eq!(
+            told("only 33 % of the wall of hole 1 is picked"),
+            1,
+            "{notes:?}"
+        );
+        assert_eq!(told("opening"), 0, "{notes:?}");
+    }
+}

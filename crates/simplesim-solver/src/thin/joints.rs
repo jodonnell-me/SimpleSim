@@ -55,8 +55,8 @@
 //!   material there is a block as thick as both. Neither sheet can bend inside it, and it lies on the
 //!   other part from the outside of the corner to the inside. At the fold of an angle it goes on half a
 //!   thickness beyond the middles. So the joint holds a **pad** there that moves as one with the nodes at
-//!   the fold, u + θ × r, in place of the part of the sheet that is on it, with hats of its own: from 1 on
-//!   one side of the pad to 0 on the other, along the fold as the elements. They hold the mean movement
+//!   the fold, u + θ × r, in place of the part of the sheet that is on it, with hats of its own along the
+//!   fold. Under every hat the mean of the opening is held, and its first moment across the pad: the movement
 //!   and the turn, as those of an edge on a solid do. With t₁ the thickness of this sheet, t₂ that of the
 //!   other and β the angle by which the fold turns, the pad goes to
 //!
@@ -68,8 +68,30 @@
 //!   where its upper side meets the inside (t₂/2 at 90°). Below a sheet that stands on this one (a T)
 //!   there is a pad too. Without it an angle on a block turned at the end of the joint as if its upright
 //!   were about 0.8 thicknesses longer. A free edge has no pad.
+//! * **The give below a pad.** A narrow strip that is pressed or turned goes into a solid more than the
+//!   mesh of the solid shows, when its elements are larger than the strip. For a strip of the half width a
+//!   on a half space, with E' = E/(1 − ν²) and per length,
+//!
+//!   ```text
+//!     turn:      θ/M = 4/(π E' a²)
+//!     movement:  δ/F = 2/(π E') ln(r/a) + …          at the distance r
+//!   ```
+//!
+//!   (rigid flat punch and line load, K. L. Johnson, *Contact Mechanics*, 1985, chapters 2 and 5; from
+//!   memory, to be checked). The mesh with elements of the size h shows about what a strip of the half
+//!   width √(a² + h²) would give. The difference of the two is put in line with the springs of the pad: it is nothing with
+//!   small elements, and goes on smoothly to no hold at all when a goes to 0. So the result does not
+//!   jump where a pad begins. It counts for as much of a as a pad at 90° has more, and as the sheet does not go
+//!   on over the other part beside the pad, which holds the turn there: the share 1 − g min(1, 2a/t), with g
+//!   from 0 to 1 over one thickness, and t the thinner of the two sheets. With all of it the pad of a usual
+//!   angle would be right against its mesh but not against the solid, as the theory of sheets is too soft at a
+//!   corner by about the same (docs/BENCHMARKS.md, section 20).
 //! * **A beam along a sheet:** ⟦u⟧ on the middle of the sheet below the beam's line and ⟦θ⟧ about the
 //!   beam. The arm is in the beam: the distance from its line to the middle of the sheet.
+//!   The elements of the beam are often shorter than those of the sheet. A hat for each of its nodes would then
+//!   ask the sheet for a shape that it does not have, and the forces of the joint would jump up and down
+//!   along it. So a hat is at least [`APART`] distances between the nodes of the sheet long, over
+//!   several elements of the beam if need be; the force along the joint is then a straight line over them.
 //! * **The end of a beam on a sheet:** a force on one point of a sheet moves it by an amount that grows
 //!   with a finer mesh, and a moment about its normal meets almost no resistance. So the end holds
 //!   the sheet over the beam's cross-section, projected onto the sheet along the beam. The section is
@@ -224,11 +246,17 @@ struct Ground {
 struct Pad {
     /// Which edge of the element is at the fold.
     edge: usize,
-    /// Where its corners are along that edge, 0 to 1, and across the pad, −1 to 1.
+    /// Where its corners are along that edge, 0 to 1, and across the pad from its middle (mm), from the
+    /// sheet with the lower number to the other one.
     along: [f64; 3],
     across: [f64; 3],
-    /// The names of the hats on its two sides.
-    sides: [usize; 2],
+    /// The name of its hats: the two sheets it is below.
+    name: usize,
+    /// Half the width of the whole pad, and the thickness of the thinner of the two sheets at the corner (mm).
+    half: f64,
+    thin: f64,
+    /// Whether the sheet goes on over the other part beside the pad, for one thickness: 0 to 1.
+    goes_on: f64,
 }
 
 impl Ground {
@@ -307,23 +335,18 @@ fn without(poly: Vec<[f64; 2]>, mut less: [[f64; 2]; 3]) -> Vec<Vec<[f64; 2]>> {
 }
 
 impl Pad {
-    /// The hats at the place `rs` of the pad of element `e`: along the fold those of an edge on elements
-    /// with sides of `other`, across it from one side to the other.
-    fn hats(&self, e: usize, rs: [f64; 2], maker: &Maker, other: f64) -> Vec<(Hat, f64)> {
+    /// The hats at the place `rs` of the pad of element `e`, those of an edge on elements with sides of
+    /// `other`; and how far across the pad the place is.
+    fn hats(&self, e: usize, rs: [f64; 2], maker: &Maker, other: f64) -> (Vec<(Hat, f64)>, f64) {
         let nodes = maker.mesh().shells.tris[e];
         let ends = [nodes[self.edge], nodes[(self.edge + 1) % 3]];
         let parts = parts(maker.edge_length(e, self.edge), other, MANY, SPAN);
-        let across = between(&self.across, rs);
         let t = between(&self.along, rs).clamp(0.0, 1.0);
-        let line = on_line(ends, 3 * e + self.edge, parts, t);
-        let sides = [(0, 0.5 * (1.0 - across)), (1, 0.5 * (1.0 + across))];
-        (sides.into_iter())
-            .flat_map(|(k, w)| {
-                // Kinds of their own, beside those of the elements.
-                let kind = 2 + 2 * self.sides[k];
-                line.map(|([own, id, sub], hat)| ([kind + own, id, sub], w * hat))
-            })
-            .collect()
+        // Kinds of their own, beside those of the elements.
+        let kind = PADS + 2 * self.name;
+        let hats = on_line(ends, 3 * e + self.edge, parts, t)
+            .map(|([own, id, sub], hat)| ([kind + own, id, sub], hat));
+        (hats.to_vec(), between(&self.across, rs))
     }
 }
 
@@ -348,6 +371,17 @@ struct Gather {
 
 /// Which hat: its kind, the node or element it belongs to, and its number in that element.
 type Hat = [usize; 3];
+/// Kinds of hats from this number on are those of pads.
+const PADS: usize = 2;
+/// 1/(1 − ν²) for ν = 0.3, which makes Young's modulus that of a slice that cannot get wider.
+const PLANE: f64 = 1.1;
+/// A strip narrower than this share of its pad gets a note.
+const NARROW: f64 = 0.75;
+/// Where one sheet is this many times as thick as the next, with a step between them, a joint of the thinner
+/// one gets a note.
+const STEP: f64 = 1.3;
+/// More than the faces of any shell.
+const NAMES: usize = 1 << 28;
 
 /// What is summed up for one hat.
 #[derive(Default)]
@@ -358,6 +392,66 @@ struct Sum {
     place: Point,
     /// Per condition the numbers for the unknowns of side a and side b.
     conditions: Vec<[Numbers; 2]>,
+    /// For a pad: ∫ψ s and ∫ψ s² of the distance s from its middle, ∫ψ h of the size h of the
+    /// elements below it, and ∫ψ of [`Pad::goes_on`].
+    across: [f64; 4],
+    /// Half the width of the whole pad, and [`Pad::thin`].
+    half: f64,
+    thin: f64,
+    /// How many conditions of a pad hold means; the others hold first moments.
+    held: usize,
+}
+
+impl Sum {
+    /// Half the width of the strip of a pad that is on the other part.
+    fn half_on(&self) -> f64 {
+        (3.0 * self.across[1] / self.size).sqrt()
+    }
+
+    /// Whether a good part of the pad is not on the other part, and its sheet not beside it.
+    fn is_narrow(&self) -> bool {
+        self.half_on() < NARROW * self.half && self.across[3] < 0.5 * self.size
+    }
+
+    /// The stiffness of a condition of a pad, against its mean movement or its turn. `u`: the stiffness of
+    /// the joint per area; `e_solid`: Young's modulus of a solid below it. See "The give below a
+    /// pad" in the module notes.
+    fn pad_stiffness(&self, mean: bool, u: f64, e_solid: Option<f64>) -> f64 {
+        let (whole, a) = (self.size, self.half_on());
+        if a.is_nan() || a <= 1e-9 * self.half {
+            return 0.0;
+        }
+        let h = self.across[2] / whole;
+        let share = 1.0 - (2.0 * a / self.thin).min(1.0) * self.across[3] / whole;
+        let give = e_solid.map_or(0.0, |e| share / (std::f64::consts::PI * PLANE * e));
+        // The length below the hat is ∫ψ/2a. The condition is g = δ ∫ψ or g = θ ∫ψ s², and its energy
+        // ½ k g² should be ½ K δ² or ½ K θ² per length.
+        if mean {
+            let soft = give * 2.0 * (1.0 + (h / a).powi(2)).sqrt().ln();
+            1.0 / (whole / u + 2.0 * a * whole * soft)
+        } else {
+            let second = self.across[1];
+            let soft = give * 4.0 * h * h / (a * a * (a * a + h * h));
+            1.0 / (second / u + 2.0 * a * second * second / whole * soft)
+        }
+    }
+
+    /// Takes the first moments of the opening of a pad, about the middle of the
+    /// strip that is on the other part.
+    fn centre(&mut self) {
+        let middle = self.across[0] / self.size;
+        self.across[1] = (self.across[1] - middle * self.across[0]).max(0.0);
+        self.across[0] = 0.0;
+        let (means, moments) = self.conditions.split_at_mut(self.held);
+        for (to, from) in moments.iter_mut().zip(means) {
+            for (to, from) in to.iter_mut().zip(from) {
+                for (n, v) in from {
+                    let to = to.entry(*n).or_default();
+                    *to = add_scaled(*to, -middle, *v);
+                }
+            }
+        }
+    }
 }
 
 /// An edge or a beam whose elements are this many times as long as those of the other side gets more hats
@@ -380,6 +474,59 @@ const LEAST_HATS: usize = 100;
 const TURNS_BY_HATS: f64 = 0.5;
 /// Where they do not, it is taken from this many elements.
 const SAMPLE: usize = 24;
+
+/// The hats of a joint along a beam are at least this many times as far apart as the nodes of the sheet
+/// there. With one hat per node of the beam the forces were smooth above it and jumped below it
+/// (docs/BENCHMARKS.md, section 17).
+const APART: f64 = 1.5;
+
+/// Which elements of a beam along a sheet lie under one hat. `shares`: for every element its length over the
+/// least one of a hat, or `None` where there is no sheet below it, and whether it goes on from the one before.
+fn under_one_hat(shares: &[(Option<f64>, bool)]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    while from < shares.len() {
+        let mut to = from + 1;
+        if shares[from].0.is_some() {
+            while (shares.get(to)).is_some_and(|(share, goes_on)| share.is_some() && *goes_on) {
+                to += 1;
+            }
+        }
+        let share = |i: usize| shares[i].0.unwrap_or(1.0);
+        let whole: f64 = (from..to).map(share).sum();
+        // Hats of the same length, if every element is shorter than one.
+        let least = if (from..to).all(|i| share(i) < 1.0) {
+            whole / whole.floor().max(1.0)
+        } else {
+            1.0
+        } * (1.0 - 1e-9);
+        let first = out.len();
+        let (mut start, mut sum) = (from, 0.0);
+        for i in from..to {
+            // A long element keeps its own hats; what is short before it goes to the hat before that.
+            if share(i) >= 1.0 && start < i && first < out.len() {
+                if let Some(last) = out.last_mut() {
+                    last.end = i;
+                }
+                (start, sum) = (i, 0.0);
+            }
+            sum += share(i);
+            if sum >= least {
+                out.push(start..i + 1);
+                (start, sum) = (i + 1, 0.0);
+            }
+        }
+        if start < to {
+            let some = first < out.len();
+            match out.last_mut().filter(|_| some) {
+                Some(last) => last.end = to,
+                None => out.push(start..to),
+            }
+        }
+        from = to;
+    }
+    out
+}
 
 fn parts(own: f64, other: f64, many: f64, span: f64) -> usize {
     if own > many * other && other > 0.0 {
@@ -500,14 +647,32 @@ impl Gather {
         hat.place = add_scaled(hat.place, weight, at);
     }
 
+    /// What a pad needs besides [`Gather::weigh`].
+    fn weigh_pad(&mut self, hat: Hat, weight: f64, [s, h]: [f64; 2], pad: &Pad, held: usize) {
+        let hat = self.hats.entry(hat).or_default();
+        for (to, v) in hat.across.iter_mut().zip([s, s * s, h, pad.goes_on]) {
+            *to += weight * v;
+        }
+        (hat.half, hat.thin, hat.held) = (pad.half, pad.thin, held);
+    }
+
     /// The conditions, each with the stiffness that `k` gives for its hat's ∫ψ.
     fn holds(self, k: impl Fn(usize, f64) -> f64) -> Vec<Hold> {
+        self.holds_by(|_, i, sum| k(i, sum.size))
+    }
+
+    /// The same with the hat and its sums.
+    fn holds_by(self, k: impl Fn(&Hat, usize, &Sum) -> f64) -> Vec<Hold> {
         let mut out = Vec::new();
-        for hat in self.hats.into_values() {
-            let (whole, conditions) = (hat.size, hat.conditions);
+        for (name, hat) in self.hats {
+            let whole = hat.size;
             if whole <= 0.0 {
                 continue;
             }
+            let stiff: Vec<f64> = (0..hat.conditions.len())
+                .map(|i| k(&name, i, &hat))
+                .collect();
+            let conditions = hat.conditions;
             let all = |side: usize| -> BTreeSet<usize> {
                 (conditions.iter())
                     .flat_map(|c| c[side].keys().copied())
@@ -525,12 +690,11 @@ impl Gather {
                     [row(&c[0], &a), row(&c[1], &b)].concat()
                 })
                 .collect();
-            let k = (0..rows.len()).map(|i| k(i, whole)).collect();
             out.push(Hold {
                 nodes,
                 on_a: a.len(),
                 rows,
-                k,
+                k: stiff,
                 size: whole,
                 at: hat.place.map(|v| v / whole),
                 apart: false,
@@ -1186,7 +1350,7 @@ impl Thin<'_> {
 
     /// Thickness and Young's modulus of an element.
     fn sheet_of(&self, e: usize) -> (f64, f64) {
-        let t = self.mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+        let t = self.thickness_of(e).unwrap_or(0.0);
         let of = self.shells.iter().find(|s| s.elements.contains(&e));
         (t, of.map_or(0.0, |s| s.material.youngs_modulus))
     }
@@ -1240,6 +1404,7 @@ impl Thin<'_> {
             tm,
             joint,
             far,
+            limit,
             e_solid,
             units: project.display_units,
         };
@@ -1338,8 +1503,9 @@ impl Ground {
             let [a, b] = [c.edge, (c.edge + 1) % 3].map(|k| patches[own].at[k]);
             let [from, to] = c.reach;
             let at = |x: Point, s: f64| add_scaled(x, s, c.into);
-            // −1 and 1 at the two sides of the whole pad.
-            let s = |by: f64| 2.0 * (by + c.behind) / (c.behind + to) - 1.0;
+            // From the middle of the whole pad, the same way for both sheets that share it.
+            let way = if c.sides[0] < c.sides[1] { 1.0 } else { -1.0 };
+            let s = |by: f64| way * (by - 0.5 * (to - c.behind));
             let (p, q) = (s(from), s(to));
             for (at, along, across) in [
                 (
@@ -1363,7 +1529,10 @@ impl Ground {
                     edge: c.edge,
                     along,
                     across,
-                    sides: c.sides,
+                    name: c.sides[0].min(c.sides[1]) * NAMES + c.sides[0].max(c.sides[1]),
+                    half: 0.5 * (to + c.behind),
+                    thin: c.thin,
+                    goes_on: c.goes_on,
                 });
             }
         }
@@ -1380,8 +1549,42 @@ struct BelowCorner {
     /// From where to where the pad goes along `into`, and how far the whole pad goes the other way (mm).
     reach: [f64; 2],
     behind: f64,
-    /// See [`Pad::sides`].
+    /// The numbers of the sheet behind the fold (0: there is none) and of this one.
     sides: [usize; 2],
+    /// See [`Pad::thin`] and [`Pad::goes_on`].
+    thin: f64,
+    goes_on: f64,
+    worse: Worse,
+}
+
+/// How much too far a sheet moves that stands on this one, by the shape of the corner.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Worse {
+    Usual,
+    /// About this (%) at a length of 13 thicknesses.
+    By(u8),
+    Most,
+}
+
+/// For a foot `ratio` times as thick as its upright, and the cosine of the angle between the legs.
+/// Measured against solids (docs/BENCHMARKS.md, section 20): foot and upright of 5/3 +9.5 %, 6/3 +13.7 %, 8/3
+/// +23.5 %; 60° +10.8 %, 45° +20.8 %, 30° +47.4 %.
+fn worse(ratio: f64, cos: f64) -> Worse {
+    let thick = match ratio {
+        r if r <= 1.1 => Worse::Usual,
+        r if r <= 1.7 => Worse::By(10),
+        r if r <= 2.01 => Worse::By(15),
+        r if r <= 2.7 => Worse::By(25),
+        _ => Worse::Most,
+    };
+    let acute = match cos.clamp(-1.0, 1.0).acos().to_degrees() {
+        a if a >= 85.0 => Worse::Usual,
+        a if a >= 59.5 => Worse::By(10),
+        a if a >= 44.5 => Worse::By(20),
+        a if a >= 29.5 => Worse::By(50),
+        _ => Worse::Most,
+    };
+    thick.max(acute)
 }
 
 /// Between values at the corners of a triangle.
@@ -1397,8 +1600,9 @@ struct Maker<'m> {
     thin: &'m Thin<'m>,
     tm: &'m crate::ties::TieMesh<'m>,
     joint: &'m Joint,
-    /// The largest distance of the two sides (mm).
+    /// The largest distance of the two sides (mm), and of their materials.
     far: f64,
+    limit: f64,
     e_solid: Option<f64>,
     units: DisplayUnits,
 }
@@ -1769,11 +1973,12 @@ impl Maker<'_> {
         Ok(out)
     }
 
-    /// The pads below the corners of the sheets of `ground`, on the side of `other`.
-    fn below_corners(&self, ground: &Ground, other: &Ground) -> Vec<BelowCorner> {
-        let mut out = Vec::new();
+    /// The pads below the corners of the sheets of `ground`, on the side of `other`; and whether one
+    /// of them goes on as a thicker one there, with a step.
+    fn below_corners(&self, ground: &Ground, other: &Ground) -> (Vec<BelowCorner>, bool) {
+        let (mut out, mut step) = (Vec::new(), false);
         if ground.elements.is_empty() {
-            return out;
+            return (out, step);
         }
         let shells = &self.mesh().shells;
         let own: BTreeSet<usize> = ground.elements.iter().copied().collect();
@@ -1805,11 +2010,24 @@ impl Maker<'_> {
                 let ends = [here.1, (here.1 + 1) % 3];
                 let nodes = shells.tris[here.0];
                 let meets = self.thin.middle_of(here.0).is_some_and(|(x, _)| {
-                    (ends.iter()).all(|k| norm(sub(x[*k], self.thin.points[nodes[*k]])) < 0.1 * t)
+                    let near = if self.thin.in_wedge(here.0) { 0.5 } else { 0.1 };
+                    (ends.iter()).all(|k| norm(sub(x[*k], self.thin.points[nodes[*k]])) < near * t)
                 });
                 let near = other
                     .patches
                     .nearest(middle, self.far + t + largest(&other.room));
+                let thicker = |x: &(usize, usize)| {
+                    let own = self.thin.middle_of(here.0).map(|m| m.0[here.1]);
+                    let apart = self.thin.middle_of(x.0).is_some_and(|(y, _)| {
+                        let next = shells.tris[x.0].iter().position(|m| *m == nodes[here.1]);
+                        next.zip(own)
+                            .is_some_and(|(k, own)| norm(sub(y[k], own)) > 0.1 * t)
+                    });
+                    apart
+                        && self.thin.sheet_of(x.0).0 > STEP * t
+                        && look(*x).is_some_and(|(m, ..)| dot(m, n).abs() > 0.7)
+                };
+                step |= near.is_some() && there.iter().any(thicker);
                 let Some(foot) = near.filter(|_| meets) else {
                     continue;
                 };
@@ -1842,7 +2060,30 @@ impl Maker<'_> {
                     Some((e, _)) => (0.0, reach(into.map(|v| -v)), face(*e)),
                     None => (-far, far, 0),
                 };
+                let thin = others.iter().map(|x| x.1).fold(t, f64::min);
+                // Places beside the pad, up to one thickness of this sheet.
+                const LOOKS: usize = 16;
+                let on = |k: usize| {
+                    let by = far + (k as f64 + 0.5) / LOOKS as f64 * t;
+                    let x = add_scaled(middle, by, into);
+                    let near = |g: &Ground, reach: f64| {
+                        let foot = g.patches.nearest(x, reach + largest(&g.room));
+                        foot.is_some_and(|f| f.distance <= reach + g.room[f.patch])
+                    };
+                    near(ground, 0.1 * t) && near(other, self.far)
+                };
+                let goes_on = (0..LOOKS).filter(|k| on(*k)).count() as f64 / LOOKS as f64;
+                // Those that stand up, not a sheet that goes on behind. A gentle fold between two
+                // thicknesses is calculated as a wedge, and is not worse.
+                let worse = (others.iter())
+                    .filter(|((_, w, _), _)| dot(*w, to).abs() > 0.1)
+                    .filter(|_| !self.thin.in_wedge(here.0))
+                    .map(|((_, w, _), other)| worse(t / other, dot(*w, into)))
+                    .fold(Worse::Usual, Worse::max);
                 out.push(BelowCorner {
+                    worse,
+                    thin,
+                    goes_on,
                     element: here.0,
                     edge: here.1,
                     into,
@@ -1852,21 +2093,28 @@ impl Maker<'_> {
                 });
             }
         }
-        out
+        (out, step)
     }
 
     /// Faces of sheets on faces of sheets or solids.
     fn faces(&self, a: &Side, b: &Side) -> Result<SheetTie, SolveError> {
         let ground = |s: &Side| -> Result<Ground, SolveError> {
             match s {
-                Side::Sheets(list) => Ok(self.thin.sheets_as_ground(list.clone())),
+                Side::Sheets(list) => {
+                    // The other sheet of a gentle fold can lie on the other part too (`super::wedges`).
+                    let mut list = list.clone();
+                    list.extend(self.thin.beside_in_wedges(&list));
+                    Ok(self.thin.sheets_as_ground(list))
+                }
                 Side::Solid(tris) => self.thin.solids_as_ground(tris, self.tm),
                 _ => Err(SolveError::EmptyTarget(self.joint.name.clone())),
             }
         };
         let (mut ga, mut gb) = (ground(a)?, ground(b)?);
-        let (on_a, on_b) = (self.below_corners(&ga, &gb), self.below_corners(&gb, &ga));
+        let ((on_a, step_a), (on_b, step_b)) =
+            (self.below_corners(&ga, &gb), self.below_corners(&gb, &ga));
         let corners = !(on_a.is_empty() && on_b.is_empty());
+        let worse = (on_a.iter().chain(&on_b).map(|c| c.worse)).fold(Worse::Usual, Worse::max);
         ga.add_pads(on_a);
         gb.add_pads(on_b);
         // The hats are those of the smaller elements, whichever side comes first.
@@ -1888,7 +2136,10 @@ impl Maker<'_> {
         let mut h_min = f64::INFINITY;
         // The size of the elements that have only pads on the other side.
         let mut h_pads = f64::INFINITY;
-        let reach = self.far + largest(&own.room) + largest(&other.room);
+        let deepest = (self.thin.wedges.thick.values())
+            .flat_map(|x| x.1)
+            .fold(0.0, f64::max);
+        let reach = self.far + 0.5 * deepest + largest(&own.room) + largest(&other.room);
         let boxes: Vec<(Point, Point)> = (other.patches.list.iter())
             .map(|p| grown(&p.at, reach))
             .collect();
@@ -1965,7 +2216,19 @@ impl Maker<'_> {
                         let (_, [dr, ds]) = patch.point(rs);
                         let w = w * part * norm(cross(dr, ds));
                         let (on, _, d) = over.nearest(m.at);
-                        if d > self.far + own.room[i] + other.room[j] {
+                        let mut far = self.far;
+                        // In a wedge the thickness changes, so it is the gap of the materials that counts.
+                        let deep = |g: &Ground, i: usize, rs: [f64; 2]| {
+                            let e = *g.elements.get(i)?;
+                            // A pad goes on as thick as the sheet is at the fold.
+                            let at = |p: &Pad| on_edge(p.edge, between(&p.along, rs)).0;
+                            Some((e, self.thin.half_at(e, g.pad(i).map_or(rs, at))?))
+                        };
+                        let halves = [deep(own, i, rs), deep(other, j, on)];
+                        if halves.iter().flatten().any(|(e, _)| self.thin.in_wedge(*e)) {
+                            far = halves.iter().flatten().map(|x| x.1).sum::<f64>() + self.limit;
+                        }
+                        if d > far + own.room[i] + other.room[j] {
                             continue;
                         }
                         let (second, o) =
@@ -1989,9 +2252,10 @@ impl Maker<'_> {
                         } else {
                             AXES.to_vec()
                         };
-                        for d in directions {
-                            rows.push([along(&m, d, arms[0]), less(along(&o, d, arms[1]))]);
+                        for d in &directions {
+                            rows.push([along(&m, *d, arms[0]), less(along(&o, *d, arms[1]))]);
                         }
+                        let directions = directions.len();
                         if both_sheets && !sliding {
                             for d in AXES {
                                 // In the sheet only: about its normal there is nothing to hold.
@@ -2000,10 +2264,31 @@ impl Maker<'_> {
                             }
                         }
                         // On a pad its own hats, whichever side it is on.
-                        let hats: Vec<(Hat, f64)> = match (own.pad(i), other.pad(j)) {
-                            (Some(pad), _) => pad.hats(own.elements[i], rs, self, other_side),
-                            (None, Some(pad)) => pad.hats(other.elements[j], on, self, side(patch)),
-                            _ => on_face(corner_of(i), i, parts, rs).to_vec(),
+                        let pad = match (own.pad(i), other.pad(j)) {
+                            (Some(pad), _) => {
+                                let hats = pad.hats(own.elements[i], rs, self, other_side);
+                                Some((hats, pad, side(over)))
+                            }
+                            (None, Some(pad)) => {
+                                let hats = pad.hats(other.elements[j], on, self, side(patch));
+                                Some((hats, pad, side(patch)))
+                            }
+                            _ => None,
+                        };
+                        let held = rows.len();
+                        let hats = match pad {
+                            Some(((hats, s), pad, h)) => {
+                                // The turn of the pad: the first moment of the opening across it.
+                                for i in 0..directions {
+                                    let moment = |r: &Vec<f64>| r.iter().map(|v| s * v).collect();
+                                    rows.push(rows[i].each_ref().map(moment));
+                                }
+                                for (name, hat) in &hats {
+                                    gather.weigh_pad(*name, w * hat, [s, h], pad, held);
+                                }
+                                hats
+                            }
+                            None => on_face(corner_of(i), i, parts, rs).to_vec(),
                         };
                         for (name, hat) in hats {
                             gather.weigh(name, w * hat, place);
@@ -2045,16 +2330,65 @@ impl Maker<'_> {
         let u = STIFF * e_min * (t_min / (h_min * h_min)).min(1.0 / h_min);
         let turn = STIFF * e_min * t_min.powi(3) / (12.0 * h_min * h_min);
         let held = if sliding { 1 } else { 3 };
-        out.holds = gather.holds(|i, whole| if i < held { u / whole } else { turn / whole });
+        let pads = (gather.hats.iter_mut()).filter(|(name, sum)| name[0] >= PADS && sum.size > 0.0);
+        pads.for_each(|(_, sum)| sum.centre());
+        let narrow = (gather.hats.iter())
+            .filter(|(name, sum)| name[0] >= PADS && sum.size > 0.0)
+            .any(|(_, sum)| sum.is_narrow());
+        let e_solid = self.e_solid;
+        out.holds = gather.holds_by(|name, i, sum| {
+            if name[0] >= PADS && (i < held || i >= sum.held) {
+                sum.pad_stiffness(i < held, u, e_solid)
+            } else if i < held {
+                u / sum.size
+            } else {
+                turn / sum.size
+            }
+        });
         out.area = middle.size;
         out.sliding = sliding;
         out.on_faces = true;
         if corners {
+            // Measured against solids: docs/BENCHMARKS.md, section 20.
+            let why = "because the sheet below is the thicker one or the angle between the two is below 90°.";
+            let much = match worse {
+                Worse::Usual => "Pushed across its bend it moves about 5 % too far if it is 10 times as long as it is \
+                                 thick, more if it is shorter and less if it is longer."
+                    .to_string(),
+                Worse::By(percent) => format!(
+                    "Pushed across its bend it moves {} too far if it is 13 times as long as it is thick, and more if \
+                     it is shorter, {why}{}",
+                    match percent {
+                        10 => "about 10 %".to_string(),
+                        _ => format!("up to about {percent} %"),
+                    },
+                    if percent > 10 { " Calculate the part as a solid if that matters." } else { "" }
+                ),
+                Worse::Most => format!(
+                    "Pushed across its bend it moves much too far, by a quarter to a half or more, {why} Calculate the \
+                     part as a solid."
+                ),
+            };
             out.notes.push(format!(
-                "Joint '{}': a sheet has a corner on this joint. The part of the sheet that stands up \
-                 there moves a little too far: by about 5 % if it is 10 times as long as it is thick, \
-                 less if it is longer. It is more, up to about 10 %, if it is shorter, if the part \
-                 below is the thicker one, or if the angle is below 90°.",
+                "Joint '{}': a sheet has a corner on this joint. The part of it that stands up there does not \
+                 move just as far as in a solid. {much} Pushed along its bend, or if the angle is well above \
+                 90°, it can also move up to about 5 % too little.",
+                self.joint.name
+            ));
+        }
+        if narrow {
+            out.notes.push(format!(
+                "Joint '{}': only a narrow strip below the corner of a sheet is on the other part. How much \
+                 the corner turns there is not exact: the movement can be up to a quarter too small. Use \
+                 smaller elements there, or let the sheet lie on more of the other part.",
+                self.joint.name
+            ));
+        }
+        if step_a || step_b {
+            out.notes.push(format!(
+                "Joint '{}': a sheet on this joint goes on as a thicker one, with a step. The thin one bends and \
+                 shears right beside the step in a way that sheets do not show, so the thicker one can move up to a \
+                 fifth too little, and with elements larger than about twice the thickness also a fifth too much.",
                 self.joint.name
             ));
         }
@@ -2079,7 +2413,15 @@ impl Maker<'_> {
         let mut middle = Middle::default();
         let mut used = BTreeSet::new();
         let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
-        for &r in rods {
+        // The elements of the sheet below each element of the beams, and its share of a hat.
+        let per_side = if self.mesh().shells.tri_mid.is_empty() {
+            1.0
+        } else {
+            2.0
+        };
+        let mut below = Vec::with_capacity(rods.len());
+        let mut shares = Vec::with_capacity(rods.len());
+        for (i, &r) in rods.iter().enumerate() {
             let rod = &self.thin.rods[r];
             if rod.hinges != [false; 2] {
                 return Err(SolveError::NotSupported(format!(
@@ -2089,48 +2431,80 @@ impl Maker<'_> {
                 )));
             }
             let ends = rod.nodes.map(|n| self.mesh().nodes[n]);
-            let nodes = self.thin.group(&rod.nodes);
             let at = |t: f64| add_scaled(ends[0], t, sub(ends[1], ends[0]));
             let find = |t: f64| {
                 let foot = (ground.patches).nearest(at(t), self.far + largest(&ground.room))?;
                 (foot.distance <= self.far + ground.room[foot.patch]).then_some(foot.patch)
             };
             let there = stretches(16, find);
-            let parts = self.on_the_other(rod.beam.length, &there, ground);
-            for (from, to, patch) in there {
-                for (t, w) in points((from, to)) {
-                    let m = rod.beam.motion(ends, t);
-                    let w = w * rod.beam.length;
-                    let (place, _, _) = ground.patches.list[patch].nearest(m.at);
-                    let (second, o) =
-                        self.thin
-                            .motion_on(ground, &mut shells, patch, place, self.tm)?;
-                    // On the middle of the sheet, so that the arm is the beam's.
-                    let arm = sub(o.at, m.at);
-                    let axis = m.normal;
-                    let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
-                        .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
-                        .chain([[about(&m, axis), less(about(&o, axis))]])
-                        .collect();
-                    for (name, hat) in on_line(rod.nodes, r, parts, t) {
-                        gather.weigh(name, w * hat, o.at);
-                        for (i, [p, q]) in rows.iter().enumerate() {
-                            Self::add(
-                                &mut gather,
-                                (name, i, w * hat),
-                                (&nodes, p),
-                                (&second, q),
-                                swapped,
-                            );
+            // Counted with the elements at each place, so that a hat suits those that it lies on.
+            let (on, hats) = there
+                .iter()
+                .fold((0.0, 0.0), |(on, hats), (from, to, patch)| {
+                    let apart = side(&ground.patches.list[*patch]) / per_side;
+                    (on + to - from, hats + (to - from) / (APART * apart))
+                });
+            let share = (on > 0.0).then_some(hats / on * rod.beam.length);
+            let before = i.checked_sub(1).map(|k| &self.thin.rods[rods[k]]);
+            let goes_on = before.is_some_and(|b| b.nodes[1] == rod.nodes[0]);
+            shares.push((share, goes_on));
+            below.push(there);
+        }
+        for under in under_one_hat(&shares) {
+            let own = &rods[under.clone()];
+            let whole: f64 = own.iter().map(|r| self.thin.rods[*r].beam.length).sum();
+            let hats_at = [
+                self.thin.rods[own[0]].nodes[0],
+                self.thin.rods[own[own.len() - 1]].nodes[1],
+            ];
+            let mut before = 0.0;
+            for (&r, there) in own.iter().zip(&below[under]) {
+                let rod = &self.thin.rods[r];
+                let ends = rod.nodes.map(|n| self.mesh().nodes[n]);
+                let nodes = self.thin.group(&rod.nodes);
+                // Where the element is between the two hats.
+                let (first, share) = (before / whole, rod.beam.length / whole);
+                before += rod.beam.length;
+                let parts = if own.len() == 1 {
+                    self.on_the_other(whole, there, ground)
+                } else {
+                    1
+                };
+                for &(from, to, patch) in there {
+                    for (t, w) in points((from, to)) {
+                        let m = rod.beam.motion(ends, t);
+                        let w = w * rod.beam.length;
+                        let (place, _, _) = ground.patches.list[patch].nearest(m.at);
+                        let (second, o) =
+                            self.thin
+                                .motion_on(ground, &mut shells, patch, place, self.tm)?;
+                        // On the middle of the sheet, so that the arm is the beam's.
+                        let arm = sub(o.at, m.at);
+                        let axis = m.normal;
+                        let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
+                            .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
+                            .chain([[about(&m, axis), less(about(&o, axis))]])
+                            .collect();
+                        for (name, hat) in on_line(hats_at, own[0], parts, first + t * share) {
+                            gather.weigh(name, w * hat, o.at);
+                            for (i, [p, q]) in rows.iter().enumerate() {
+                                Self::add(
+                                    &mut gather,
+                                    (name, i, w * hat),
+                                    (&nodes, p),
+                                    (&second, q),
+                                    swapped,
+                                );
+                            }
                         }
+                        middle.add(w, o.at);
+                        let on = ground.elements[patch];
+                        used.insert(on);
+                        let (t, young) = self.thin.sheet_of(on);
+                        (e_min, t_min) = (e_min.min(young), t_min.min(t));
                     }
-                    middle.add(w, o.at);
-                    let on = ground.elements[patch];
-                    used.insert(on);
-                    let (t, young) = self.thin.sheet_of(on);
-                    (e_min, t_min) = (e_min.min(young), t_min.min(t));
+                    h_min = h_min.min(whole);
                 }
-                h_min = h_min.min(rod.beam.length);
             }
         }
         let u = STIFF * e_min * t_min / h_min;
@@ -2617,6 +2991,31 @@ mod tests {
         let got = sum_of_products(&terms);
         assert!((got - want).abs() < 1e-15, "{got} {want}");
         assert_ne!(terms.iter().map(|(a, b)| a * b).sum::<f64>(), want);
+    }
+
+    #[test]
+    fn short_elements_share_a_hat() {
+        let all = |share: f64, n: usize| vec![(Some(share), true); n];
+        // Long ones have their own.
+        for share in [1.0, 1.4, 20.0] {
+            let own: Vec<_> = (0..5).map(|i| i..i + 1).collect();
+            assert_eq!(under_one_hat(&all(share, 5)), own);
+        }
+        // Short ones are put together evenly.
+        assert_eq!(under_one_hat(&all(0.5, 8)), [0..2, 2..4, 4..6, 6..8]);
+        assert_eq!(under_one_hat(&all(0.4, 9)), [0..3, 3..6, 6..9]);
+        let one = under_one_hat(&all(0.1, 6));
+        assert_eq!((one.len(), one[0].clone()), (1, 0..6));
+        // Not over a gap in the sheet, nor to a beam that does not go on.
+        let mut row = all(0.4, 9);
+        row[4].0 = None;
+        row[7].1 = false;
+        assert_eq!(under_one_hat(&row), [0..4, 4..5, 5..7, 7..9]);
+        // Beside long ones, which stay as they are.
+        let row: Vec<_> = [2.0, 0.6, 0.6, 0.6, 3.0, 0.2]
+            .map(|s| (Some(s), true))
+            .to_vec();
+        assert_eq!(under_one_hat(&row), [0..1, 1..4, 4..6]);
     }
 
     #[test]

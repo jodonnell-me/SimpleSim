@@ -64,7 +64,7 @@
 //! Their sign on the drawn surface says which side is pushed, and their value counts at the place on that side.
 //! Where they have no value there, or the other sign, the value on the drawn surface or zero does.
 
-use super::shells::middle_point;
+use super::shells::{NEARLY_FLAT, middle_point};
 use super::{Groups, ShellPart, Thin};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
@@ -418,7 +418,8 @@ impl Sides {
             let line = of_edge(k, ids.len())
                 .map(|i| {
                     let sheets = wanted.get(&spaces.root(place(e, i, side)));
-                    middle_point(nodes[ids[i]], sheets.map_or(&[], Vec::as_slice))
+                    let sheets = sheets.map_or(&[][..], Vec::as_slice);
+                    middle_point(nodes[ids[i]], sheets, NEARLY_FLAT)
                 })
                 .collect();
             out.ends.insert((e, k, side), line);

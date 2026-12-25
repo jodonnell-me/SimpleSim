@@ -32,7 +32,7 @@
 //! **Loads on faces** stay on the whole CAD face, with their arms, as the pressure on the outside also acts
 //! on the corner. Weight, edges, joints and connectors are on the sheet as it is calculated.
 
-use super::shells::middle_point;
+use super::shells::{NEARLY_FLAT, middle_point};
 use crate::element2d::TRI_EDGES;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::{FeMesh, Point};
@@ -72,6 +72,8 @@ type Round = Vec<(Point, f64)>;
 struct Folds<'m> {
     mesh: &'m FeMesh,
     round: &'m HashMap<usize, Round>,
+    /// Where they meet at the folds of [`super::wedges`].
+    points: &'m BTreeMap<usize, Point>,
 }
 
 impl Folds<'_> {
@@ -99,8 +101,11 @@ impl Folds<'_> {
     /// From a node of a fold to where the middles meet.
     fn way(&self, node: usize) -> Point {
         let x = self.mesh.nodes[node];
+        if let Some(p) = self.points.get(&node) {
+            return sub(*p, x);
+        }
         let round = self.round.get(&node).map_or(&[][..], Vec::as_slice);
-        sub(middle_point(x, round), x)
+        sub(middle_point(x, round, NEARLY_FLAT), x)
     }
 
     /// The part of `way` in the plane of a sheet at a node. (From the CAD node x it is the same as from
@@ -224,10 +229,18 @@ impl Free {
     }
 }
 
-/// `round`: the sheets round every node.
-pub(super) fn middles(mesh: &FeMesh, round: &HashMap<usize, Round>) -> Middles {
+/// `round`: the sheets round every node; `points`: where the middles are at the folds of [`super::wedges`].
+pub(super) fn middles(
+    mesh: &FeMesh,
+    round: &HashMap<usize, Round>,
+    points: &BTreeMap<usize, Point>,
+) -> Middles {
     let shells = &mesh.shells;
-    let folds = Folds { mesh, round };
+    let folds = Folds {
+        mesh,
+        round,
+        points,
+    };
     let mut out = Middles::default();
     if !round.keys().any(|n| folds.is_fold(*n)) {
         return out;

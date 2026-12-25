@@ -117,11 +117,10 @@ impl<'t> Grips<'t> {
 
     /// The middles of an element at its nodes, its unit normal in the middle and its thickness.
     fn element(&self, e: usize) -> Option<(Vec<Point>, Point, f64)> {
-        let shells = &self.thin.mesh.shells;
         let (middles, normals) = self.thin.middle_of(e)?;
         let sum = (normals.iter()).fold([0.0; 3], |s, n| add_scaled(s, 1.0, *n));
         let normal = crate::surface::unit(sum)?;
-        Some((middles, normal, shells.face_of(e)?.thickness))
+        Some((middles, normal, self.thin.thickness_of(e)?))
     }
 
     /// The hole that round edges of a sheet are, or why they are none.

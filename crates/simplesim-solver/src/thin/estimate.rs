@@ -82,6 +82,8 @@ pub(crate) struct Stresses {
     elements: Vec<Own>,
     /// The middles and normals of elements near folds (`middles`).
     moved: Moved,
+    /// The thickness of the elements in wedges ([`super::wedges`]).
+    thick: BTreeMap<usize, f64>,
     materials: Vec<Compliance>,
     /// The edges with a thin layer; see `super::rims`.
     pub rims: Vec<Rim>,
@@ -102,6 +104,7 @@ impl Stresses {
     pub fn of(thin: &Thin) -> Self {
         Self {
             moved: thin.middles.moved.clone(),
+            thick: (thin.wedges.thick.iter()).map(|(e, x)| (*e, x.0)).collect(),
             ..Self::default()
         }
     }
@@ -148,7 +151,8 @@ impl Stresses {
         })?;
         let of = |e: usize| {
             let own = &self.elements[e];
-            let thickness = mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+            let face = || mesh.shells.face_of(e).map_or(0.0, |f| f.thickness);
+            let thickness = self.thick.get(&e).copied().unwrap_or_else(face);
             AtRim {
                 samples: &own.samples,
                 compliance: &self.materials[own.material],

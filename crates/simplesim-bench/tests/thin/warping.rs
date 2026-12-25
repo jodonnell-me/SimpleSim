@@ -271,3 +271,62 @@ fn a_solid_bar_has_the_warning_only_if_it_is_flat() {
     assert!(w.with_it > 40.1 && w.with_it < 1.2 * 40.1);
     assert!(w.text.contains("with it there can be up to 44.9 MPa"));
 }
+
+/// A weak part keeps its warning beside a part that is stressed far more: it is held against its own stress and
+/// its own material.
+#[test]
+fn a_weak_part_beside_a_strong_one() {
+    if !gmsh() {
+        return;
+    }
+    let mut own = Vec::new();
+    for steel in [0.0, 300.0, 1200.0] {
+        let m = Model::new();
+        let plastic = m.material("Plastic", 2500.0, 0.35);
+        let mut material = m.project().material(plastic).unwrap().clone();
+        material.yield_strength = Some(30.0);
+        m.ok(Command::UpdateMaterial {
+            id: plastic,
+            material,
+        });
+        let shape = SectionShape::ISection {
+            height: 40.0,
+            width: 30.0,
+            web: 3.0,
+            flange: 4.0,
+        };
+        let s = m.section("I", shape);
+        let weak = m.frame(
+            "Weak",
+            &[[0.0; 3], [400.0, 0.0, 0.0]],
+            vec![beam(1, 1, 2, s)],
+        );
+        m.ok(Command::SetFrameMaterial {
+            study: m.study,
+            frame: weak,
+            material: Some(plastic),
+        });
+        m.fix(points(weak, &[1]), FixtureKind::Fixed);
+        m.load(
+            points(weak, &[2]),
+            torque(2000.0, [0.0; 3], [1.0, 0.0, 0.0]),
+        );
+        if steel > 0.0 {
+            let d = 10.0_f64;
+            let s = m.section("Bar", SectionShape::RoundBar { diameter: d });
+            let at = [[0.0, 200.0, 0.0], [200.0, 200.0, 0.0]];
+            let bar = m.frame("Bar", &at, vec![beam(1, 1, 2, s)]);
+            m.fix(points(bar, &[1]), FixtureKind::Fixed);
+            // σ = 32 F L/(π d³) at the wall.
+            let f = steel * std::f64::consts::PI * d.powi(3) / 32.0 / 200.0;
+            m.force(points(bar, &[2]), [0.0, 0.0, -f]);
+        }
+        let r = m.run();
+        let [w] = warnings(&r) else {
+            panic!("{steel}: {:?}", warnings(&r));
+        };
+        assert!(r.mesh.notes.contains(&w.text));
+        own.push(w.extra);
+    }
+    near("the same", own[2], own[0], 1e-6);
+}

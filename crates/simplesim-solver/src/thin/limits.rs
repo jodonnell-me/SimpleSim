@@ -13,9 +13,11 @@
 //! The **width** does not count for a flat strip: one that is only as wide as it is thick bends and twists as
 //! the solid does, if it is long (measured: 0.1 and 1 %). It counts for a sheet that has a fold or a
 //! joint along at least half its length. Then the sheet moves too much when something pushes it sideways,
-//! because the calculation bends it up to the middle of the other sheet. Below [`ACROSS`] times the
-//! thickness that is 7 % and more of the movement for an angle and 20 % and more for a T, and there is a
-//! warning, never a stop. A lip with less than [`DETAIL`] of the part has none.
+//! because the calculation bends it up to the middle of the other sheet. The width goes up to there too,
+//! whichever side of a solid was picked. Below [`ACROSS`] times the thickness there is a warning, never a stop. A
+//! lip with less than [`DETAIL`] of the part has none. For wider ones the results decide: how much too soft
+//! the corners are goes by the moment that they pass on, and [`super::sheet_corners`] tells it from about 10 % on. A
+//! rib that carries along its length has no such moment, and no note.
 //!
 //! # Beams
 //! Length against height, the larger side of the section, of every **member**: beams that go on into each
@@ -25,8 +27,15 @@
 //! own cross-section is high does not go on into its neighbours: the stress cannot spread over it (a
 //! row of such collars is 17 % too stiff). At a true corner a member ends.
 //!
-//! Supports do not end a member. Against solids short spans between supports were no worse than long
-//! ones: what counts there is how a real support holds the beam.
+//! **Between two supports** a member counts by the length from one to the other, as it would without the rest:
+//! a free end beyond a support does not make the span more slender. Against solids spans of 1.5, 2, 2.5 and 5 times
+//! the height move 32, 22, 16 and 6 % too much. The rest of the member has the length of all. A support is a
+//! point where a fixture stops the movement across the beam; other beams and joints are none.
+//! A short span is a detail (below) only if it also does less than [`DETAIL`] of the work of the frame. That is
+//! known after the solution, so such a one is refused then.
+//!
+//! **A step to a much thicker beam** has nothing to do with the length: a thin neck in a long shaft bends
+//! as a beam does, but the thick beam gives way round its end. [`Thin::soft_corners`] estimates that.
 //!
 //! # Details
 //! A sheet or member with less than [`DETAIL`] of the area or length of its part or frame, most of which
@@ -44,15 +53,12 @@
 //! # What this judges wrongly
 //! * A plate with a web across it counts as one sheet when the web is joined to it by a joint, and as
 //!   two when both are picked on one solid.
-//! * A sheet 5 to 10 times as wide as thick, with two others at one line, moves up to 20 % too much if it is
-//!   pushed sideways, without a warning if it is long: a warning would be wrong for ribs that carry along
-//!   their length, which are within 1 %.
 
 use super::Thin;
 use super::frames::{Frame, SectionUse};
 use super::push::Takes;
 use super::report::{Sheets, end_forces};
-use crate::beam::Forces;
+use crate::beam::{Forces, Material};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
 use crate::solve::SolveError;
@@ -61,7 +67,7 @@ use simplesim_core::beams::BeamFrame;
 use simplesim_core::cross_section::SectionShape;
 use simplesim_core::run::Point;
 use simplesim_core::thin_results::{
-    DrawnSurface, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW,
+    DrawnSurface, STOP_BELOW, SlenderOn, Slenderness, SoftCorners, WARN_BELOW, WORTH_TELLING,
 };
 use simplesim_core::units::Quantity;
 use simplesim_core::{BeamId, BeamPointId, CrossSectionId, FaceId, Project};
@@ -154,12 +160,20 @@ impl Region {
         let u = unit(cross(n, u)).unwrap_or([1.0, 0.0, 0.0]);
         let v = cross(n, u);
         let places: Vec<Point> = (self.elements.iter()).flat_map(|e| corners(*e)).collect();
-        let extent = |d: Point| {
+        let over = |places: &[Point], d: Point| {
             let all = places.iter().map(|p| dot(*p, d));
             let (lo, hi) = all.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
                 (a.min(x), b.max(x))
             });
             hi - lo
+        };
+        let extent = |d: Point| over(&places, d);
+        // Its width only goes to where its middle ends: at a fold that is where it meets the middle of the
+        // other sheet, half a thickness before the edge of a face picked on the outside.
+        let wide = |d: Point| {
+            let middles = (self.elements.iter()).filter_map(|e| thin.middle_of(*e));
+            let middles: Vec<Point> = middles.flat_map(|(m, _)| m.into_iter().take(3)).collect();
+            over(&middles, d)
         };
         // The smallest rectangle, among those turned by 3° from each other: its length, its width and
         // the direction of its length.
@@ -170,16 +184,16 @@ impl Region {
                 add_scaled(v.map(|x| c * x), -s, u),
             );
             let (a, b) = (extent(p), extent(q));
-            if a >= b { (a, b, p) } else { (b, a, q) }
+            if a >= b { (a, b, p, q) } else { (b, a, q, p) }
         });
         let least = turned.min_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)));
-        let (long, wide, way) = least.unwrap_or((0.0, 0.0, u));
+        let (long, _, way, side) = least.unwrap_or((0.0, 0.0, u, v));
         // How much of its length has a fold.
         let along: f64 = self.folds.iter().map(|d| dot(*d, way).abs()).sum();
         Size {
             long: long.max(extent(n)),
             round: false,
-            across: (along > 0.5 * long).then_some(wide.max(extent(n))),
+            across: (along > 0.5 * long).then(|| wide(side).max(wide(n))),
         }
     }
 }
@@ -209,6 +223,8 @@ struct Member {
     own: f64,
     /// The length over which they can bend (mm).
     length: f64,
+    /// They are between two supports, and the member goes on beyond one of them.
+    between: bool,
 }
 
 /// The end of a beam: its place in the frame, and whether it is its end `b`.
@@ -255,10 +271,21 @@ fn goes_on(frame: &BeamFrame, most: f64) -> BTreeMap<End, End> {
 }
 
 /// The members of a frame: beams that go on into each other in a line or a smooth curve ([`CURVE`]), also
-/// with another cross-section and past other beams. They bend as one, so each has the length of all. Only a
-/// piece that is shorter than its own cross-section is high, between others, does not: it has its own
-/// length. One entry for every cross-section in a member. `height`: of a cross-section.
-fn members(frame: &BeamFrame, height: impl Fn(CrossSectionId) -> f64) -> Vec<Member> {
+/// with another cross-section and past other beams. They bend as one, so each has the length of all, but
+/// for two kinds:
+/// * beams between two supports have the length between these two;
+/// * a piece that is shorter than its own cross-section is high, between others, has its own length.
+///
+/// One entry for every cross-section in a member or between two supports. `height`: of a cross-section;
+/// One entry for every cross-section in a member or between two supports. `height`: of a cross-section;
+/// `held`: the directions in which a support stops a point; `rests`: whether one holds a beam along its
+/// length, so that it does not bend. in which a support stops a point.
+fn members<'h>(
+    frame: &BeamFrame,
+    height: impl Fn(CrossSectionId) -> f64,
+    held: impl Fn(BeamPointId) -> &'h [Point],
+    rests: impl Fn(BeamId) -> bool,
+) -> Vec<Member> {
     let next = goes_on(frame, CURVE);
     let mut done = vec![false; frame.beams.len()];
     let mut out: Vec<Member> = Vec::new();
@@ -270,48 +297,98 @@ fn members(frame: &BeamFrame, height: impl Fn(CrossSectionId) -> f64) -> Vec<Mem
             continue;
         }
         let mut own: Vec<usize> = Vec::new();
+        // The points along it, one more than beams.
+        let mut along: Vec<BeamPointId> = Vec::new();
         let mut enter = Some(start);
         while let Some((i, end)) = enter.filter(|e| !done[e.0]) {
             done[i] = true;
             own.push(i);
+            let b = &frame.beams[i];
+            let (first, last) = if end { (b.b, b.a) } else { (b.a, b.b) };
+            if along.is_empty() {
+                along.push(first);
+            }
+            along.push(last);
             enter = next.get(&(i, !end)).copied();
         }
         let long = |i: usize| frame.length(&frame.beams[i]).unwrap_or(0.0);
-        let whole: f64 = own.iter().map(|i| long(*i)).sum();
-        let first = out.len();
-        let same = |a: &usize, b: &usize| frame.beams[*a].section == frame.beams[*b].section;
-        let pieces = own.chunk_by(same).map(|piece| {
-            let length: f64 = piece.iter().map(|i| long(*i)).sum();
-            (piece, length)
-        });
-        for (piece, length) in pieces {
-            let Some(section) = frame.beams[piece[0]].section else {
+        let sum = |list: &[usize]| list.iter().map(|i| long(*i)).sum::<f64>();
+        let whole = sum(&own);
+        // For every beam the length that it bends over, and between which supports it is.
+        let mut bends = vec![(whole, None); own.len()];
+        let stops: Vec<Vec<Point>> = (0..along.len())
+            .map(|k| {
+                let beam = &frame.beams[own[k.min(own.len() - 1)]];
+                let x = frame.axes(beam).map(|a| a[0].to_array());
+                x.map_or_else(Vec::new, |x| across(held(along[k]), x))
+            })
+            .collect();
+        for (k, here) in stops.iter().enumerate() {
+            // The last support before it that stops the same way.
+            let same = |j: &usize| {
+                (stops[*j].iter()).any(|a| here.iter().any(|b| dot(*a, *b).abs() > 0.9))
+            };
+            let Some(j) = (0..k).rev().find(same) else {
                 continue;
             };
-            // Too short for the stress to spread over a cross-section that is not that of its neighbours.
-            let goes_on = length >= height(section);
-            let at = (out[first..].iter()).position(|m| m.section == section);
-            let at = at.map_or(out.len(), |k| first + k);
-            if at == out.len() {
-                out.push(Member {
-                    beams: Vec::new(),
-                    section,
-                    own: 0.0,
-                    length: 0.0,
-                });
+            let over = sum(&own[j..k]);
+            if own[j..k].iter().all(|i| rests(frame.beams[*i].id)) {
+                continue;
             }
-            let m = &mut out[at];
-            m.beams.extend(piece.iter().map(|i| frame.beams[*i].id));
-            m.own += length;
-            m.length = m.length.max(if goes_on { whole } else { length });
+            for to in bends[j..k].iter_mut().filter(|to| over < to.0) {
+                *to = (over, Some(j));
+            }
+        }
+        let first = out.len();
+        let mut spans: Vec<Option<usize>> = Vec::new();
+        let same = |a: &usize, b: &usize| frame.beams[*a].section == frame.beams[*b].section;
+        let mut k = 0;
+        for piece in own.chunk_by(same) {
+            let length = sum(piece);
+            for i in piece {
+                let (over, span) = bends[k];
+                k += 1;
+                let Some(section) = frame.beams[*i].section else {
+                    continue;
+                };
+                // Too short for the stress to spread over a cross-section that is not that of its neighbours.
+                let goes_on = length >= height(section);
+                let at = (first..out.len())
+                    .find(|n| out[*n].section == section && spans[*n - first] == span);
+                let at = at.unwrap_or_else(|| {
+                    out.push(Member {
+                        beams: Vec::new(),
+                        section,
+                        own: 0.0,
+                        length: 0.0,
+                        between: over < whole,
+                    });
+                    spans.push(span);
+                    out.len() - 1
+                });
+                let m = &mut out[at];
+                m.beams.push(frame.beams[*i].id);
+                m.own += long(*i);
+                m.length = m.length.max(if goes_on { over } else { length });
+            }
         }
     }
     out
 }
 
+/// The parts of some directions square to a beam along `x`, for those that are mostly so (length 1).
+fn across(directions: &[Point], x: Point) -> Vec<Point> {
+    (directions.iter())
+        .map(|d| add_scaled(*d, -dot(*d, x), x))
+        .filter(|d| norm(*d) > 0.5)
+        .filter_map(unit)
+        .collect()
+}
+
 impl Thin<'_> {
     /// The ratios of all sheets and members, with the warnings; refuses what is too thick or too short.
-    /// Needs nothing but the mesh, so it runs before the solution. `joined`: the edges of shell elements
+    /// Needs nothing but the mesh, so it runs before the solution. The numbers of the members come with
+    /// [`Thin::add_members`] after it. `joined`: the edges of shell elements
     /// (element, edge) that a joint holds.
     pub fn limits(
         &self,
@@ -406,7 +483,7 @@ impl Thin<'_> {
                 let at = worst(&own, &found.warned);
                 own[at].0.warning = Some(text);
             }
-            let small = found.small;
+            let small = found.small.len();
             if small > 0 {
                 details.push(format!(
                     "Part '{}': {small} small {} less than {WARN_BELOW} times as long as thick. The stress \
@@ -431,13 +508,47 @@ impl Thin<'_> {
                 )
             }));
         }
+        if let Err(SolveError::NotSupported(why)) = self.members_of_frames(project, None) {
+            stop.push(why);
+        }
+        if !stop.is_empty() {
+            return Err(SolveError::NotSupported(stop.join(" ")));
+        }
+        Ok(Limits {
+            slenderness: out,
+            notes: details,
+            coarse_edges,
+            drawn_surfaces,
+        })
+    }
+
+    /// The same for the members of the frames, with their notes on details. `u`: the movements, after the solution; then
+    /// a span between two supports counts by the work that it does too.
+    fn members_of_frames(
+        &self,
+        project: &Project,
+        u: Option<&[f64]>,
+    ) -> Result<(Vec<Slenderness>, Vec<String>), SolveError> {
+        let units = project.display_units;
+        let mm = |v: f64| units.value_text(Quantity::Length, v);
+        let (mut out, mut details, mut stop) = (Vec::new(), Vec::new(), Vec::new());
         for f in &self.frames {
             let mut own: Vec<(Slenderness, f64)> = Vec::new();
             let height = |id: CrossSectionId| {
                 let section = f.sections.iter().find(|s| s.section.id == id);
                 section.map_or(f64::NAN, |s| s.height())
             };
-            for m in members(f.frame, height) {
+            let held = |p: BeamPointId| {
+                let node = f.mesh.points.get(&p);
+                (node.and_then(|n| self.beams_held.get(n))).map_or(&[][..], Vec::as_slice)
+            };
+            let rests = |b: BeamId| self.held_along.contains(&(f.frame.id, b));
+            // Those between two supports of a longer member.
+            let mut between: BTreeSet<usize> = BTreeSet::new();
+            for m in members(f.frame, height, held, rests) {
+                if m.between {
+                    between.insert(own.len());
+                }
                 let one = Slenderness {
                     on: SlenderOn::Member {
                         frame: f.frame.id,
@@ -454,12 +565,41 @@ impl Thin<'_> {
             }
             let whole: f64 = own.iter().map(|x| x.1).sum();
             own.iter_mut().for_each(|x| x.1 /= whole);
+            if let Some(u) = u {
+                // A short span is no detail if the loads act on it and not on the long rest: a free end that
+                // only hangs on it does nothing.
+                let mut work: BTreeMap<BeamId, f64> = BTreeMap::new();
+                for rod in &self.rods[f.rods.clone()] {
+                    *work.entry(rod.id).or_default() += f.work(rod, &end_forces(self, rod, u));
+                }
+                let all = work.values().sum::<f64>().max(f64::MIN_POSITIVE);
+                for (_, x) in own
+                    .iter_mut()
+                    .enumerate()
+                    .filter(|(i, _)| between.contains(i))
+                {
+                    if let SlenderOn::Member { beams, .. } = &x.0.on {
+                        let own: f64 = beams.iter().filter_map(|b| work.get(b)).sum();
+                        x.1 = x.1.max(own / all);
+                    }
+                }
+            }
             let found = judge(&mut own);
             let name = &f.frame.name;
             let ids = |x: &Slenderness| -> Vec<u32> {
                 match &x.on {
                     SlenderOn::Member { beams, .. } => beams.iter().map(|b| b.0).collect(),
                     SlenderOn::Sheet { .. } => Vec::new(),
+                }
+            };
+            // A member can be of several beams.
+            let count = |list: &[usize]| list.iter().map(|i| ids(&own[*i].0).len()).sum::<usize>();
+            let small = count(&found.small);
+            let supports = |list: &[usize]| {
+                if list.iter().any(|i| between.contains(i)) {
+                    " Between two supports only the length from one to the other counts."
+                } else {
+                    ""
                 }
             };
             let sizes = |x: &Slenderness| format!("({} against {})", mm(x.size), mm(x.thickness));
@@ -479,7 +619,7 @@ impl Thin<'_> {
                 format!(
                     "'{name}': {} beams are less than {limit} times as long as their \
                      cross-section is high. The worst is {}: only {} times {}.",
-                    list.len(),
+                    count(list),
                     named("beam", ids(x).into_iter()),
                     ratio_text(x.ratio()),
                     sizes(x)
@@ -487,22 +627,23 @@ impl Thin<'_> {
             };
             if !found.stopped.is_empty() {
                 stop.push(format!(
-                    "{} That is too short for a beam. Calculate {}.",
+                    "{}{} That is too short for a beam. Calculate {}.",
                     what(&found.stopped, STOP_BELOW),
-                    as_solid(found.stopped.len())
+                    supports(&found.stopped),
+                    as_solid(count(&found.stopped))
                 ));
             }
             if !found.warned.is_empty() {
                 let text = format!(
-                    "{} Below {WARN_BELOW} times a beam is less exact, most of all near its ends \
+                    "{}{} Below {WARN_BELOW} times a beam is less exact, most of all near its ends \
                      and corners. Calculate {} if the result matters.",
                     what(&found.warned, WARN_BELOW),
-                    as_solid(found.warned.len())
+                    supports(&found.warned),
+                    as_solid(count(&found.warned))
                 );
                 let at = worst(&own, &found.warned);
                 own[at].0.warning = Some(text);
             }
-            let small = found.small;
             if small > 0 {
                 details.push(format!(
                     "'{}': {small} short {} less than {WARN_BELOW} times as long as high. The stress \
@@ -517,12 +658,20 @@ impl Thin<'_> {
         if !stop.is_empty() {
             return Err(SolveError::NotSupported(stop.join(" ")));
         }
-        Ok(Limits {
-            slenderness: out,
-            notes: details,
-            coarse_edges,
-            drawn_surfaces,
-        })
+        Ok((out, details))
+    }
+
+    /// Adds the members of the frames to `limits`, when the movements `u` are known.
+    pub fn add_members(
+        &self,
+        project: &Project,
+        limits: &mut Limits,
+        u: &[f64],
+    ) -> Result<(), SolveError> {
+        let (all, notes) = self.members_of_frames(project, Some(u))?;
+        limits.slenderness.extend(all);
+        limits.notes.extend(notes);
+        Ok(())
     }
 
     /// The bending of a curved sheet at an edge that is held falls to nothing within about √(R t) (S. P.
@@ -714,6 +863,9 @@ impl Thin<'_> {
     /// times the whole movement on the solids), and how much depends on all sizes. [`wall_gives`] is a
     /// rough estimate, only to leave out joints where it matters little. The text then says that there
     /// is no number.
+    ///
+    /// # Steps
+    /// Where a beam goes on as a thicker one, see [`Step`].
     pub(super) fn soft_corners(&self, f: &Frame, u: &[f64]) -> Option<SoftCorners> {
         /// The end of a beam at a point: where it goes from there, the moment that the point puts on
         /// it, the same half a height outside the point, and its section.
@@ -723,6 +875,9 @@ impl Thin<'_> {
             moment: Point,
             outside: Point,
             section: &'s SectionUse<'s>,
+            axes: [Point; 3],
+            /// The pull along the beam there.
+            axial: f64,
         }
         let beams = &f.frame.beams;
         let place: BTreeMap<BeamId, usize> =
@@ -733,18 +888,8 @@ impl Thin<'_> {
         let mut work = 0.0;
         for r in &self.rods[f.rods.clone()] {
             let section = &f.sections[r.section];
-            let values = &section.values;
-            let (e, g) = (f.elastic.youngs_modulus, f.elastic.shear_modulus);
             let both = end_forces(self, r, u);
-            let mean = |a: f64, b: f64| (a * a + a * b + b * b) / 3.0;
-            let [p, q] = both;
-            let i = [values.second_moment_y, values.second_moment_z];
-            work += 0.5
-                * r.beam.length
-                * (mean(p.moment_y, q.moment_y) / (e * i[0])
-                    + mean(p.moment_z, q.moment_z) / (e * i[1])
-                    + mean(p.torque, q.torque) / (g * values.torsion_constant)
-                    + mean(p.axial, q.axial) / (e * values.area));
+            work += f.work(r, &both);
             let Some(beam) = place.get(&r.id) else {
                 continue;
             };
@@ -768,6 +913,8 @@ impl Thin<'_> {
                     moment: moment(&both[k]),
                     outside: moment(&r.beam.forces_at(&both[0], r.line, far)),
                     section,
+                    axes: r.beam.axes,
+                    axial: both[k].axial,
                 });
             }
         }
@@ -841,7 +988,35 @@ impl Thin<'_> {
             rough += here;
             unknown.push((here, *point));
         }
+        // Steps from one beam to a thicker one that goes on in the same line.
+        let mut stepped: Vec<(f64, BeamPointId)> = Vec::new();
+        for (point, list) in &at {
+            for a in list {
+                let on = next.get(&a.end);
+                let Some(b) = on.and_then(|e| list.iter().find(|b| b.end == *e)) else {
+                    continue;
+                };
+                let step = Step::of(&a.section.section.shape, &b.section.section.shape);
+                let own = step.map_or(0.0, |s| {
+                    let along = a.axes.map(|x| dot(a.moment, x));
+                    s.work(along, a.axial, &f.elastic)
+                });
+                if own <= 0.0 {
+                    continue;
+                }
+                if hollow(&b.section.section.shape) {
+                    // How the thin one is joined to a wall is not known, but it is not stiffer than on a
+                    // solid bar.
+                    rough += own;
+                    unknown.push((own, *point));
+                } else {
+                    stepped.push((own, *point));
+                }
+            }
+        }
+        let steps = stepped.iter().map(|x| x.0).sum::<f64>() / work;
         let share = f64::max(extra, 0.0) / work;
+        let steps_count = steps > WORTH_TELLING || steps > SOFT && steps + share > WORTH_TELLING;
         let measured = share > SOFT;
         // Those that make up most of it.
         let mut points: Vec<BeamPointId> = (unknown.into_iter())
@@ -849,7 +1024,7 @@ impl Thin<'_> {
             .map(|x| x.1)
             .collect();
         points.sort_unstable();
-        if !measured && points.is_empty() {
+        if !measured && points.is_empty() && !steps_count {
             return None;
         }
         let name = &f.frame.name;
@@ -860,6 +1035,21 @@ impl Thin<'_> {
                  thin and give way there. The real movement can be about {:.0} % larger, if the corners \
                  have no stiffening plates. This is an estimate, and not in the results.",
                 100.0 * share
+            ));
+        }
+        if steps_count {
+            let mut at: Vec<u32> = (stepped.iter())
+                .filter(|x| x.0 > 0.1 * steps * work)
+                .map(|x| x.1.0)
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            text.push(format!(
+                "'{name}': a beam goes on as a much thicker one at {}. The thicker one is calculated as stiff \
+                 right from there, but its material gives way a little. The real movement can be about \
+                 {:.0} % larger. This is an estimate, and not in the results.",
+                named("point", at.into_iter()),
+                in_fives(100.0 * steps)
             ));
         }
         if !points.is_empty() {
@@ -873,9 +1063,112 @@ impl Thin<'_> {
         Some(SoftCorners {
             frame: f.frame.id,
             share: if measured { share } else { 0.0 },
+            steps: if steps_count { steps } else { 0.0 },
             without_number: points,
             text: text.join(" "),
         })
+    }
+}
+
+/// Rounded to 5, as an estimate should not look more exact than it is.
+pub(super) fn in_fives(percent: f64) -> f64 {
+    5.0 * (percent / 5.0).round()
+}
+
+fn hollow(shape: &SectionShape) -> bool {
+    use SectionShape::*;
+    !matches!(shape, RoundBar { .. } | Rectangle { .. })
+}
+
+/// Where a beam goes on as a thicker one. The beams calculate with the whole thicker section right from the
+/// step, but its material round the thin one gives way: the end of the thin one turns, twists and moves in it
+/// as a stiff round stamp with radius a does on a large block (K. L. Johnson, *Contact Mechanics*, 1985,
+/// chapters 3 and 5 — to be checked),
+///
+/// ```text
+///   turn 3 (1 − ν²) M/(4 E a³),   twist 3 T/(16 G a³),   way (1 − ν²) N/(2 E a),
+/// ```
+///
+/// which is about 0.27, 0.15 and 0.71 diameters more of the thin beam. For a rectangle a is that of the circle
+/// with the same second moment of the area, and for a tube that of its outside.
+///
+/// A block that is not much larger than the thin beam gives way less. The shares are fitted to solids
+/// (docs/BENCHMARKS.md, section 19), by how large the thin section is against the other one. If both are equally
+/// wide the block can only spread the stress in the height, and gives way more ([`Step::bent`]). The way
+/// sideways is little and left out.
+struct Step {
+    /// Height along y and width along z of the thin section, and their shares of those of the other one.
+    size: [f64; 2],
+    share: [f64; 2],
+}
+
+impl Step {
+    /// `None` if the first one is not the smaller one, or its shape was not measured.
+    fn of(thin: &SectionShape, thick: &SectionShape) -> Option<Self> {
+        let (own, other) = (box_of(thin)?, box_of(thick)?);
+        let share = [own[0] / other[0], own[1] / other[1]];
+        let smaller =
+            share.iter().all(|s| *s < 1.0 + 1e-9) && share.iter().any(|s| *s < 1.0 - 1e-9);
+        let round = matches!(
+            thin,
+            SectionShape::RoundBar { .. } | SectionShape::RoundTube { .. }
+        );
+        // The square with the second moment of the circle.
+        let size = if round {
+            own.map(|d| d * (3.0 * std::f64::consts::PI / 16.0).powf(0.25))
+        } else {
+            own
+        };
+        smaller.then_some(Self { size, share })
+    }
+
+    /// The radius of the stamp for bending that pulls along the side `k` of the section: b h³/12 = π a⁴/4.
+    fn radius(&self, k: usize) -> f64 {
+        let (h, b) = (self.size[k], self.size[1 - k]);
+        (b * h.powi(3) / (3.0 * std::f64::consts::PI)).powf(0.25)
+    }
+
+    /// How much less a block gives way that is only 1/x times as large.
+    fn turning(x: f64) -> f64 {
+        (1.0 - x.min(1.0).powf(2.2)).powf(1.4)
+    }
+
+    fn mean(&self) -> f64 {
+        (self.share[0] * self.share[1]).sqrt()
+    }
+
+    /// The share for bending that pulls along the side `k`.
+    fn bent(&self, k: usize) -> f64 {
+        let (high, wide) = (self.share[k], self.share[1 - k].min(1.0));
+        let equal = wide.powi(6);
+        0.86 * ((1.0 - equal) * Self::turning(self.mean()) + equal * 1.34 * Self::turning(high))
+    }
+
+    /// The work that is missing; `moment`: the torque, and the moments about y and z.
+    fn work(&self, moment: Point, axial: f64, m: &Material) -> f64 {
+        let (e, g) = (m.youngs_modulus, m.shear_modulus);
+        let nu = e / (2.0 * g) - 1.0;
+        // A moment about y pulls along z.
+        let turn = |m: f64, k: usize| {
+            self.bent(k) * 3.0 * (1.0 - nu * nu) * m * m / (4.0 * e * self.radius(k).powi(3))
+        };
+        let a = (self.radius(0) * self.radius(1)).sqrt();
+        let x = self.mean();
+        let twist = 1.07 * Self::turning(x) * 3.0 * moment[0].powi(2) / (16.0 * g * a.powi(3));
+        let way = 1.07 * (1.0 - x).powi(2) * (1.0 - nu * nu) * axial * axial / (2.0 * e * a);
+        0.5 * (turn(moment[1], 1) + turn(moment[2], 0) + twist + way)
+    }
+}
+
+/// The height along y and the width along z of the shapes that steps were measured for.
+fn box_of(shape: &SectionShape) -> Option<[f64; 2]> {
+    use SectionShape::*;
+    match *shape {
+        RoundBar { diameter } | RoundTube { diameter, .. } => Some([diameter; 2]),
+        Rectangle { height, width } | RectangularTube { height, width, .. } => {
+            Some([height, width])
+        }
+        _ => None,
     }
 }
 
@@ -953,8 +1246,8 @@ fn give(shape: &SectionShape, turn: f64) -> [f64; 2] {
 
 /// What [`judge`] found, by the place in the list.
 struct Judged {
-    /// How many details are below the limit for a warning.
-    small: usize,
+    /// Details below the limit for a warning.
+    small: Vec<usize>,
     warned: Vec<usize>,
     stopped: Vec<usize>,
 }
@@ -969,7 +1262,7 @@ fn judge(list: &mut [(Slenderness, f64)]) -> Judged {
     };
     let (no_stop, no_warning) = (most(STOP_BELOW), most(WARN_BELOW));
     let mut out = Judged {
-        small: 0,
+        small: Vec::new(),
         warned: Vec::new(),
         stopped: Vec::new(),
     };
@@ -981,7 +1274,7 @@ fn judge(list: &mut [(Slenderness, f64)]) -> Judged {
         let stops = x.ratio() < STOP_BELOW && !x.across;
         if *share < DETAIL && if stops { no_stop } else { no_warning } {
             x.detail = true;
-            out.small += 1;
+            out.small.push(i);
         } else if stops {
             out.stopped.push(i);
         } else {

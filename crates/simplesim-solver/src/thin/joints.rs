@@ -88,6 +88,10 @@
 //!   corner by about the same (docs/BENCHMARKS.md, section 20).
 //! * **A beam along a sheet:** ⟦u⟧ on the middle of the sheet below the beam's line and ⟦θ⟧ about the
 //!   beam. The arm is in the beam: the distance from its line to the middle of the sheet.
+//!   The elements of the beam are often shorter than those of the sheet. A hat for each of its nodes would then
+//!   ask the sheet for a shape that it does not have, and the forces of the joint would jump up and down
+//!   along it. So a hat is at least [`APART`] distances between the nodes of the sheet long, over
+//!   several elements of the beam if need be; the force along the joint is then a straight line over them.
 //! * **The end of a beam on a sheet:** a force on one point of a sheet moves it by an amount that grows
 //!   with a finer mesh, and a moment about its normal meets almost no resistance. So the end holds
 //!   the sheet over the beam's cross-section, projected onto the sheet along the beam. The section is
@@ -469,6 +473,59 @@ const LEAST_HATS: usize = 100;
 const TURNS_BY_HATS: f64 = 0.5;
 /// Where they do not, it is taken from this many elements.
 const SAMPLE: usize = 24;
+
+/// The hats of a joint along a beam are at least this many times as far apart as the nodes of the sheet
+/// there. With one hat per node of the beam the forces were smooth above it and jumped below it
+/// (docs/BENCHMARKS.md, section 17).
+const APART: f64 = 1.5;
+
+/// Which elements of a beam along a sheet lie under one hat. `shares`: for every element its length over the
+/// least one of a hat, or `None` where there is no sheet below it, and whether it goes on from the one before.
+fn under_one_hat(shares: &[(Option<f64>, bool)]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    while from < shares.len() {
+        let mut to = from + 1;
+        if shares[from].0.is_some() {
+            while (shares.get(to)).is_some_and(|(share, goes_on)| share.is_some() && *goes_on) {
+                to += 1;
+            }
+        }
+        let share = |i: usize| shares[i].0.unwrap_or(1.0);
+        let whole: f64 = (from..to).map(share).sum();
+        // Hats of the same length, if every element is shorter than one.
+        let least = if (from..to).all(|i| share(i) < 1.0) {
+            whole / whole.floor().max(1.0)
+        } else {
+            1.0
+        } * (1.0 - 1e-9);
+        let first = out.len();
+        let (mut start, mut sum) = (from, 0.0);
+        for i in from..to {
+            // A long element keeps its own hats; what is short before it goes to the hat before that.
+            if share(i) >= 1.0 && start < i && first < out.len() {
+                if let Some(last) = out.last_mut() {
+                    last.end = i;
+                }
+                (start, sum) = (i, 0.0);
+            }
+            sum += share(i);
+            if sum >= least {
+                out.push(start..i + 1);
+                (start, sum) = (i + 1, 0.0);
+            }
+        }
+        if start < to {
+            let some = first < out.len();
+            match out.last_mut().filter(|_| some) {
+                Some(last) => last.end = to,
+                None => out.push(start..to),
+            }
+        }
+        from = to;
+    }
+    out
+}
 
 fn parts(own: f64, other: f64, many: f64, span: f64) -> usize {
     if own > many * other && other > 0.0 {
@@ -2341,7 +2398,15 @@ impl Maker<'_> {
         let mut middle = Middle::default();
         let mut used = BTreeSet::new();
         let (mut e_min, mut t_min, mut h_min) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
-        for &r in rods {
+        // The elements of the sheet below each element of the beams, and its share of a hat.
+        let per_side = if self.mesh().shells.tri_mid.is_empty() {
+            1.0
+        } else {
+            2.0
+        };
+        let mut below = Vec::with_capacity(rods.len());
+        let mut shares = Vec::with_capacity(rods.len());
+        for (i, &r) in rods.iter().enumerate() {
             let rod = &self.thin.rods[r];
             if rod.hinges != [false; 2] {
                 return Err(SolveError::NotSupported(format!(
@@ -2351,48 +2416,80 @@ impl Maker<'_> {
                 )));
             }
             let ends = rod.nodes.map(|n| self.mesh().nodes[n]);
-            let nodes = self.thin.group(&rod.nodes);
             let at = |t: f64| add_scaled(ends[0], t, sub(ends[1], ends[0]));
             let find = |t: f64| {
                 let foot = (ground.patches).nearest(at(t), self.far + largest(&ground.room))?;
                 (foot.distance <= self.far + ground.room[foot.patch]).then_some(foot.patch)
             };
             let there = stretches(16, find);
-            let parts = self.on_the_other(rod.beam.length, &there, ground);
-            for (from, to, patch) in there {
-                for (t, w) in points((from, to)) {
-                    let m = rod.beam.motion(ends, t);
-                    let w = w * rod.beam.length;
-                    let (place, _, _) = ground.patches.list[patch].nearest(m.at);
-                    let (second, o) =
-                        self.thin
-                            .motion_on(ground, &mut shells, patch, place, self.tm)?;
-                    // On the middle of the sheet, so that the arm is the beam's.
-                    let arm = sub(o.at, m.at);
-                    let axis = m.normal;
-                    let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
-                        .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
-                        .chain([[about(&m, axis), less(about(&o, axis))]])
-                        .collect();
-                    for (name, hat) in on_line(rod.nodes, r, parts, t) {
-                        gather.weigh(name, w * hat, o.at);
-                        for (i, [p, q]) in rows.iter().enumerate() {
-                            Self::add(
-                                &mut gather,
-                                (name, i, w * hat),
-                                (&nodes, p),
-                                (&second, q),
-                                swapped,
-                            );
+            // Counted with the elements at each place, so that a hat suits those that it lies on.
+            let (on, hats) = there
+                .iter()
+                .fold((0.0, 0.0), |(on, hats), (from, to, patch)| {
+                    let apart = side(&ground.patches.list[*patch]) / per_side;
+                    (on + to - from, hats + (to - from) / (APART * apart))
+                });
+            let share = (on > 0.0).then_some(hats / on * rod.beam.length);
+            let before = i.checked_sub(1).map(|k| &self.thin.rods[rods[k]]);
+            let goes_on = before.is_some_and(|b| b.nodes[1] == rod.nodes[0]);
+            shares.push((share, goes_on));
+            below.push(there);
+        }
+        for under in under_one_hat(&shares) {
+            let own = &rods[under.clone()];
+            let whole: f64 = own.iter().map(|r| self.thin.rods[*r].beam.length).sum();
+            let hats_at = [
+                self.thin.rods[own[0]].nodes[0],
+                self.thin.rods[own[own.len() - 1]].nodes[1],
+            ];
+            let mut before = 0.0;
+            for (&r, there) in own.iter().zip(&below[under]) {
+                let rod = &self.thin.rods[r];
+                let ends = rod.nodes.map(|n| self.mesh().nodes[n]);
+                let nodes = self.thin.group(&rod.nodes);
+                // Where the element is between the two hats.
+                let (first, share) = (before / whole, rod.beam.length / whole);
+                before += rod.beam.length;
+                let parts = if own.len() == 1 {
+                    self.on_the_other(whole, there, ground)
+                } else {
+                    1
+                };
+                for &(from, to, patch) in there {
+                    for (t, w) in points((from, to)) {
+                        let m = rod.beam.motion(ends, t);
+                        let w = w * rod.beam.length;
+                        let (place, _, _) = ground.patches.list[patch].nearest(m.at);
+                        let (second, o) =
+                            self.thin
+                                .motion_on(ground, &mut shells, patch, place, self.tm)?;
+                        // On the middle of the sheet, so that the arm is the beam's.
+                        let arm = sub(o.at, m.at);
+                        let axis = m.normal;
+                        let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
+                            .map(|d| [along(&m, *d, arm), less(along(&o, *d, [0.0; 3]))])
+                            .chain([[about(&m, axis), less(about(&o, axis))]])
+                            .collect();
+                        for (name, hat) in on_line(hats_at, own[0], parts, first + t * share) {
+                            gather.weigh(name, w * hat, o.at);
+                            for (i, [p, q]) in rows.iter().enumerate() {
+                                Self::add(
+                                    &mut gather,
+                                    (name, i, w * hat),
+                                    (&nodes, p),
+                                    (&second, q),
+                                    swapped,
+                                );
+                            }
                         }
+                        middle.add(w, o.at);
+                        let on = ground.elements[patch];
+                        used.insert(on);
+                        let (t, young) = self.thin.sheet_of(on);
+                        (e_min, t_min) = (e_min.min(young), t_min.min(t));
                     }
-                    middle.add(w, o.at);
-                    let on = ground.elements[patch];
-                    used.insert(on);
-                    let (t, young) = self.thin.sheet_of(on);
-                    (e_min, t_min) = (e_min.min(young), t_min.min(t));
+                    h_min = h_min.min(whole);
                 }
-                h_min = h_min.min(rod.beam.length);
             }
         }
         let u = STIFF * e_min * t_min / h_min;
@@ -2879,6 +2976,31 @@ mod tests {
         let got = sum_of_products(&terms);
         assert!((got - want).abs() < 1e-15, "{got} {want}");
         assert_ne!(terms.iter().map(|(a, b)| a * b).sum::<f64>(), want);
+    }
+
+    #[test]
+    fn short_elements_share_a_hat() {
+        let all = |share: f64, n: usize| vec![(Some(share), true); n];
+        // Long ones have their own.
+        for share in [1.0, 1.4, 20.0] {
+            let own: Vec<_> = (0..5).map(|i| i..i + 1).collect();
+            assert_eq!(under_one_hat(&all(share, 5)), own);
+        }
+        // Short ones are put together evenly.
+        assert_eq!(under_one_hat(&all(0.5, 8)), [0..2, 2..4, 4..6, 6..8]);
+        assert_eq!(under_one_hat(&all(0.4, 9)), [0..3, 3..6, 6..9]);
+        let one = under_one_hat(&all(0.1, 6));
+        assert_eq!((one.len(), one[0].clone()), (1, 0..6));
+        // Not over a gap in the sheet, nor to a beam that does not go on.
+        let mut row = all(0.4, 9);
+        row[4].0 = None;
+        row[7].1 = false;
+        assert_eq!(under_one_hat(&row), [0..4, 4..5, 5..7, 7..9]);
+        // Beside long ones, which stay as they are.
+        let row: Vec<_> = [2.0, 0.6, 0.6, 0.6, 3.0, 0.2]
+            .map(|s| (Some(s), true))
+            .to_vec();
+        assert_eq!(under_one_hat(&row), [0..1, 1..4, 4..6]);
     }
 
     #[test]

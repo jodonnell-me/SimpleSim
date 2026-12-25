@@ -2712,7 +2712,8 @@ mod tests {
         // Short ones are put together evenly.
         assert_eq!(under_one_hat(&all(0.5, 8)), [0..2, 2..4, 4..6, 6..8]);
         assert_eq!(under_one_hat(&all(0.4, 9)), [0..3, 3..6, 6..9]);
-        assert_eq!(under_one_hat(&all(0.1, 6)), [0..6]);
+        let one = under_one_hat(&all(0.1, 6));
+        assert_eq!((one.len(), one[0].clone()), (1, 0..6));
         // Not over a gap in the sheet, nor to a beam that does not go on.
         let mut row = all(0.4, 9);
         row[4].0 = None;

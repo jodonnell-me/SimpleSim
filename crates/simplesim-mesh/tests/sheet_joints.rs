@@ -775,6 +775,75 @@ fn beams_on_sheets() {
     assert!(w.get(p).shell.is_some());
 }
 
+/// Four beams in one line on a plate are one joint, in every order of the list and whatever their numbers are.
+#[test]
+fn the_order_of_beams_on_a_line() {
+    if !gmsh() {
+        return;
+    }
+    let mut w = Shop::new();
+    w.surface("Plate", "Rectangle(1) = {0,0,0, 400,200};", 5.0);
+    let bar = w.section(SectionShape::Rectangle {
+        height: 30.0,
+        width: 10.0,
+    });
+    let points = [0.0, 100.0, 200.0, 300.0, 400.0].map(|x| [x, 100.0, 17.5]);
+    let line = [(1, 2), (2, 3), (3, 4), (4, 5)];
+    let mut orders: Vec<[usize; 4]> = Vec::new();
+    for i in 0..256 {
+        let order = [i / 64, i / 16 % 4, i / 4 % 4, i % 4];
+        if (0..4).all(|k| order.contains(&k)) {
+            orders.push(order);
+        }
+    }
+    assert_eq!(orders.len(), 24);
+    let frame = w.frame(&points, &line, bar);
+    let first = w.joints();
+    assert_eq!(first.len(), 1);
+    is(
+        &first[0],
+        ("beams", 4),
+        ("faces", 1),
+        Some(400.0),
+        0.0,
+        17.5,
+    );
+    let study = w.study;
+    for order in orders {
+        // The same beams, listed in another order.
+        let own = w.s.project().frame(frame).unwrap().clone();
+        let mut listed = own.clone();
+        listed.beams.sort_by_key(|x| x.id);
+        listed.beams = order.map(|k| listed.beams[k].clone()).to_vec();
+        let mut project = w.s.project().clone();
+        *project.frames.iter_mut().find(|f| f.id == frame).unwrap() = listed;
+        let found = simplesim_mesh::find_joints(&project, study)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.sheets.len(), 1, "{order:?}");
+        assert_eq!(
+            (
+                &found.sheets[0].a,
+                &found.sheets[0].b,
+                Some(found.sheets[0].facts)
+            ),
+            (&first[0].a, &first[0].b, first[0].facts),
+            "{order:?}"
+        );
+        // The numbers in that order.
+        let mut w = Shop::new();
+        w.surface("Plate", "Rectangle(1) = {0,0,0, 400,200};", 5.0);
+        let bar = w.section(SectionShape::Rectangle {
+            height: 30.0,
+            width: 10.0,
+        });
+        w.frame(&points, &order.map(|k| line[k]), bar);
+        let j = w.joints();
+        assert_eq!(j.len(), 1, "{order:?}");
+        is(&j[0], ("beams", 4), ("faces", 1), Some(400.0), 0.0, 17.5);
+    }
+}
+
 /// What the user changed stays after a new search, by the picks; a changed thickness makes the
 /// joints out of date; joints by hand are measured.
 #[test]

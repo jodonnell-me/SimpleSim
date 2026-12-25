@@ -1139,8 +1139,8 @@ impl<'a> Search<'a> {
 
     fn beams_of(&self, frame: &BeamFrame, out: &mut Vec<FoundSheetJoint>) {
         for b in self.bodies.iter().filter(|b| !b.solid) {
-            // Every beam that lies on faces of this part.
-            let mut along: Vec<(Vec<BeamId>, Vec<FaceId>, Seen)> = Vec::new();
+            // Every beam that lies on faces of this part, in groups that are one joint each.
+            let mut along: Vec<Vec<Lying>> = Vec::new();
             let mut lying: BTreeSet<BeamPointId> = BTreeSet::new();
             for beam in &frame.beams {
                 let Some((ends, _, outline)) = self.outline_of(frame, beam.id) else {
@@ -1171,32 +1171,36 @@ impl<'a> Search<'a> {
                     continue;
                 }
                 lying.extend([beam.a, beam.b]);
-                let linked = |ids: &[BeamId]| {
-                    ids.iter()
-                        .filter_map(|i| frame.beam(*i))
-                        .any(|x| [x.a, x.b].contains(&beam.a) || [x.a, x.b].contains(&beam.b))
+                // All groups that it is connected to become one, so the order of the beams does not matter.
+                let new = Lying {
+                    beam: beam.id,
+                    ends: [beam.a, beam.b],
+                    on,
+                    seen,
                 };
-                let same = along.iter_mut().find(|(ids, faces, s)| {
-                    *faces == on
-                        && linked(ids)
-                        && (s.distance - seen.distance).abs() <= self.strip + 0.05 * s.distance
-                });
-                match same {
-                    Some((ids, _, s)) => {
-                        ids.push(beam.id);
-                        s.add(seen);
-                    }
-                    None => along.push((vec![beam.id], on, seen)),
-                }
+                let linked =
+                    |group: &mut Vec<Lying>| group.iter().any(|x| x.goes_on_in(&new, self.strip));
+                let mut group: Vec<Lying> = along.extract_if(.., linked).flatten().collect();
+                group.push(new);
+                along.push(group);
             }
-            out.extend(along.into_iter().map(|(beams, on, seen)| FoundSheetJoint {
-                a: Target::Beams {
-                    frame: frame.id,
-                    beams,
-                },
-                b: faces(b.part, on),
-                facts: seen.facts(true),
-            }));
+            for group in &mut along {
+                group.sort_by_key(|x| x.beam);
+            }
+            along.sort_by_key(|group| group.first().map(|x| x.beam));
+            for group in along {
+                let mut seen = Seen::default();
+                group.iter().for_each(|x| seen.add(x.seen));
+                let on = group.first().map(|x| x.on.clone()).unwrap_or_default();
+                out.push(FoundSheetJoint {
+                    a: Target::Beams {
+                        frame: frame.id,
+                        beams: group.into_iter().map(|x| x.beam).collect(),
+                    },
+                    b: faces(b.part, on),
+                    facts: seen.facts(true),
+                });
+            }
             // Ends of the others.
             for point in &frame.points {
                 if lying.contains(&point.id) {
@@ -1338,6 +1342,24 @@ impl<'a> Search<'a> {
 
 /// The ends of a beam, its axes and the outline of its section.
 type Drawn = ([V; 2], [V; 3], Vec<[f64; 2]>);
+
+/// A beam that lies along faces of a part.
+struct Lying {
+    beam: BeamId,
+    ends: [BeamPointId; 2],
+    on: Vec<FaceId>,
+    seen: Seen,
+}
+
+impl Lying {
+    /// Whether they are one joint: they share a point and lie on the same faces at the same distance.
+    fn goes_on_in(&self, other: &Self, strip: f64) -> bool {
+        let (d, e) = (self.seen.distance, other.seen.distance);
+        self.on == other.on
+            && self.ends.iter().any(|p| other.ends.contains(p))
+            && (d - e).abs() <= strip + 0.05 * d.max(e)
+    }
+}
 
 /// An edge of a sheet that touches faces of another, or meets their edges.
 struct Seam {

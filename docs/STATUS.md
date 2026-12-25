@@ -95,7 +95,7 @@ What 0.9.6 added (where to look):
 
 Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - Bracket shapes on a solid block with a foot thicker than the upright, or below 90°, move too far: about 10 %
-  (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (note shown, owner asked).
+  (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (owner: "Just show a note").
 - Adaptive meshing of solids can stop just above the target: #381, later (owner).
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
 - The total force of a pressure on a lid a little wider than its wall can be up to about 22 % off; a note is shown
@@ -151,6 +151,7 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-25 | Owner (0.9.6): bracket shapes on a solid block that move 14 % to 47 % too much (thick foot, sharp angle): show a note, do not stop the run. |
 | 2026-12-24 | Owner (0.9.6): pressure on a curved sheet acts on the drawn surface, also when that is the middle of the wall (stress about 8 % too high for a tube of 10 times its wall with pressure inside, 4 % at 20). Replaced later the same day: the pressure acts on the real side of the sheet (`docs/UI.md`). |
 | 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |
 | 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |

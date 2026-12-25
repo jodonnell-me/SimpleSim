@@ -26,6 +26,8 @@ pub fn length_text(units: DisplayUnits, mm: f64) -> String {
 /// A stored length as it was put in a box.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
+    /// The units the text is in.
+    pub units: DisplayUnits,
     /// What the box was given.
     pub text: String,
     /// The stored value (mm).
@@ -36,6 +38,7 @@ impl Kept {
     /// The box text of a stored value.
     pub fn new(units: DisplayUnits, mm: f64) -> Self {
         Self {
+            units,
             text: length_text(units, mm),
             mm,
         }
@@ -46,9 +49,25 @@ impl Kept {
 /// was given, else the typed one. `None` when the text is not a number.
 pub fn length_of(units: DisplayUnits, text: &str, kept: Option<&Kept>) -> Option<f64> {
     match kept {
-        Some(k) if k.text == text => Some(k.mm),
+        Some(k) if k.units == units && k.text == text => Some(k.mm),
         _ => value_of(text).map(|v| units.from_display(Quantity::Length, v)),
     }
+}
+
+/// Writes a box again when the units change while its editor is open: it stands for the
+/// same length. Returns what to keep for it. A text that is no number is left alone.
+pub fn follow_units(
+    text: &mut String,
+    kept: Option<Kept>,
+    from: DisplayUnits,
+    to: DisplayUnits,
+) -> Option<Kept> {
+    let Some(mm) = length_of(from, text, kept.as_ref()) else {
+        return kept;
+    };
+    let new = Kept::new(to, mm);
+    text.clone_from(&new.text);
+    Some(new)
 }
 
 /// Why a box's text is not taken, or `None` when it is a number.

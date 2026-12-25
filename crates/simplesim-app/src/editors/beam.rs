@@ -78,8 +78,13 @@ struct Step {
 pub struct BeamEditor {
     /// Tells this editor from another one.
     pub token: u64,
-    /// The study; `None` in a project without one (OK makes it).
+    /// The study that is shown, where new beams go; `None` in a project without one (OK
+    /// makes it).
     pub study: Option<StudyId>,
+    /// True while the study shown is a 2D one.
+    flat: bool,
+    /// The units the typed boxes are in.
+    units: simplesim_core::DisplayUnits,
     /// The frame being changed; `None` for a new one.
     pub frame: Option<FrameId>,
     /// The frame as drawn now.
@@ -159,6 +164,8 @@ impl BeamEditor {
         Self {
             token: TOKENS.fetch_add(1, Ordering::Relaxed),
             study,
+            flat: false,
+            units: project.display_units,
             frame,
             old: frame.map(|_| draft.clone()),
             next_point: seen.next_point,
@@ -181,6 +188,33 @@ impl BeamEditor {
             request: None,
             note: None,
         }
+    }
+
+    /// Keeps the editor in step with the window: new beams go into the study that is
+    /// shown, and typed lengths stay the same when the units change.
+    pub fn follow(&mut self, project: &Project, shown: Option<&Study>) {
+        self.study = shown.map(|s| s.id);
+        self.flat = shown.is_some_and(|s| s.dimension.is_2d());
+        let units = project.display_units;
+        if units == self.units {
+            return;
+        }
+        for text in self.typed.iter_mut().chain([&mut self.plane_at]) {
+            number_box::follow_units(text, None, self.units, units);
+        }
+        self.texts.clear();
+        self.units = units;
+    }
+
+    /// Where OK puts new beams, in words.
+    fn goes_to(&self, project: &Project) -> Option<String> {
+        if self.old.is_some() || self.flat {
+            return None;
+        }
+        Some(match self.study.and_then(|id| project.study(id)) {
+            Some(s) => format!("OK adds these beams to study '{}'.", s.name),
+            None => "OK makes Study 1 for these beams.".to_owned(),
+        })
     }
 
     /// The place of the drawing plane along its fixed axis (mm), or why the typed text
@@ -519,6 +553,9 @@ impl BeamEditor {
             return Err("Draw at least one line: add two points.".into());
         }
         let Some(old) = &self.old else {
+            if self.flat {
+                return Err(super::BEAMS_NOT_IN_2D.into());
+            }
             // A project without a study gets one in the same undo step.
             return picks::plan(project, |g| {
                 let study = match self.study {
@@ -675,9 +712,10 @@ pub fn draw(
     // What changed outside this function (a click in the view) is a step of its own.
     editor.settle(None);
     let click = header(ui, "Beams", verdict, HelpArea::Shells);
-    let room = ui.available_height().max(80.0);
+    let room = ui.available_height().max(20.0);
     egui::ScrollArea::vertical()
         .id_salt("beam_editor_body")
+        .min_scrolled_height(20.0)
         .max_height(room)
         .auto_shrink([false, true])
         .show(ui, |ui| body(editor, project, ui, mode, room));
@@ -696,6 +734,9 @@ fn body(editor: &mut BeamEditor, project: &Project, ui: &mut Ui, mode: UiMode, r
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut editor.draft.name).desired_width(160.0));
     });
+    if let Some(text) = editor.goes_to(project) {
+        ui.label(RichText::new(text).weak());
+    }
     ui.add_space(4.0);
     ui.label(RichText::new("Add points").strong());
     ui.label(RichText::new("Click in the view, or type a point.").weak());

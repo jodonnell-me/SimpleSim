@@ -209,8 +209,10 @@ pub struct CrossSectionEditor {
     pub kind: Kind,
     /// The sizes as typed, in display units.
     pub sizes: [String; 4],
-    /// The kind and sizes the section has now, as put in the boxes.
-    kept: Option<(Kind, [Kept; 4])>,
+    /// The stored sizes as put in the boxes.
+    kept: [Option<Kept>; 4],
+    /// The units the boxes are in.
+    units: DisplayUnits,
 }
 
 fn texts(units: DisplayUnits, sizes: [f64; 4]) -> [String; 4] {
@@ -232,7 +234,8 @@ impl CrossSectionEditor {
             name: String::new(),
             kind,
             sizes: texts(project.display_units, kind.start(project.display_units)),
-            kept: None,
+            kept: Default::default(),
+            units: project.display_units,
         }
     }
 
@@ -240,12 +243,15 @@ impl CrossSectionEditor {
     pub fn edit(project: &Project, id: CrossSectionId) -> Option<Self> {
         let section = project.cross_section(id)?;
         let (kind, sizes) = Kind::of(&section.shape);
+        let units = project.display_units;
+        let kept = sizes.map(|mm| (mm > 0.0).then(|| Kept::new(units, mm)));
         Some(Self {
             id: Some(id),
             name: section.name.clone(),
             kind,
-            sizes: texts(project.display_units, sizes),
-            kept: Some((kind, sizes.map(|mm| Kept::new(project.display_units, mm)))),
+            sizes: texts(units, sizes),
+            kept,
+            units,
         })
     }
 
@@ -254,17 +260,26 @@ impl CrossSectionEditor {
         if kind != self.kind {
             self.kind = kind;
             self.sizes = texts(units, kind.start(units));
+            self.kept = Default::default();
         }
+    }
+
+    /// The project's units changed: the boxes keep their lengths.
+    pub fn set_units(&mut self, units: DisplayUnits) {
+        if units == self.units {
+            return;
+        }
+        for (text, kept) in self.sizes.iter_mut().zip(&mut self.kept) {
+            *kept = number_box::follow_units(text, kept.take(), self.units, units);
+        }
+        self.units = units;
     }
 
     /// The typed shape in mm, or why there is none.
     pub fn shape(&self, units: DisplayUnits) -> Result<SectionShape, String> {
         let mut mm = [0.0; 4];
         for (i, label) in self.kind.sizes().iter().enumerate() {
-            let kept = (self.kept.as_ref())
-                .filter(|(kind, _)| *kind == self.kind)
-                .map(|(_, sizes)| &sizes[i]);
-            mm[i] = number_box::length_of(units, &self.sizes[i], kept)
+            mm[i] = number_box::length_of(units, &self.sizes[i], self.kept[i].as_ref())
                 .filter(|v| *v > 0.0)
                 .ok_or_else(|| {
                     format!(

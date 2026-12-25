@@ -589,6 +589,8 @@ fn a_force_goes_on_a_clicked_edge_of_a_sheet() {
     }
     let _idle = WaitForGmsh;
     let mut w = Window::new();
+    // Tall enough for the whole editor above the Studies area.
+    w.size = egui::vec2(1500.0, 1300.0);
     let (part, faces) = bracket(&mut w);
     crate::editors::shell::open(&mut w.app, part, None);
     if let Some(Editor::Shell(e)) = w.app.setup.editor.as_mut() {

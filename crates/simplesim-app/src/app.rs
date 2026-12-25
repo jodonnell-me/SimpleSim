@@ -160,7 +160,9 @@ pub struct SimpleSimApp {
     /// not asked.
     pub ask_profile: bool,
     /// Set once the user has chosen to close without saving.
-    allow_close: bool,
+    /// The frame in which the window was asked to close: the request that follows it goes
+    /// through, and only that one, so that a window that stays open asks again.
+    allow_close: Option<u64>,
     /// The window title last sent to the window.
     last_title: String,
     /// In tests: waits for the background threads when the app is dropped, so that no test
@@ -255,7 +257,7 @@ impl SimpleSimApp {
             work_tree_folded: false,
             study_manager_folded: false,
             ask_profile: false,
-            allow_close: false,
+            allow_close: None,
             last_title: String::new(),
             #[cfg(test)]
             _idle: crate::testing::WaitForGmsh,
@@ -334,6 +336,11 @@ impl SimpleSimApp {
 
     /// Does `what` now if there are no unsaved changes, otherwise asks first.
     pub(crate) fn request_discard(&mut self, what: Discard) {
+        self.request_discard_in(what, None);
+    }
+
+    /// [`Self::request_discard`] from a place that can close the window.
+    pub(crate) fn request_discard_in(&mut self, what: Discard, ctx: Option<&egui::Context>) {
         // A drawing of beams that is not finished is asked about first.
         if crate::editors::unfinished::hold(self, what) {
             return;
@@ -341,7 +348,7 @@ impl SimpleSimApp {
         if self.doc.is_modified() {
             self.confirm = Some(what);
         } else {
-            self.perform(what, None);
+            self.perform(what, ctx);
         }
     }
 
@@ -355,10 +362,11 @@ impl SimpleSimApp {
                     self.open_path(&path);
                 }
             }
+            // Nothing changes unless the window is really asked to close. The recovery
+            // copy goes when the app exits (`on_exit`).
             Discard::Close => {
-                self.allow_close = true;
-                self.recovery.close();
                 if let Some(ctx) = ctx {
+                    self.allow_close = Some(ctx.cumulative_frame_nr());
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
@@ -469,7 +477,10 @@ impl SimpleSimApp {
     /// Catches the window's close button while there are unsaved changes.
     fn intercept_close(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && !self.allow_close {
+        // The close that this app asked for arrives within a frame or two.
+        let asked_for = (self.allow_close)
+            .is_some_and(|frame| ctx.cumulative_frame_nr().saturating_sub(frame) <= 2);
+        if close_requested && !asked_for {
             if crate::editors::unfinished::hold(self, Discard::Close) {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             } else if self.doc.is_modified() {

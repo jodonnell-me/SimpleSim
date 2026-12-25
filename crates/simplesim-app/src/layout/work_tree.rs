@@ -100,34 +100,27 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         crate::measure::show(app, ui);
         return;
     }
-    // The beams editor keeps OK and Cancel in sight and scrolls below them, down to the
-    // study manager or the status bar.
-    if matches!(app.setup.editor, Some(editors::Editor::Beams(_))) {
-        let room = (ui.ctx().content_rect().bottom()
-            - app.settings.study_height
-            - STATUS_BAR
-            - ui.cursor().top()
-            - 8.0)
-            .max(120.0);
+    if editors::is_open(app) {
+        // The panel ends where the 3D view ends: above the Studies area and the status bar,
+        // however high they are.
+        let bottom = app.export.view_rect.map_or_else(
+            || ui.ctx().content_rect().bottom() - app.settings.study_height - STATUS_BAR,
+            |view| view.bottom(),
+        );
+        // Less the panel's own margin.
+        let room = (bottom - ui.cursor().top() - 8.0).max(40.0);
         ui.set_min_height(room);
         ui.set_max_height(room);
-        editors::show(app, ui);
-        return;
-    }
-    if editors::is_open(app) {
-        // Keep the same height as the tree. A shorter editor would shrink the overlay, and
-        // the tree would come back cut short.
-        let mut full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
-        // The fine model editor ends where the tree ends and scrolls: its words would
-        // otherwise lie over the study manager's.
-        if matches!(app.setup.editor, Some(editors::Editor::FineModel(_))) {
-            full = full.min(ui.available_height());
+        // The beams editor keeps OK and Cancel in sight and scrolls below them.
+        if matches!(app.setup.editor, Some(editors::Editor::Beams(_))) {
+            editors::show(app, ui);
+            return;
         }
-        ui.set_min_height(full);
         // A tall editor in a low window scrolls, so that nothing is cut off.
         egui::ScrollArea::vertical()
             .id_salt("editor_overlay_scroll")
-            .max_height(ui.available_height())
+            .max_height(room)
+            .min_scrolled_height(20.0)
             .auto_shrink([false, true])
             .show(ui, |ui| editors::show(app, ui));
         return;

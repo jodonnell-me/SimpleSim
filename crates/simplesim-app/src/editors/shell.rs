@@ -61,6 +61,8 @@ pub struct ShellEditor {
     pub typed: BTreeMap<FaceId, String>,
     /// The typed thicknesses the shell has now, as put in the boxes.
     kept: BTreeMap<FaceId, Kept>,
+    /// The units the boxes are in.
+    units: DisplayUnits,
     /// The value to give every face.
     pub all: String,
     /// Where the surface of a file lies in the sheet.
@@ -84,6 +86,7 @@ impl ShellEditor {
             faces: BTreeSet::new(),
             typed: BTreeMap::new(),
             kept: BTreeMap::new(),
+            units,
             all: String::new(),
             position: BTreeMap::new(),
             measured: None,
@@ -114,6 +117,21 @@ impl ShellEditor {
             }
         }
         Some(editor)
+    }
+
+    /// The project's units changed: the boxes keep their lengths.
+    pub fn set_units(&mut self, units: DisplayUnits) {
+        if units == self.units {
+            return;
+        }
+        for (face, text) in &mut self.typed {
+            let kept = self.kept.remove(face);
+            if let Some(new) = number_box::follow_units(text, kept, self.units, units) {
+                self.kept.insert(*face, new);
+            }
+        }
+        number_box::follow_units(&mut self.all, None, self.units, units);
+        self.units = units;
     }
 
     /// True while the thickness is being measured.
@@ -251,6 +269,11 @@ impl ShellEditor {
     /// The commands OK applies (none when nothing changed), or why OK is off.
     pub fn commands(&self, project: &Project) -> Result<Vec<Command>, String> {
         let (faces, edges) = self.shell(project)?;
+        // Nothing edited: no undo step, and Redo stays.
+        let now = project.part(self.part).and_then(|p| p.shell.as_ref());
+        if now.is_some_and(|s| same_faces(&s.faces, &faces) && s.edges == edges) {
+            return Ok(Vec::new());
+        }
         let command = Command::SetPartShell {
             part: self.part,
             faces,
@@ -269,6 +292,11 @@ impl ShellEditor {
         let name = project.part(self.part).map_or("", |p| p.name.as_str());
         format!("Set the shell of '{name}'")
     }
+}
+
+/// The same faces with the same values, in any order.
+fn same_faces(a: &[ShellFace], b: &[ShellFace]) -> bool {
+    a.len() == b.len() && a.iter().all(|f| b.contains(f))
 }
 
 /// Measures the faces, as the background thread does.

@@ -990,3 +990,297 @@ fn every_edit_of_a_shell_makes_the_results_out_of_date() {
         w.app.doc.apply(Command::SetPartSolid { part }).unwrap();
     });
 }
+
+// After the second review.
+
+/// Runs one frame and returns what it asked of the window.
+fn commands_of(w: &mut Window, events: Vec<Event>, close: bool) -> Vec<egui::ViewportCommand> {
+    let mut input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, w.size)),
+        events,
+        ..Default::default()
+    };
+    if close {
+        let id = input.viewport_id;
+        let viewport = input.viewports.entry(id).or_default();
+        viewport.events.push(egui::ViewportEvent::Close);
+    }
+    let app = &mut w.app;
+    let mut output = w.ctx.run_ui(input, |ui| {
+        eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest());
+    });
+    output.textures_delta.clear();
+    (output.viewport_output.values())
+        .flat_map(|v| v.commands.iter().cloned())
+        .collect()
+}
+
+/// Presses the close button of the window.
+fn close_window(w: &mut Window) -> Vec<egui::ViewportCommand> {
+    let out = commands_of(w, Vec::new(), true);
+    w.frames(3);
+    out
+}
+
+/// Clicks the text and returns what the frames of the click asked of the window.
+fn click_and_listen(w: &mut Window, text: &str) -> Vec<egui::ViewportCommand> {
+    let pos = w.find(text).center();
+    let press = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    w.frame(vec![Event::PointerMoved(pos)]);
+    w.frame(vec![Event::PointerMoved(pos)]);
+    let mut out = commands_of(w, vec![press(true)], false);
+    out.extend(commands_of(w, vec![press(false)], false));
+    out.extend(commands_of(w, Vec::new(), false));
+    out
+}
+
+const CLOSE: egui::ViewportCommand = egui::ViewportCommand::Close;
+const STAY_OPEN: egui::ViewportCommand = egui::ViewportCommand::CancelClose;
+const QUESTION: &str = "Keep the beams you are drawing?";
+
+fn start_drawing(w: &mut Window) {
+    crate::editors::open_beams(&mut w.app, None);
+    draw_points(w, &[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]]);
+}
+
+#[test]
+fn closing_over_a_drawing_and_discard_closes_the_window_and_nothing_stays_open_to_loss() {
+    let mut w = Window::new();
+    start_drawing(&mut w);
+    assert!(close_window(&mut w).contains(&STAY_OPEN));
+    assert!(w.shows(QUESTION));
+    let asked = click_and_listen(&mut w, "Discard");
+    assert!(asked.contains(&CLOSE), "{asked:?}");
+    // The request that follows goes through.
+    assert!(!close_window(&mut w).contains(&STAY_OPEN));
+
+    // Had the window stayed, a later change would be asked about again.
+    w.frames(5);
+    section(&mut w);
+    w.frames(3);
+    assert!(close_window(&mut w).contains(&STAY_OPEN));
+    assert!(w.app.confirm.is_some());
+}
+
+#[test]
+fn closing_with_changes_and_a_drawing_asks_both_questions_in_order() {
+    for answer in ["Discard", "OK"] {
+        let mut w = Window::new();
+        section(&mut w);
+        start_drawing(&mut w);
+        assert!(close_window(&mut w).contains(&STAY_OPEN));
+        assert!(w.shows(QUESTION) && !w.shows("Save changes to"));
+        let asked = click_and_listen(&mut w, answer);
+        assert!(!asked.contains(&CLOSE), "{answer}: {asked:?}");
+        w.frames(3);
+        assert!(w.shows("Save changes to"), "{answer}");
+        assert_eq!(
+            w.app.doc.project().frames.len(),
+            usize::from(answer == "OK")
+        );
+        let asked = click_and_listen(&mut w, "Don't save");
+        assert!(asked.contains(&CLOSE), "{answer}: {asked:?}");
+    }
+}
+
+#[test]
+fn ok_over_a_drawing_keeps_it_and_stay_keeps_asking_later() {
+    let mut w = Window::new();
+    start_drawing(&mut w);
+    close_window(&mut w);
+    click_and_listen(&mut w, "Stay");
+    w.frames(3);
+    assert_eq!(beams(&mut w).draft.points.len(), 2);
+    assert!(close_window(&mut w).contains(&STAY_OPEN));
+    click_and_listen(&mut w, "OK");
+    w.frames(3);
+    assert!(w.shows("Save changes to"), "the beams are a change");
+    click_and_listen(&mut w, "Cancel");
+    w.frames(3);
+    assert!(close_window(&mut w).contains(&STAY_OPEN));
+    assert!(w.app.confirm.is_some());
+
+    // Open asks the same two questions in order.
+    w.app.confirm = None;
+    w.frames(2);
+    start_drawing(&mut w);
+    w.app.request_open();
+    w.frames(3);
+    assert!(w.shows(QUESTION) && w.app.confirm.is_none());
+    w.click("Discard");
+    w.frames(3);
+    assert_eq!(w.app.confirm, Some(crate::app::Discard::Open));
+}
+
+#[test]
+fn new_with_changes_and_a_drawing_asks_both_questions() {
+    let mut w = Window::new();
+    section(&mut w);
+    start_drawing(&mut w);
+    w.app.request_new();
+    w.frames(3);
+    w.click("Discard");
+    w.frames(3);
+    assert_eq!(w.app.confirm, Some(crate::app::Discard::New));
+    w.click("Don't save");
+    w.frames(3);
+    assert!(w.app.doc.project().cross_sections.is_empty());
+}
+
+#[test]
+fn an_open_editor_follows_a_change_of_units_and_keeps_the_stored_sizes() {
+    let mut w = Window::new();
+    let id = section(&mut w);
+    crate::editors::open_cross_section(&mut w.app, Some(id));
+    w.frames(2);
+    units(&mut w, DisplayUnits::Ips);
+    let size = |w: &Window| match &w.app.setup.editor {
+        Some(Editor::CrossSection(e)) => e.sizes[0].clone(),
+        _ => panic!("no editor"),
+    };
+    assert_eq!(size(&w), "0.7874", "the box says the same length in inches");
+    let Some(Editor::CrossSection(e)) = &w.app.setup.editor else {
+        panic!("no editor");
+    };
+    assert!(e.commands(w.app.doc.project()).unwrap().is_empty());
+    // A typed size follows too.
+    if let Some(Editor::CrossSection(e)) = w.app.setup.editor.as_mut() {
+        e.sizes[0] = "1".into();
+    }
+    w.frames(2);
+    units(&mut w, DisplayUnits::MmNMpa);
+    assert_eq!(size(&w), "25.4");
+}
+
+#[test]
+fn ok_in_the_shell_editor_without_an_edit_adds_nothing_and_keeps_redo() {
+    if !gmsh() {
+        return;
+    }
+    let _idle = WaitForGmsh;
+    let mut w = Window::new();
+    let (part, faces) = bracket(&mut w, 8.0);
+    crate::editors::shell::open(&mut w.app, part, None);
+    if let Some(Editor::Shell(e)) = w.app.setup.editor.as_mut() {
+        e.faces.extend(faces);
+    }
+    w.frames(2);
+    measured(&mut w);
+    ok(&mut w);
+    section(&mut w);
+    w.app.undo();
+    w.frames(2);
+    let before = w.app.doc.undo_description().map(str::to_owned);
+    crate::editors::shell::open(&mut w.app, part, None);
+    w.frames(2);
+    measured(&mut w);
+    ok(&mut w);
+    assert!(w.app.setup.editor.is_none(), "{:?}", w.app.error);
+    assert_eq!(w.app.doc.undo_description(), before.as_deref());
+    w.app.redo();
+    assert_eq!(w.app.doc.project().cross_sections.len(), 1, "Redo is kept");
+}
+
+fn new_study(w: &mut Window, name: &str) -> StudyId {
+    let made = w
+        .app
+        .doc
+        .apply(Command::NewStudy {
+            name: name.into(),
+            dimension: simplesim_core::Dimension::Solid3d,
+            part: None,
+            section: None,
+        })
+        .unwrap();
+    StudyId(made.created[0])
+}
+
+#[test]
+fn beams_go_into_the_study_that_is_shown_and_the_editor_says_which() {
+    let mut w = Window::new();
+    let first = w.app.doc.active_study().unwrap().id;
+    let second = new_study(&mut w, "Second");
+    w.app.doc.set_active_study(second);
+    start_drawing(&mut w);
+    assert!(w.shows("OK adds these beams to study 'Second'."));
+
+    // The study of the drawing is deleted while drawing.
+    w.app.doc.apply(Command::Delete { id: second.0 }).unwrap();
+    w.frames(3);
+    assert!(
+        w.shows("OK adds these beams to study 'Study 1'."),
+        "{:?}",
+        w.texts
+    );
+    ok(&mut w);
+    assert_eq!(w.app.error, None);
+    assert!(w.app.setup.editor.is_none());
+    let p = w.app.doc.project();
+    assert!(p.study(first).unwrap().has_frame(p.frames[0].id));
+}
+
+#[test]
+fn with_every_study_deleted_while_drawing_ok_makes_one() {
+    let mut w = Window::new();
+    let id = w.app.doc.active_study().unwrap().id;
+    start_drawing(&mut w);
+    w.app.doc.apply(Command::Delete { id: id.0 }).unwrap();
+    w.frames(3);
+    assert!(
+        w.shows("OK makes Study 1 for these beams."),
+        "{:?}",
+        w.texts
+    );
+    ok(&mut w);
+    let p = w.app.doc.project();
+    assert!(p.studies.len() == 1 && p.studies[0].has_frame(p.frames[0].id));
+}
+
+// 6. The editor ends above the Studies area and the status bar, in every window.
+#[test]
+fn the_editor_panel_never_runs_over_the_studies_area_or_the_status_bar() {
+    let mut w = Window::new();
+    w.app.settings.mode = UiMode::Advanced;
+    let section = section(&mut w);
+    for size in [
+        (900.0, 560.0),
+        (1024.0, 640.0),
+        (1280.0, 800.0),
+        (1500.0, 950.0),
+    ] {
+        w.size = vec2(size.0, size.1);
+        for what in ["beams", "fixture", "mesh", "section"] {
+            w.app.setup.editor = None;
+            w.app.setup.drawing = None;
+            match what {
+                "beams" => {
+                    crate::editors::open_beams(&mut w.app, None);
+                    beams(&mut w).section = Some(section);
+                    draw_points(&mut w, &[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]]);
+                    beams(&mut w).picked.insert(BeamId(1));
+                }
+                "fixture" => handle_action(&mut w.app, Action::AddFixed)
+                    .then_some(())
+                    .unwrap(),
+                "mesh" => handle_action(&mut w.app, Action::Mesh)
+                    .then_some(())
+                    .unwrap(),
+                _ => crate::editors::open_cross_section(&mut w.app, Some(section)),
+            }
+            w.frames(6);
+            let panel = (w.ctx)
+                .memory(|m| m.area_rect(egui::Id::unique("work_tree_overlay")))
+                .unwrap();
+            let view = w.app.export.view_rect.unwrap();
+            assert!(
+                panel.bottom() <= view.bottom() + 0.5,
+                "{what} at {size:?}: panel {panel:?}, view {view:?}"
+            );
+        }
+    }
+}

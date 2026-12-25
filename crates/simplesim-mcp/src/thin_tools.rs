@@ -876,9 +876,22 @@ fn delete_beams(project: &Project, args: &Value) -> Result<Plan, String> {
     if beams.is_empty() && points.is_empty() && !all {
         return Err("Give \"beams\" or \"points\" to delete, or \"all\": true.".into());
     }
+    // A number that is not there refuses the whole call, also when everything else goes.
+    if let Some(id) = beams.iter().find(|id| frame.beam(**id).is_none()) {
+        return Err(format!(
+            "Beams '{}' have no beam {}. Nothing was changed.",
+            frame.name, id.0
+        ));
+    }
+    if let Some(id) = points.iter().find(|id| frame.point(**id).is_none()) {
+        return Err(format!(
+            "Beams '{}' have no point {}. Nothing was changed.",
+            frame.name, id.0
+        ));
+    }
     // With no line left, the whole set of beams goes, out of its studies too.
     let every = !frame.beams.is_empty() && frame.beams.iter().all(|b| beams.contains(&b.id));
-    if all || (every && beams.iter().all(|id| frame.beam(*id).is_some())) {
+    if all || every {
         return Ok(Plan::one(Command::DeleteFrame { frame: frame.id }));
     }
     Ok(Plan::one(Command::DeleteBeams {

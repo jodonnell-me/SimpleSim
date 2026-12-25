@@ -470,14 +470,22 @@ Extrude {{ {{0,0,1}}, {{0,0,0}}, Pi/2 }} {{ Surface{{1}}; }}",
             &look,
         );
         let m = Model::new();
+        // The program refuses a part that is as short as the first rows, but not a small piece of one that is long
+        // enough otherwise. So the part has a plate too, far away, held all round, without a load. It is
+        // not connected to the ring, and does not change it.
         let script = format!(
             "Point(1) = {{{rad},0,0}};
 Point(2) = {{{rad},0,{w}}};
 Line(1) = {{1,2}};
-Extrude {{ {{0,0,1}}, {{0,0,0}}, Pi/2 }} {{ Curve{{1}}; }}"
+Extrude {{ {{0,0,1}}, {{0,0,0}}, Pi/2 }} {{ Curve{{1}}; }}
+Rectangle(100) = {{1000,-300,0, 100,100}};"
         );
         let p = m.surface("Bend", &script, T);
-        m.fix(m.edges(p, |x| x[1].abs() < 1e-6), FixtureKind::Fixed);
+        m.fix(m.edges(p, |x| x[0] > 999.0), FixtureKind::Fixed);
+        m.fix(
+            m.edges(p, |x| x[0] < 999.0 && x[1].abs() < 1e-6),
+            FixtureKind::Fixed,
+        );
         m.force(m.edges(p, |x| x[0].abs() < 1e-6), load);
         m.size((rad / 5.0).min(5.0));
         m.mesh(|s| s.curvature = Some(48));

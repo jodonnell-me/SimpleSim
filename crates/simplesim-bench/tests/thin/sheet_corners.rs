@@ -467,14 +467,14 @@ fn the_note_on_a_joint() {
     if !gmsh() {
         return;
     }
-    // 120 mm along the joint: at its ends the program joins the edges there too.
+    // At the ends of a short joint the program joins the edges there too.
     let (want, _) = tee(20.0, 4.0, 4.0, 30.0).run(As::Solid(1.0), 30.0);
-    for (gap, note) in [(2.0, false), (0.5, true)] {
-        let (got, said) = joined_tee(20.0, 4.0, 30.0, gap, 120.0);
+    for (gap, long) in [(2.0, 120.0), (0.5, 120.0), (0.5, 30.0), (0.0, 30.0)] {
+        let (got, said) = joined_tee(20.0, 4.0, 30.0, gap, long);
         let row = (100.0 * (got / want - 1.0), said);
-        println!("{gap}: {row:?}");
+        println!("{gap}, {long}: {row:?}");
         fits("joined T", &row);
-        assert_eq!(row.1.is_some(), note);
+        assert_eq!(row.1.is_some(), gap < 1.0);
         if let Some(s) = row.1 {
             assert!(
                 s.text

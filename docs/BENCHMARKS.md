@@ -729,7 +729,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    The largest movement (0.06219946226424 mm) and the highest stress (7.700594451336 MPa) of the first are the
    same to all 13 digits printed. A model that is too big for the memory is refused with a message before
-   the matrix is made and before it is factorised.
+   the matrix is made and before it is factorised. *Known limit:* on Linux with a limit on the memory of a program
+   (`ulimit -v`) a run can still end with "memory allocation failed" instead of that message, and a small model can be
+   refused where the processor reports a very large cache, as the matrix library asks for memory by that size.
 
    *A web that is thicker than its base.* Held along a line only, the base can bend below the web: the
    movement is up to +16 % (6 on 3 mm), +23 % (6 on 2) and +11 % (4 on 2) with fine elements. The joint
@@ -1093,8 +1095,40 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    length **and** of the work of its frame is a detail with one note, as two clamps side by side on a long pipe. (An earlier
    text here said that short spans were no worse than long ones. That came from supports 4 mm wide in the solid
    against points in the beams, where the kind of support hid the rest: up to 80 % more or 30 % less, at every
-   span. How a real support holds a beam is still not in any note.) Only fixtures count as supports, not
-   other beams or joints.
+   span. How a real support holds a beam is still not in any note.) Only fixtures count as supports here;
+   for lengths between other beams see the next table.
+
+   *Short lengths between other beams* (`limits_solids::table_between_beams`). Where solid bars meet, the material is a
+   block that hardly bends, but each beam bends in the calculation up to the point. Two rails 100 mm above each
+   other, held at one end and pushed down at the other, with rungs every 40, 100 and 200 mm; solids of Tet10, 3 or
+   4 mm. How much **more the beams move** than the solid (%), in brackets what the note says before it is rounded to 10:
+
+   | Rails, rungs | 40 | 100 | 200 |
+   |---|---|---|---|
+   | 20 high × 10, rungs 20 high × 10 | +41 (39) | +27 (29) | +12 (14) |
+   | 20 high × 10, rungs 10 high × 10 | +41 (39) | +30 (26) | +19 (16) |
+   | Ø20, rungs Ø20 | +41 (46) | +27 (31) | +11 (15) |
+   | Ø20, rungs Ø10 | +37 (35) | +25 (20) | +16 (13) |
+   | 10 high × 20, rungs 10 high × 20 | +23 (23) | +14 (16) | +7 (–) |
+   | tube 20 × 2, rungs tube 20 × 2 | +13 (no number) | −2 (no number) | −4 (no number) |
+   | tube 20 × 4, rungs tube 20 × 4 | +29 (17) | +13 (13) | +5 (–) |
+
+   A rail on two posts, 100 mm high and 40 or 100 mm apart, pushed down at its end 100 mm beside them, or in
+   the middle between them through a stub of 10 × 10:
+
+   | Rail, posts | end, 40 | end, 100 | middle, 40 | middle, 100 |
+   |---|---|---|---|---|
+   | 20 high × 10, posts 10 high × 10 | +6 (–) | +5 (–) | +20 (16) | +15 (19) |
+   | 20 high × 10, posts 20 high × 10 | +14 (25) | +12 (23) | +30 (24) | +26 (27) |
+   | tube 20 × 2, posts tube 20 × 2 | −5 (no number) | −8 (no number) | −38 (–) | −14 (no number) |
+
+   The estimate is that for corners of sheets with the same numbers, so nothing was fitted to the bars; one more
+   number, for tubes with a wall of a fifth of their height or more, is from the tubes of 4 mm here. A span that is
+   pushed between two joints also has the difference of the spans between fixtures above. It is rough: twice too much
+   for the rail that is pushed at its end. Thinner tubes give way at their joints about as much as this, so
+   they have at most the note without a number; the example "Small tube frame" and a stand of long solid bars
+   have none. **Without a note though far off:** a narrow stub that presses in the middle of a thin wall (tube 20 × 2, posts 40 mm
+   apart). Not looked at: a load spread along a short length between two posts.
 
    *A step to a much thicker beam* (`limits_solids::table_steps`). The beams have the whole thicker section right from the
    step; the material of the thick one gives way round the end of the thin one. In a line, held at one end, 100 N down,
@@ -1142,8 +1176,26 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    from K. L. Johnson, *Contact Mechanics*, to be checked). The numbers for how much less a block gives way that is not
    much larger were fitted to these solids, so they agree partly by construction; the last four rows were
    not used for it. The note comes from 10 % on, so a little more can be without one (10.4 % in the table).
-   Not measured: steps of other shapes than round bars, rectangles and tubes on them; those have no word. Where the thick beam is a tube there is the note
-   without a number, if a solid one would matter.
+   Where the thick beam is a tube there is the note without a number, if a solid one would matter.
+
+   *Steps with open sections* (`limits_solids::table_open_steps`). 120 mm, a neck of 20 mm (the last two: 30 mm), 120 mm; height =
+   width × walls in mm. How much more the solid moves (%), pushed down; sideways:
+
+   | Thick, neck | Down | Sideways |
+   |---|---|---|
+   | Block 60, I 20 × 2 | +22.9 | +17.0 |
+   | Block 60, T 20 × 3 | +25.3 | +20.1 |
+   | Block 60, channel 20 × 3 | −13.8 | +24.9 |
+   | Block 60, angle 20 × 3 | +21.8 | +21.8 |
+   | I 40 × 4, bar 10 | +107 | +778 |
+   | T 40 × 4, bar 10 | +89 | +524 |
+   | I 60 × 4, I 20 × 2 | +227 | +3 180 |
+   | I 40 × 4, I 30 × 4 | +67 | +1 220 |
+   | T 40 × 4, T 30 × 4 | +6.6 | +15.5 |
+
+   The estimate for bars does not fit them (13 for 25 %, and far too little on a web), so all of these have the note
+   without a number. There is none if the thin section is more than 0.9 times as large as the other one, or if a rough
+   limit says that it matters little.
 
    *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
    long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,
@@ -1197,7 +1249,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | T, angle, Z pushed down along the upright | +11.1 (13), +1.3 (–), +4.2 (–) | +11.0 (13), +1.3 (–), +3.8 (–) |
 
    The T of 20 mm as two parts in a joint, 120 mm long: −1.0 (–) if the upright is drawn to the side of the flat
-   sheet, as the real one is, and +12.5 (16) if it goes on to 0.5 mm from its middle.
+   sheet, as the real one is, and +12.5 (16) if it goes on to 0.5 mm from its middle. 30 mm long, where the program joins the edges at the ends
+   too, +14.5 (18) at 0.5 mm and +19.5 (25) up to the middle.
 
    The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
    much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that

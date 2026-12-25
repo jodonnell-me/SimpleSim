@@ -58,6 +58,7 @@ use super::Thin;
 use super::frames::{Frame, SectionUse};
 use super::push::Takes;
 use super::report::{Sheets, end_forces};
+use super::sheet_corners::GIVES;
 use crate::beam::{Forces, Material};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
@@ -94,6 +95,21 @@ const FOLD: f64 = 20.0;
 const ACROSS: f64 = 5.0;
 /// A member that takes over less than this share of the largest moment at a point does not count there.
 const IDLE: f64 = 0.05;
+/// Beams that meet at less than this sine go on into each other.
+const LEAST_SINE: f64 = 0.35;
+/// How much too much a span that is pushed in its middle moves, times (length/height)^1.5: fits the spans of 1.5 to
+/// 5 heights between two fixtures in docs/BENCHMARKS.md, section 19, within 2 %.
+const SHORT_SPAN: f64 = 0.614;
+/// Tubes up to this many times as high as their wall is thick meet in a block too, but one that gives way more:
+/// [`GIVES`] for these.
+const THICK_TUBE: f64 = 5.0 + 1e-9;
+const TUBES_GIVE: f64 = 0.33;
+/// A step to an open section that is larger by less than this is none.
+const SMALL_STEP: f64 = 0.9;
+/// How much more an open section gives way than a block, and a block below an open section than below a stamp as large
+/// as that. Rough and only to leave out what matters little (docs/BENCHMARKS.md, section 19).
+const ON_OPEN: f64 = 5.0;
+const OF_OPEN: f64 = 2.0;
 /// Extra movement below this share is not told.
 const SOFT: f64 = 0.05;
 
@@ -831,6 +847,38 @@ impl Thin<'_> {
         out
     }
 
+    /// The work of bending, twisting and shearing a beam from its end (`true`: its end b) over the length `over`; below zero if
+    /// that is.
+    fn work_beside(&self, f: &Frame, u: &[f64], (beam, back): (BeamId, bool), over: f64) -> f64 {
+        let own = self.rods[f.rods.clone()].iter().filter(|r| r.id == beam);
+        let mut own: Vec<&super::frames::Rod> = own.collect();
+        if back {
+            own.reverse();
+        }
+        // Not over the middle: the other end has its own.
+        let long: f64 = own.iter().map(|r| r.beam.length).sum();
+        let mut left = over.abs().min(0.5 * long);
+        let mut work = 0.0;
+        for r in own {
+            if left <= 0.0 {
+                break;
+            }
+            let part = left.min(r.beam.length);
+            let both = end_forces(self, r, u);
+            let [from, to] = match back {
+                false => [0.0, part],
+                true => [r.beam.length - part, r.beam.length],
+            };
+            let ends = [from, to].map(|x| Forces {
+                axial: 0.0,
+                ..r.beam.forces_at(&both[0], r.line, x)
+            });
+            work += (f.work(r, &ends) + f.shear_work(r, &ends)) * part / r.beam.length;
+            left -= part;
+        }
+        work * over.signum()
+    }
+
     /// How much farther a frame would move if its corners gave way as real thin walls do; `None` if that
     /// is little.
     ///
@@ -866,6 +914,12 @@ impl Thin<'_> {
     ///
     /// # Steps
     /// Where a beam goes on as a thicker one, see [`Step`].
+    ///
+    /// # Blocks
+    /// Where solid bars meet, the material is a block as thick as all of them, which hardly bends, but every beam bends in
+    /// the calculation up to the point. That is the same as at the corners of sheets
+    /// ([`super::sheet_corners`]), with the same numbers for how much the block gives way. Thin walls give way
+    /// about as much as this or more, so thinner tubes than [`THICK_TUBE`] and open sections are left out.
     pub(super) fn soft_corners(&self, f: &Frame, u: &[f64]) -> Option<SoftCorners> {
         /// The end of a beam at a point: where it goes from there, the moment that the point puts on
         /// it, the same half a height outside the point, and its section.
@@ -878,6 +932,19 @@ impl Thin<'_> {
             axes: [Point; 3],
             /// The pull along the beam there.
             axial: f64,
+            /// The force square to the beam that the point puts on it.
+            push: Point,
+        }
+        impl Meets<'_> {
+            /// Half of the section in a direction square to the beam.
+            fn half(&self, way: Point) -> f64 {
+                match (self.section.section.shape, self.axes) {
+                    (SectionShape::Rectangle { height, width }, [_, y, z]) => {
+                        0.5 * (height * dot(way, y).abs() + width * dot(way, z).abs())
+                    }
+                    _ => 0.5 * self.section.height(),
+                }
+            }
         }
         let beams = &f.frame.beams;
         let place: BTreeMap<BeamId, usize> =
@@ -915,6 +982,9 @@ impl Thin<'_> {
                     section,
                     axes: r.beam.axes,
                     axial: both[k].axial,
+                    push: std::array::from_fn(|c| {
+                        sign * (both[k].shear_y * y[c] + both[k].shear_z * z[c])
+                    }),
                 });
             }
         }
@@ -996,15 +1066,27 @@ impl Thin<'_> {
                 let Some(b) = on.and_then(|e| list.iter().find(|b| b.end == *e)) else {
                     continue;
                 };
-                let step = Step::of(&a.section.section.shape, &b.section.section.shape);
-                let own = step.map_or(0.0, |s| {
-                    let along = a.axes.map(|x| dot(a.moment, x));
-                    s.work(along, a.axial, &f.elastic)
-                });
+                let (thin, thick) = (&a.section.section.shape, &b.section.section.shape);
+                let Some(step) = Step::of(thin, thick) else {
+                    continue;
+                };
+                let along = a.axes.map(|x| dot(a.moment, x));
+                if open(thin) || open(thick) {
+                    // On an open section the thin one presses on a web or a flange, which bends far more than a
+                    // block. One that is open itself holds a block with thin walls only.
+                    if step.mean() < SMALL_STEP {
+                        let more = if open(thick) { ON_OPEN } else { OF_OPEN };
+                        let own = more * step.whole(along, a.axial, &f.elastic);
+                        rough += own;
+                        unknown.push((own, *point));
+                    }
+                    continue;
+                }
+                let own = step.work(along, a.axial, &f.elastic);
                 if own <= 0.0 {
                     continue;
                 }
-                if hollow(&b.section.section.shape) {
+                if hollow(thick) {
                     // How the thin one is joined to a wall is not known, but it is not stiffer than on a
                     // solid bar.
                     rough += own;
@@ -1015,6 +1097,115 @@ impl Thin<'_> {
             }
         }
         let steps = stepped.iter().map(|x| x.0).sum::<f64>() / work;
+        // Joints of solid bars: each beam is a block there, but bends in the calculation.
+        let mut blocks: Vec<f64> = Vec::new();
+        for list in at.values() {
+            let kinds: Option<Vec<bool>> = (list.iter())
+                .map(|m| thick_tube(&m.section.section.shape))
+                .collect();
+            let Some(kinds) = kinds else {
+                continue;
+            };
+            let gives = if kinds.contains(&true) {
+                TUBES_GIVE
+            } else {
+                GIVES[usize::from(list.len() > 2)]
+            };
+            for m in list {
+                let deepest = (list.iter())
+                    .filter_map(|o| {
+                        let along = dot(m.out, o.out);
+                        let across = add_scaled(m.out, -along, o.out);
+                        let sine = norm(across);
+                        let way = unit(across).filter(|_| sine > LEAST_SINE)?;
+                        // Half of the other one, and of this one in the same plane.
+                        let half = o.half(way) / sine;
+                        let own = m.half(unit(add_scaled(o.out, -along, m.out))?);
+                        Some((half, own))
+                    })
+                    .max_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((half, own)) = deepest {
+                    let give = gives * (half + own);
+                    let end = (beams[m.end.0].id, m.end.1);
+                    blocks.push(self.work_beside(f, u, end, half - give));
+                }
+            }
+        }
+        // Short spans that are pushed between two of these joints: as between fixtures.
+        let whole = |beam: usize| -> f64 {
+            let own = self.rods[f.rods.clone()].iter();
+            own.filter(|r| r.id == beams[beam].id)
+                .map(|r| {
+                    let ends = end_forces(self, r, u);
+                    f.work(r, &ends) + f.shear_work(r, &ends)
+                })
+                .sum()
+        };
+        let find = |e: End| at.values().flatten().find(|m| m.end == e);
+        let mut done = vec![false; beams.len()];
+        let starts = (0..beams.len()).flat_map(|i| [(i, false), (i, true)]);
+        for start in starts.filter(|e| !next.contains_key(e)) {
+            // The beams of a member in one line, and at every point what is put on it there.
+            let mut own: Vec<usize> = Vec::new();
+            let mut pushes: Vec<(BeamPointId, Point, bool)> = Vec::new();
+            let mut enter = Some(start);
+            while let Some(end) = enter.filter(|e| !done[e.0]) {
+                done[end.0] = true;
+                own.push(end.0);
+                for (e, first) in [(end, true), ((end.0, !end.1), false)] {
+                    let b = &beams[e.0];
+                    let point = if e.1 { b.b } else { b.a };
+                    let push = find(e).map_or([0.0; 3], |m| m.push);
+                    match pushes.last_mut().filter(|_| first) {
+                        Some(last) => last.1 = add_scaled(last.1, 1.0, push),
+                        None => pushes.push((point, push, false)),
+                    }
+                }
+                enter = next.get(&(end.0, !end.1)).copied();
+            }
+            for (k, p) in pushes.iter_mut().enumerate() {
+                let ends = usize::from(k > 0) + usize::from(k < own.len());
+                p.2 = at.get(&p.0).is_some_and(|l| l.len() > ends);
+            }
+            let mut spans: BTreeSet<(usize, usize)> = BTreeSet::new();
+            for (k, (_, push, _)) in pushes.iter().enumerate() {
+                let against =
+                    |p: &(BeamPointId, Point, bool)| dot(p.1, *push) < -IDLE * dot(*push, *push);
+                let before = (0..k).rev().find(|j| against(&pushes[*j]));
+                let behind = (k + 1..pushes.len()).find(|j| against(&pushes[*j]));
+                if let (Some(a), Some(b)) = (before, behind)
+                    && pushes[a].2
+                    && pushes[b].2
+                    && own[a..b].iter().all(|i| {
+                        find((*i, false))
+                            .is_some_and(|m| thick_tube(&m.section.section.shape).is_some())
+                    })
+                {
+                    spans.insert((a, b));
+                }
+            }
+            for (a, b) in spans {
+                let long: f64 = (own[a..b].iter())
+                    .filter_map(|i| f.frame.length(&beams[*i]))
+                    .sum();
+                let Some(m) = find((own[a], false)) else {
+                    continue;
+                };
+                let Some(way) = unit(pushes[a].1) else {
+                    continue;
+                };
+                let more = SHORT_SPAN * (2.0 * m.half(way) / long).powf(1.5);
+                let all: f64 = own[a..b].iter().map(|i| whole(*i)).sum();
+                blocks.push(all * more / (1.0 + more));
+            }
+        }
+        let shear: f64 = (self.rods[f.rods.clone()].iter())
+            .map(|r| f.shear_work(r, &end_forces(self, r, u)))
+            .sum();
+        let block = blocks.iter().sum::<f64>().max(0.0);
+        // Of the movement without it.
+        let block = block / (work + shear - block).max(f64::MIN_POSITIVE);
+        let block_counts = block > WORTH_TELLING;
         let share = f64::max(extra, 0.0) / work;
         let steps_count = steps > WORTH_TELLING || steps > SOFT && steps + share > WORTH_TELLING;
         let measured = share > SOFT;
@@ -1024,7 +1215,7 @@ impl Thin<'_> {
             .map(|x| x.1)
             .collect();
         points.sort_unstable();
-        if !measured && points.is_empty() && !steps_count {
+        if !measured && points.is_empty() && !steps_count && !block_counts {
             return None;
         }
         let name = &f.frame.name;
@@ -1052,6 +1243,15 @@ impl Thin<'_> {
                 in_fives(100.0 * steps)
             ));
         }
+        if block_counts {
+            text.push(format!(
+                "'{name}': where its beams meet, each is calculated up to the middle of the other one, but the \
+                 real joint is stiffer. For these loads the calculated movement is probably about {:.0} % \
+                 too large. This is a rough estimate, and not in the results. Calculate the frame as a solid \
+                 if the movement matters.",
+                10.0 * (10.0 * block.min(1.0)).round().max(1.0)
+            ));
+        }
         if !points.is_empty() {
             text.push(format!(
                 "'{name}': thin walls meet at {}. The joint there is calculated as stiff, but it can be \
@@ -1064,6 +1264,7 @@ impl Thin<'_> {
             frame: f.frame.id,
             share: if measured { share } else { 0.0 },
             steps: if steps_count { steps } else { 0.0 },
+            blocks: if block_counts { block } else { 0.0 },
             without_number: points,
             text: text.join(" "),
         })
@@ -1078,6 +1279,31 @@ pub(super) fn in_fives(percent: f64) -> f64 {
 fn hollow(shape: &SectionShape) -> bool {
     use SectionShape::*;
     !matches!(shape, RoundBar { .. } | Rectangle { .. })
+}
+
+/// Whether a section is a tube and not a bar; `None` for thin walls and open sections, whose joints are no blocks.
+fn thick_tube(shape: &SectionShape) -> Option<bool> {
+    use SectionShape::*;
+    let thick = |side: f64, wall: f64| (side <= THICK_TUBE * wall).then_some(true);
+    match *shape {
+        RoundBar { .. } | Rectangle { .. } => Some(false),
+        RoundTube { diameter, wall } => thick(diameter, wall),
+        RectangularTube {
+            height,
+            width,
+            wall,
+        } => thick(height.max(width), wall),
+        _ => None,
+    }
+}
+
+/// Sections without a closed wall.
+fn open(shape: &SectionShape) -> bool {
+    use SectionShape::*;
+    matches!(
+        shape,
+        ISection { .. } | Channel { .. } | Angle { .. } | TSection { .. }
+    )
 }
 
 /// Where a beam goes on as a thicker one. The beams calculate with the whole thicker section right from the
@@ -1144,6 +1370,15 @@ impl Step {
         0.86 * ((1.0 - equal) * Self::turning(self.mean()) + equal * 1.34 * Self::turning(high))
     }
 
+    /// The work that is missing on a block without an end; `moment` as in [`Step::work`].
+    fn whole(&self, moment: Point, axial: f64, m: &Material) -> f64 {
+        let small = Self {
+            share: [0.0; 2],
+            ..*self
+        };
+        small.work(moment, axial, m)
+    }
+
     /// The work that is missing; `moment`: the torque, and the moments about y and z.
     fn work(&self, moment: Point, axial: f64, m: &Material) -> f64 {
         let (e, g) = (m.youngs_modulus, m.shear_modulus);
@@ -1160,15 +1395,17 @@ impl Step {
     }
 }
 
-/// The height along y and the width along z of the shapes that steps were measured for.
+/// The height along y and the width along z of a shape.
 fn box_of(shape: &SectionShape) -> Option<[f64; 2]> {
     use SectionShape::*;
     match *shape {
         RoundBar { diameter } | RoundTube { diameter, .. } => Some([diameter; 2]),
-        Rectangle { height, width } | RectangularTube { height, width, .. } => {
-            Some([height, width])
-        }
-        _ => None,
+        Rectangle { height, width }
+        | RectangularTube { height, width, .. }
+        | ISection { height, width, .. }
+        | TSection { height, width, .. }
+        | Channel { height, width, .. }
+        | Angle { height, width, .. } => Some([height, width]),
     }
 }
 

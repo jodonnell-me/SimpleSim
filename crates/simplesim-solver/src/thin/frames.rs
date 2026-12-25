@@ -128,6 +128,18 @@ impl Frame<'_> {
                 + mean(p.torque, q.torque) / (g * values.torsion_constant)
                 + mean(p.axial, q.axial) / (e * values.area))
     }
+
+    /// The work of its shear forces (N·mm).
+    pub fn shear_work(&self, r: &Rod, ends: &[Forces; 2]) -> f64 {
+        let [y, both, z] = self.sections[r.section].values.for_beam().shear_flexibility;
+        let mean = |a: [f64; 2], b: [f64; 2]| {
+            (a[0] * b[0] + 0.5 * (a[0] * b[1] + a[1] * b[0]) + a[1] * b[1]) / 3.0
+        };
+        let [p, q] = ends;
+        let (v, w) = ([p.shear_y, q.shear_y], [p.shear_z, q.shear_z]);
+        0.5 * r.beam.length / self.elastic.shear_modulus
+            * (y * mean(v, v) + 2.0 * both * mean(v, w) + z * mean(w, w))
+    }
 }
 
 /// An element of a beam.

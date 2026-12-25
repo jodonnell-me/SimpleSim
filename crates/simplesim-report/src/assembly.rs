@@ -6,8 +6,8 @@ use simplesim_core::assembly::{BoltSize, BoltStrength, Connector, ConnectorKind,
 use simplesim_core::assembly_results::{
     AssemblyResults, FASTENER_FORMULA, FASTENER_LIMITS, FASTENER_SOURCE, JointMethod,
 };
-use simplesim_core::noise::{self, NOISE};
-use simplesim_core::run::{RunResults, bounds_of};
+use simplesim_core::noise::JointNoise;
+use simplesim_core::run::RunResults;
 use simplesim_core::units::Quantity;
 use simplesim_core::{Material, Project, Study, Target};
 
@@ -24,35 +24,10 @@ fn value(project: &Project, q: Quantity, v: f64) -> String {
     format!("{} {}", number(units.to_display(q, v)), units.unit_label(q))
 }
 
-/// A force or moment; a component up to `limit` is only rounding and reads 0.
-fn vector(project: &Project, q: Quantity, v: [f64; 3], limit: f64) -> String {
+fn vector(project: &Project, q: Quantity, v: [f64; 3]) -> String {
     let units = project.display_units;
-    let [x, y, z] = v.map(|c| {
-        let c = if c.abs() <= limit { 0.0 } else { c };
-        number(units.to_display(q, c))
-    });
+    let [x, y, z] = v.map(|c| number(units.to_display(q, c)));
     format!("{x}, {y}, {z}")
-}
-
-/// What is only rounding in the forces (N) and moments (N·mm) of the joints and connectors:
-/// a share ([`NOISE`]) of the largest of the same kind in the run. A kind of which the run
-/// has nothing of its own is measured against the other one over the size of the model.
-fn limits(a: &AssemblyResults, results: &RunResults) -> (f64, f64) {
-    let joints = a.joints.iter().map(|j| (j.force, j.moment));
-    let ends = (a.connectors.iter()).flat_map(|c| c.ends.iter().map(|e| (e.force, e.moment)));
-    let (force, moment) = joints
-        .chain(ends)
-        .fold((0.0, 0.0), |(f, m), (force, moment)| {
-            (
-                noise::largest(&force).max(f),
-                noise::largest(&moment).max(m),
-            )
-        });
-    let size = bounds_of(&results.mesh.nodes).map_or(0.0, |(lo, hi)| {
-        (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt()
-    });
-    let over = if size > 0.0 { moment / size } else { 0.0 };
-    (NOISE * force.max(over), NOISE * moment.max(force * size))
 }
 
 fn part_name(project: &Project, target: &Target) -> String {
@@ -269,7 +244,7 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
         return Vec::new();
     };
     let units = project.display_units;
-    let (force_limit, moment_limit) = limits(a, results);
+    let noise = JointNoise::of(a, &results.mesh.nodes);
     let force = units.unit_label(Quantity::Force);
     let moment = units.unit_label(Quantity::Moment);
     let mut blocks = vec![
@@ -319,8 +294,8 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                     vec![
                         j.name.clone(),
                         j.names[0].clone(),
-                        vector(project, Quantity::Force, j.force, force_limit),
-                        vector(project, Quantity::Moment, j.moment, moment_limit),
+                        vector(project, Quantity::Force, noise.force(j.force)),
+                        vector(project, Quantity::Moment, noise.moment(j.moment)),
                         format!(
                             "{}, {how}, gap {}",
                             j.kind.label(),
@@ -357,8 +332,8 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                         vec![
                             c.name.clone(),
                             on.map_or_else(|| "the ground".to_string(), |p| p.name.clone()),
-                            vector(project, Quantity::Force, e.force, force_limit),
-                            vector(project, Quantity::Moment, e.moment, moment_limit),
+                            vector(project, Quantity::Force, noise.force(e.force)),
+                            vector(project, Quantity::Moment, noise.moment(e.moment)),
                         ]
                     })
                 })

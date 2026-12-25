@@ -1041,12 +1041,7 @@ mod tests {
     /// where either is missing unless `SIMPLESIM_REQUIRE_GMSH=1` / `SIMPLESIM_REQUIRE_GPU=1`).
     #[test]
     fn the_screenshot_command_draws_a_step_file() {
-        if !simplesim_mesh::is_available() {
-            assert!(
-                !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-                "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-            );
-            eprintln!("skipped: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return;
         }
         if device().is_none() {

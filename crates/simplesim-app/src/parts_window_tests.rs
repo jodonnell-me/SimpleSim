@@ -36,11 +36,7 @@ pub(crate) fn named_step(solids: &[Solid], names: &[&str]) -> Vec<u8> {
     text.into_bytes()
 }
 
-pub(crate) fn gmsh() -> bool {
-    let there = simplesim_mesh::is_available();
-    assert!(there || std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err());
-    there
-}
+pub(crate) use crate::testing::gmsh;
 
 pub(crate) struct Window {
     pub(crate) ctx: Context,

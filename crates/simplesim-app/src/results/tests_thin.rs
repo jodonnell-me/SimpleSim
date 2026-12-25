@@ -433,8 +433,7 @@ fn middle(results: &RunResults) -> Vec<(f64, f64, f64)> {
 /// Bending: σ = 6 P (L − x) / (b t²), the top stretched and the bottom pushed alike.
 #[test]
 fn a_bent_plate_has_top_opposite_to_bottom() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let doc = strip([0.0, 0.0, -10.0]);
@@ -474,8 +473,7 @@ fn a_bent_plate_has_top_opposite_to_bottom() {
 /// Pulled in its plane: σ = P / (b t) = 1000 / 80 = 12.5 MPa on both sides.
 #[test]
 fn a_pulled_sheet_has_the_same_stress_on_both_sides() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let doc = strip([1000.0, 0.0, 0.0]);
@@ -567,8 +565,11 @@ fn the_report_of_beams_has_the_true_highest_and_graphs_in_advanced_mode() {
 /// The report of a sheet has its pictures, and no graphs without beams.
 #[test]
 fn the_report_of_a_sheet_has_its_pictures() {
-    if !simplesim_mesh::is_available() || crate::screenshot::headless_device().is_err() {
-        eprintln!("skipped: no Gmsh or no renderer");
+    if !crate::testing::gmsh() {
+        return;
+    }
+    if crate::screenshot::headless_device().is_err() {
+        eprintln!("skipped: no renderer");
         return;
     }
     let doc = strip([0.0, 0.0, -10.0]);

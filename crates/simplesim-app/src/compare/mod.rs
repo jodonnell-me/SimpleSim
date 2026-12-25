@@ -26,10 +26,10 @@ use std::sync::Arc;
 use glam::Vec3;
 use simplesim_core::run::{PlaneFrame, Point, RunResults};
 use simplesim_core::stress::FosCriterion;
-use simplesim_core::{Dimension, FineModelId, Project, StudyId};
+use simplesim_core::{Dimension, FineModelId, PartId, Project, StudyId, StudyItem};
 
 use crate::results::plots::{self, Plot, PlotData};
-use crate::results::thin_draw::{SideShown, has_sides};
+use crate::results::thin_draw::{DrawnOn, SideShown, has_sides};
 use crate::results::{ResultsStore, Shape, Spin};
 use crate::view3d::{ColorMap, DisplayStyle, ResultsView, SectionPlane, StandardView, ViewState};
 
@@ -223,6 +223,8 @@ pub struct Pane {
     key: Option<BuiltKey>,
     /// The drawn view with the pane's own range (the shared range is put in when drawn).
     built: Option<ResultsView>,
+    /// For shells and beams: what each drawn node is on.
+    on: Option<Arc<Vec<DrawnOn>>>,
     /// For a spun or slab view: the 2D node of each drawn node.
     source: Option<Arc<Vec<usize>>>,
     /// The range and colour map the view was last given.
@@ -251,6 +253,7 @@ impl Pane {
             max_displacement: None,
             key: None,
             built: None,
+            on: None,
             source: None,
             applied: None,
         }
@@ -274,6 +277,45 @@ impl Pane {
         let v = |p: Point| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
         let (lo, hi) = (v(lo), v(hi));
         Some(((lo + hi) * 0.5, ((hi - lo).length() * 0.5).max(1e-6)))
+    }
+
+    /// The part or set of beams that a drawn node of shells and beams belongs to.
+    fn body(&self, node: usize) -> Option<StudyItem> {
+        match *self.on.as_ref()?.get(node)? {
+            DrawnOn::Sheet(part, _) => Some(StudyItem::Part(part)),
+            DrawnOn::Beam(frame, ..) => Some(StudyItem::Frame(frame)),
+            DrawnOn::Mesh => (self.results.as_ref()?.mesh.parts.iter())
+                .find(|p| p.nodes.contains(&node))
+                .map(|p| StudyItem::Part(p.keys.part)),
+        }
+    }
+
+    /// What the pane reads at `point`. Where bodies touch, that of `body` (the one clicked) is
+    /// read when this pane has it; `part` does the same for results of solids only.
+    fn read(&self, point: Point, part: Option<PartId>, body: Option<StudyItem>) -> Reading {
+        let (Some(results), Some(data)) = (&self.results, &self.data) else {
+            return Reading::Outside;
+        };
+        let own: Option<Vec<f64>> = body
+            .filter(|b| (0..data.values.len()).any(|n| self.body(n) == Some(*b)))
+            .map(|b| {
+                (data.values.iter().enumerate())
+                    .map(|(n, v)| {
+                        if self.body(n) == Some(b) {
+                            *v
+                        } else {
+                            f64::NAN
+                        }
+                    })
+                    .collect()
+            });
+        probe::read_at(
+            self.probed(results),
+            results.dimension,
+            own.as_deref().unwrap_or(&data.values),
+            point,
+            part,
+        )
     }
 
     /// The position of a drawn node where it is drawn (deformed by `scale` if given).
@@ -608,6 +650,7 @@ impl CompareState {
             pane.results = fresh;
             pane.data = None;
             pane.built = None;
+            pane.on = None;
             pane.source = None;
             pane.max_displacement = None;
             pane.shape = key.as_ref().map_or(Shape::Solid, |k| k.shape);
@@ -629,6 +672,7 @@ impl CompareState {
                 });
                 if let Some(drawn) = &thin {
                     pane.data = drawn.as_ref().map(|d| d.data.clone());
+                    pane.on = drawn.as_ref().map(|d| Arc::clone(&d.on));
                 }
                 pane.max_displacement = scale::max_displacement(r);
                 let flat = match thin {
@@ -828,6 +872,8 @@ impl CompareState {
             let own = r.mesh.parts.iter().find(|p| p.nodes.contains(&own_node));
             own.map(|p| p.keys.part)
         });
+        // Shells and beams have no ranges of nodes per part in what is drawn.
+        let body = clicked.body(node);
         let readings = self
             .panes
             .iter()
@@ -840,12 +886,7 @@ impl CompareState {
                         far: false,
                     }
                 } else {
-                    match (&p.results, &p.data) {
-                        (Some(r), Some(d)) => {
-                            probe::read_at(p.probed(r), r.dimension, &d.values, point, part)
-                        }
-                        _ => Reading::Outside,
-                    }
+                    p.read(point, part, body)
                 };
                 (p.study, reading)
             })
@@ -864,15 +905,7 @@ impl CompareState {
         let readings = self
             .panes
             .iter()
-            .map(|p| {
-                let reading = match (&p.results, &p.data) {
-                    (Some(r), Some(d)) => {
-                        probe::read_at(p.probed(r), r.dimension, &d.values, point, None)
-                    }
-                    _ => Reading::Outside,
-                };
-                (p.study, reading)
-            })
+            .map(|p| (p.study, p.read(point, None, None)))
             .collect();
         self.probe = Some(CompareProbe {
             clicked: StudyId(0),

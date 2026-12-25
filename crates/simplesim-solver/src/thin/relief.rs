@@ -98,7 +98,7 @@ impl Thin<'_> {
         let mut q: Vec<f64> = (0..6).map(|i| -applied[i] * unit(i)).collect();
         let mass = -m[0];
         small_solve(&mut m, 6, &mut q, 1).ok_or_else(|| {
-            SolveError::Numerical("the mass of the shell or frame could not be found.".into())
+            SolveError::Numerical("the mass of the shell or beams could not be found.".into())
         })?;
         let q: [f64; 6] = std::array::from_fn(|k| q[k] * unit(k));
         let mut loads = vec![0.0; f.len()];

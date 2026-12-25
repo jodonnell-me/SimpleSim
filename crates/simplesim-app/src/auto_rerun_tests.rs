@@ -450,12 +450,7 @@ fn frames_until(app: &mut SimpleSimApp, done: impl Fn(&SimpleSimApp) -> bool) ->
 #[test]
 fn changing_a_load_makes_the_results_fresh_again_without_pressing_run() {
     let _idle = crate::testing::WaitForGmsh;
-    if !simplesim_mesh::is_available() {
-        assert!(
-            !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-            "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
+    if !crate::testing::gmsh() {
         return;
     }
     let (mut app, study, load, target) = box_app();
@@ -495,12 +490,7 @@ fn changing_a_load_makes_the_results_fresh_again_without_pressing_run() {
 #[test]
 fn a_study_with_adaptive_meshing_never_runs_by_itself() {
     let _idle = crate::testing::WaitForGmsh;
-    if !simplesim_mesh::is_available() {
-        assert!(
-            !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-            "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
+    if !crate::testing::gmsh() {
         return;
     }
     let (mut app, study, load, target) = box_app();

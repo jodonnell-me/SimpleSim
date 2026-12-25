@@ -926,17 +926,7 @@ mod tests {
         );
     }
 
-    fn gmsh() -> bool {
-        if simplesim_mesh::is_available() {
-            return true;
-        }
-        assert!(
-            std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-            "Gmsh is required but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
-        false
-    }
+    use crate::testing::gmsh;
 
     /// Runs the active 2D study with the real mesher and solver.
     fn run_2d(doc: &Document) -> Result<simplesim_core::run::RunResults, String> {

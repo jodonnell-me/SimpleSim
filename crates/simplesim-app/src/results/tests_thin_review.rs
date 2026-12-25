@@ -208,8 +208,7 @@ fn a_kept_point_on_a_beam_is_the_clicked_place_and_value() {
 /// click on the block the block.
 #[test]
 fn a_kept_point_on_a_joint_line_is_what_was_clicked() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let (doc, _, wall) = block_with_sheet();
@@ -245,8 +244,7 @@ fn a_kept_point_on_a_joint_line_is_what_was_clicked() {
 /// Plots of every kind: the Compare pane shows what the single view shows.
 #[test]
 fn compare_shows_what_the_main_view_shows_for_every_plot() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     // A sheet and a beam in one study.
@@ -528,8 +526,7 @@ fn stiffened(backwards: bool) -> (Document, FrameId) {
 /// the second half is drawn forwards or backwards.
 #[test]
 fn a_bar_joined_along_a_sheet_reads_the_same_drawn_either_way() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let graph = |backwards| {
@@ -577,8 +574,7 @@ fn a_bar_joined_along_a_sheet_reads_the_same_drawn_either_way() {
 /// highest stress is drawn on the side that has it.
 #[test]
 fn a_kept_point_at_a_step_keeps_its_side() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let (doc, frame) = stiffened(false);
@@ -620,8 +616,7 @@ fn a_kept_point_at_a_step_keeps_its_side() {
 /// order, and OK changes nothing.
 #[test]
 fn the_mesh_editor_refuses_draft_shells_with_adaptive_meshing() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     use crate::editors::mesh::MeshEditor;
@@ -749,8 +744,7 @@ fn tab_texts(app: &mut crate::app::SimpleSimApp) -> String {
 /// not before: for a study with a sheet and a solid too, which has the lines of an assembly.
 #[test]
 fn the_units_line_shows_once_when_the_units_changed_after_the_run() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     const LINE: &str = "Warnings and notes are in the units of the run";
@@ -831,8 +825,7 @@ fn compared(
 /// of sheets and beams, with different meshes and in the deformed shape.
 #[test]
 fn compare_marks_the_place_each_pane_read_on_sheets_and_beams() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let (sheet, _, _) = block_with_sheet();
@@ -881,8 +874,7 @@ fn compare_marks_the_place_each_pane_read_on_sheets_and_beams() {
 /// change of the choice.
 #[test]
 fn compare_shows_the_chosen_side_of_the_sheets_and_says_which() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let (doc, _, _) = block_with_sheet();
@@ -1081,8 +1073,7 @@ fn the_report_shows_rounding_as_nothing_and_keeps_small_values() {
 /// The moments of a joint that are only rounding read 0 in the report.
 #[test]
 fn the_report_shows_a_joint_moment_of_rounding_as_nothing() {
-    if !simplesim_mesh::is_available() {
-        eprintln!("skipped: no Gmsh");
+    if !crate::testing::gmsh() {
         return;
     }
     let (doc, _, _) = block_with_sheet();
@@ -1100,4 +1091,94 @@ fn the_report_shows_a_joint_moment_of_rounding_as_nothing() {
             .collect();
         assert_eq!(cell, &expected.join(", "), "{values:?}");
     }
+}
+
+/// The joint block of the Results tab reads rounding as 0, as the report does.
+#[test]
+fn the_results_tab_shows_a_joint_moment_of_rounding_as_nothing() {
+    if !crate::testing::gmsh() {
+        return;
+    }
+    let (doc, _, _) = block_with_sheet();
+    let doc = with_joints(doc);
+    let results = solve(&doc);
+    let moment = results.assembly.as_ref().unwrap().joints[0].moment;
+    assert!(moment[2] != 0.0 && moment[2].abs() < 1e-7, "{moment:?}");
+    let mut app = crate::app::SimpleSimApp::with_settings(Default::default());
+    app.doc = doc;
+    app.results.set_results(results, &mut app.view);
+    let text = tab_texts(&mut app);
+    let line = (text.lines().find(|l| l.starts_with("Moment: ")))
+        .unwrap_or_else(|| panic!("no moment in {text}"));
+    assert!(line.contains("(X 3000 N·mm, Y 0 N·mm, Z 0 N·mm)"), "{line}");
+}
+
+/// The part or beams a drawn node is on, told from the drawing and the mesh.
+fn body_of(results: &RunResults, on: &[DrawnOn], node: usize) -> Option<simplesim_core::StudyItem> {
+    use simplesim_core::StudyItem;
+    match on[node] {
+        DrawnOn::Sheet(part, _) => Some(StudyItem::Part(part)),
+        DrawnOn::Beam(frame, ..) => Some(StudyItem::Frame(frame)),
+        DrawnOn::Mesh => (results.mesh.parts.iter())
+            .find(|p| p.nodes.contains(&node))
+            .map(|p| StudyItem::Part(p.keys.part)),
+    }
+}
+
+/// Where a sheet stands on a solid, the other pane reads the body that was clicked, also with
+/// another mesh and though nodes of both are at the same places.
+#[test]
+fn compare_reads_the_clicked_body_where_a_sheet_meets_a_solid() {
+    if !crate::testing::gmsh() {
+        return;
+    }
+    let (doc, block, wall) = block_with_sheet();
+    let (doc, [study, other], store) = two_meshes(with_joints(doc), 3.0);
+    let mut compare = compared(&doc, study, &store, &PaneSettings::default());
+    let drawn: Vec<_> = [study, other]
+        .iter()
+        .map(|s| {
+            let results = store.get(*s).unwrap().results.clone();
+            let made = draw(
+                &results,
+                &Materials::of(doc.project(), &results),
+                Plot::VonMises,
+                FosCriterion::VonMises,
+                ColorMap::Viridis,
+                None,
+                SideShown::Highest,
+                &Shown::all(),
+            )
+            .unwrap();
+            (results, made)
+        })
+        .collect();
+    let [(first, a), (second, b)] = [&drawn[0], &drawn[1]];
+    // Round the joint: the top of the block and the foot of the wall.
+    let near: Vec<usize> = (0..a.data.values.len())
+        .filter(|&i| a.data.values[i].is_finite())
+        .filter(|&i| {
+            let p = a.view.mesh.nodes[i];
+            (p[2] - 10.0).abs() < 1e-6 && (p[1] - 10.0).abs() < 2.0
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for node in near {
+        let clicked = body_of(first, &a.on, node).unwrap();
+        compare.probe_click(study, node, a.view.mesh.nodes[node], None);
+        let reading = compare.probe().unwrap().readings[1].1.clone();
+        let crate::compare::Reading::Value { node: read, .. } = reading else {
+            panic!("{reading:?}");
+        };
+        assert_eq!(
+            body_of(second, &b.on, read),
+            Some(clicked),
+            "clicked {:?}, read {:?}",
+            a.view.mesh.nodes[node],
+            b.view.mesh.nodes[read]
+        );
+        seen.insert(clicked);
+    }
+    let both = [block, wall].map(simplesim_core::StudyItem::Part);
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), both);
 }

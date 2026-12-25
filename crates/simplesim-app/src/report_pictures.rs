@@ -444,8 +444,11 @@ mod tests {
     /// renderer.
     #[test]
     fn the_bracket_report_has_its_pictures() {
-        if !simplesim_mesh::is_available() || screenshot::headless_device().is_err() {
-            eprintln!("skipped: no Gmsh or no renderer");
+        if !crate::testing::gmsh() {
+            return;
+        }
+        if screenshot::headless_device().is_err() {
+            eprintln!("skipped: no renderer");
             return;
         }
         let doc = with_local_component();

@@ -280,17 +280,7 @@ mod tests {
     use simplesim_core::{FixtureKind, PartEdge};
     use simplesim_mesh::{Solid, build_step, import_cad};
 
-    fn gmsh() -> bool {
-        if simplesim_mesh::is_available() {
-            return true;
-        }
-        assert!(
-            std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-            "Gmsh is required but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
-        false
-    }
+    use crate::testing::gmsh;
 
     /// An app with a 100 x 20 x 10 block imported for real (faces and CAD edges), shown.
     fn app_with_block() -> (SimpleSimApp, PartId, Vec<PartEdge>) {

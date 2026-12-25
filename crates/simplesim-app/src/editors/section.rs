@@ -1876,12 +1876,7 @@ mod tests {
     }
 
     fn app_with_part(solid: &simplesim_mesh::Solid) -> Option<(SimpleSimApp, PartId)> {
-        if !simplesim_mesh::is_available() {
-            assert!(
-                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-                "Gmsh is required but could not be loaded"
-            );
-            eprintln!("SKIPPED: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return None;
         }
         let bytes = simplesim_mesh::build_step(solid).unwrap();

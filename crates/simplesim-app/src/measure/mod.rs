@@ -680,12 +680,7 @@ mod tests {
     #[test]
     fn clicking_in_the_view_picks_and_measures_a_real_part() {
         use simplesim_mesh::{Solid, build_step, import_cad};
-        if !simplesim_mesh::is_available() {
-            assert!(
-                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-                "Gmsh is required but could not be loaded"
-            );
-            eprintln!("SKIPPED: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return;
         }
         let _idle = crate::testing::WaitForGmsh;

@@ -20,6 +20,7 @@ mod limits_solids;
 mod loads;
 mod mixed;
 mod pressure;
+mod real_side;
 mod refused;
 mod sheets;
 mod warping;
@@ -312,6 +313,32 @@ impl Model {
     fn pressure(&self, target: Target, value: f64) -> LoadId {
         let value = Magnitude::Value(value);
         self.load(target, LoadKind::Pressure { value })
+    }
+
+    /// An even pressure (MPa) that acts on the drawn surface itself, as theories of thin sheets have it: a
+    /// force of p times its area, square to it. A pressure would act on the real side, with the thickness.
+    fn pressure_on_the_middle(&self, target: Target, value: f64) -> LoadId {
+        let Target::Faces { part, faces } = &target else {
+            panic!("not on faces");
+        };
+        let project = self.project();
+        let all = &project.part(*part).unwrap().faces;
+        let area: f64 = all
+            .iter()
+            .filter(|f| faces.contains(&f.id))
+            .map(|f| f.area)
+            .sum();
+        let direction = ForceDirection::Normal {
+            magnitude: value * area,
+        };
+        let distribution = ForceDistribution::Total;
+        self.load(
+            target,
+            LoadKind::Force {
+                direction,
+                distribution,
+            },
+        )
     }
 
     /// Changes a pressure (MPa).

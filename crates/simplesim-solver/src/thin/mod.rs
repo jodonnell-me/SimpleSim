@@ -23,7 +23,7 @@
 //!
 //! So the movement of a node is that of the middle of the sheet, a fixture holds the middle, and
 //! a load on an edge acts in the middle. A load on a **face** acts on the CAD face that was
-//! picked, as on a solid: its force is the pressure times the area of that face.
+//! picked, as on a solid, but a pressure acts on the real side that it pushes on ([`sides`]).
 //!
 //! # The stress of a pressure through the thickness
 //! See [`push`]: it is added to the stresses that are shown, and changes nothing else.
@@ -44,6 +44,7 @@ mod relief;
 mod report;
 mod rims;
 mod shells;
+mod sides;
 #[cfg(test)]
 mod tests;
 mod touching;
@@ -60,6 +61,7 @@ use simplesim_core::run::{FeMesh, Point, RunControl, Stage};
 use simplesim_core::{Fixture, Load, Material, PartId, Project, Study, StudyItem, Target};
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
@@ -114,6 +116,8 @@ pub(crate) struct Thin<'a> {
     side_by_side: Vec<String>,
     /// How the loads push on the sides of the shell elements.
     pushes: Vec<push::Push>,
+    /// The real sides of the sheets, once a pressure needs them.
+    sides: OnceLock<sides::Sides>,
     /// The fixtures on faces: their elements, and what they do with a push there.
     face_supports: Vec<(Vec<usize>, push::Takes)>,
 }
@@ -188,6 +192,7 @@ impl<'a> Thin<'a> {
             below: Vec::new(),
             side_by_side: Vec::new(),
             pushes: Vec::new(),
+            sides: OnceLock::new(),
             face_supports: Vec::new(),
         };
         if mesh.shells.tris.is_empty() && mesh.beams.elements.is_empty() {

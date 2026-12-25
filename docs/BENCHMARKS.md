@@ -576,7 +576,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Case | Reference | Largest difference | Tolerance |
    |---|---|---|---|
    | Square plate on supports under pressure: movement; moment; stress | Navier's series, without shear (which adds about 0.2 % to the movement) | 0.40; 0.19; 0.23 % | 0.5; 1; 1 % |
-   | Tube under pressure, CAD face as the middle, the top and the bottom: hoop force; movement | thin-wall theory for the pressure on the CAD face | 0.13; 0.12 % | 0.2; 0.5 % |
+   | Tube under pressure, CAD face as the middle, the top and the bottom: hoop force; movement | thin-wall theory for the pressure on the real side | 0.13; 0.12 % | 0.2; 0.5 % |
    | The same tube with a fixed edge: moment at the edge; stress there | edge bending of a long tube | −4.2; −3.9 % | 6 % |
    | Tank with flat ends: moment at the rim, on the tube and on the lid; bulge; moment in the middle | tube and plate joined at the rim | −1.6, +0.9; −1.1; −0.7 % | 3; 2; 1 % |
    | Tank with round ends: stress round and along the tube; in the ends; widening | membrane theory | 0.5; 0.02; 0.01 % | 1 % |
@@ -899,7 +899,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | T of three sheets with one line in common, each leg | +62.6; −3.1 | +35.0; +0.1 | +17.3; −0.4 | +11.7; −0.5 | +7.5; −0.5 | +5.1; −0.6 | +3.7; −0.5 | +2.4; −0.2 |
    | Tube, pressure inside, middle diameter (Lamé's formula) | | −4.5; −7.7 | −4.2; −3.7 | −3.4; −2.3 | −2.6; −1.4 | −1.8; −0.8 | −1.4; −0.5 | −1.0; −0.3 |
    | The same, pressure outside | | +12.5; +5.9 | +7.2; +1.4 | +4.9; +0.5 | +3.3; 0.0 | +2.2; −0.1 | +1.6; −0.2 | +1.0; −0.1 |
-   | The same, pressure inside, drawn as the middle of the wall | | +43; +20.9 | +19.7; +14.6 | +12.7; +11.3 | +8.2; +8.3 | +5.2; +5.8 | +3.8; +4.4 | +2.5; +3.0 |
+   | The same, pressure inside, drawn as the middle of the wall | | −4.5; −7.7 | −4.2; −3.7 | −3.4; −2.3 | −2.6; −1.4 | −1.8; −0.8 | −1.4; −0.5 | −1.0; −0.3 |
    | Short tube Ø 200, its length, pushed sideways | +2.6; −1.8 | +1.3; 0.0 | +0.4; −0.3 | | +0.3; +0.6 | | +0.3; +0.1 | |
    | Quarter ring, middle radius, bent (1: −0.7; −0.8) | 0.0; −1.5 | +0.1; −0.9 | +0.1; −0.4 | | +0.1; −0.4 | | +0.1; −0.1 | |
    | Strip 300 mm long, its **width**, bent (1: +0.1; −0.1) | +0.1; −0.1 | +0.1; −0.1 | +0.1; +0.1 | | +0.2; 0.0 | | | |
@@ -915,35 +915,58 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    |---|---|---|---|---|---|---|---|
    | Without it | −39.5 % | −24.4 % | −17.3 % | −11.9 % | −7.7 % | −5.7 % | −3.7 % |
    | With it | −7.7 % | −3.7 % | −2.3 % | −1.4 % | −0.8 % | −0.5 % | −0.3 % |
-   | Drawn as the middle of the wall, without it | −9.2 % | −5.5 % | −3.5 % | −2.1 % | −1.1 % | −0.7 % | −0.4 % |
-   | Drawn as the middle of the wall, with it | +20.9 % | +14.6 % | +11.3 % | +8.3 % | +5.8 % | +4.4 % | +3.0 % |
 
    With pressure outside nothing changes, as the highest stress is at the inside.
 
-   *The drawn surface and the pushed side.* The force is the pressure times the area of the **drawn** surface
-   (owner decision 2026-12-24; easy to check by hand). It is exact only where that is the side that the pressure
-   pushes on. Movement; highest stress of closed shapes against Lamé's formulas, in %, and the difference of
-   the force:
+   *The real side that is pushed.* The force of a pressure is the pressure times the area of the side that it
+   pushes on, with the thickness of the sheet (owner decision 2026-12-24: "Pressure on a curved sheet should
+   interact with the real surface"; `thin/sides.rs`, `tests/thin/real_side.rs`). So it does not matter which surface
+   is drawn. Movement; highest stress against Lamé's formulas for thick tubes and balls, in % (Timoshenko, Goodier,
+   3rd ed., §28 and §136, sections to be checked), by diameter over thickness. In brackets the stress by the rule
+   before, for which the drawn area counted:
 
-   | Shape, drawn at | Pressure | Force at 10 | 5 | 10 | 20 |
+   | Shape, drawn at | Pressure | 5 | 10 | 20 | 40 |
    |---|---|---|---|---|---|
-   | Tube, inside | inside | 0 | −4.2; −3.7 | −2.6; −1.4 | −1.4; −0.5 |
-   | Tube, middle | inside | +11 | +19.7; +14.6 | +8.2; +8.3 | +3.8; +4.4 |
-   | Tube, outside | inside | +22 | +43.6; +33.1 | +19.1; +18.0 | +9.0; +9.4 |
-   | Tube, inside | outside | −18 | −28.5; −32.4 | −15.5; −18.2 | −8.1; −9.7 |
-   | Tube, middle | outside | −9 | −10.7; −15.5 | −6.1; −9.1 | −3.3; −4.9 |
-   | Tube, outside | outside | 0 | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 |
-   | Ball, inside | inside | 0 | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 |
-   | Ball, middle | inside | +23 | +36.4; +20.2 | +14.2; +13.9 | +6.4; +8.3 |
-   | Ball, outside | inside | +49 | +96.4; +52.5 | +38.2; +31.5 | +17.3; +17.6 |
-   | Ball, inside | outside | −33 | −46.2; −53.1 | −26.6; −32.2 | −14.4; −17.9 |
-   | Ball, middle | outside | −17 | −16.0; −26.7 | −9.4; −16.2 | −5.2; −9.0 |
-   | Ball, outside | outside | 0 | +21.0; +5.6 | +9.6; +1.4 | +4.5; +0.3 |
+   | Tube, inside | inside | −4.3; −3.7 | −2.6; −1.3 | −1.4; −0.5 | −0.7; −0.2 |
+   | Tube, middle | inside | −4.3; −3.7 (+14.6) | −2.6; −1.3 (+8.3) | −1.4; −0.5 (+4.4) | −0.7; −0.2 (+2.3) |
+   | Tube, outside | inside | −4.3; −3.7 (+33.1) | −2.6; −1.3 (+18.0) | −1.4; −0.5 (+9.4) | −0.7; −0.2 (+4.8) |
+   | Tube, inside | outside | +7.2; +1.4 (−32.4) | +3.3; 0.0 (−18.2) | +1.6; −0.2 (−9.7) | +0.8; −0.1 (−5.0) |
+   | Tube, middle | outside | +7.2; +1.4 (−15.5) | +3.3; 0.0 (−9.1) | +1.6; −0.2 (−4.9) | +0.8; −0.1 (−2.6) |
+   | Tube, outside | outside | +7.2; +1.4 | +3.3; 0.0 | +1.6; −0.2 | +0.8; −0.1 |
+   | Ball, inside | inside | −12.7; −6.2 | −7.5; −2.0 | −4.0; −0.6 | −2.1; −0.2 |
+   | Ball, middle | inside | −12.7; −6.2 (+20.2) | −7.5; −2.0 (+13.9) | −4.0; −0.6 (+8.3) | −2.1; −0.2 (+4.6) |
+   | Ball, outside | inside | −12.7; −6.2 (+52.5) | −7.5; −2.0 (+31.5) | −4.0; −0.6 (+17.6) | −2.1; −0.2 (+9.4) |
+   | Ball, inside | outside | +21.0; +5.6 (−53.1) | +9.6; +1.3 (−32.2) | +4.5; +0.3 (−17.9) | +2.2; +0.1 (−9.4) |
+   | Ball, middle | outside | +21.0; +5.6 (−26.7) | +9.6; +1.3 (−16.2) | +4.5; +0.3 (−9.0) | +2.2; +0.1 (−4.7) |
+   | Ball, outside | outside | +21.0; +5.6 | +9.6; +1.3 | +4.5; +0.3 | +2.2; +0.1 |
 
-   So the error is on the safe side only for a pressure from inside. A note tells it wherever a pressure acts
-   on a curved sheet and the drawn surface is not the pushed side, with the difference of the force from the
-   local curvature; Simple mode has it too when the force is more than 10 % too low, which is about when the stress
-   is.
+   (`real_side::table_of_the_pushed_side`, about 5 minutes; 20 and 40 run on every pull request.) Also on every pull
+   request, for every drawn surface and pressure from both sides:
+
+   | Case | Reference | Off by | Limit |
+   |---|---|---|---|
+   | Reaction of half a tube (thickness a tenth of the radius) | p × width × length of the real side | below 0.001 % | 0.05 % |
+   | Quarter of a tube, cone, quarter of a bent pipe: force and moment | the edges of the real side (theorem of Stokes) | below 0.001 % | 0.1 % |
+   | Closed drum and box, no fixtures, even pressure: force and moment left over | zero | 3e-16 | 1e-9 |
+   | Closed tank with one round and one flat end, the same | zero | 5e-7 (the mesh, also where the drawn side is pushed) | 1e-6 |
+   | The three in water, by an equation of the height | weight of the water that the outside displaces (Archimedes) | 0.001 % | 0.1 % |
+   | Only the floor of a box; a plate with a wall on it | area up to the real walls | round-off | 1e-6 % |
+   | Bracket 5 mm thick with a rounding of 6 mm outside, drawn there, pressure inside | the ends of its legs | below 0.1 % | 0.1 % |
+   | Half a ring, radius 10 times the thickness, held at one end, pressure inside, against the solid: movement; stress | Tet10 | +0.1; −0.4 to +0.4 % (before: up to +10.6; +10.2 %) | 2 % |
+
+   At folds the sides end where they meet. So the pressure on the walls of a box counts up to the real inside
+   or outside corners too. A flat sheet, and one whose drawn surface is the pushed side, have the same results as
+   before to the last bit. A note tells by how much the area differs when that is more than 1 %; Simple mode does
+   not have it.
+
+   *A force per area with a direction.* The part square to the sheet acts on the pushed side, the part along the
+   sheet on the drawn surface. On an open curved piece the sum is then not quite along the direction that was typed: on
+   a quarter of a tube of radius 60 and thickness 8, drawn at the middle, 2 % of it is across, and 4 %
+   if drawn at the other side.
+
+   *Theories for thin sheets* put the pressure on the middle surface. Tests against them
+   (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the
+   drawn area square to the face, which is that, so their references hold as they are.
 
    The highest stress of the flat plate under pressure is the same with and without it for every ratio of the table
    above: it is at the side away from the pressure. At the pressed side in the middle of a plate of ratio 5 the
@@ -971,7 +994,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    sheets within 8 % in movement. At 3 it is 4 % in movement and 14 % in stress, corners 11 to 35 %; thin-walled beams show up
    to 34 % too much stress. A round tube
    that is drawn at its inside shows 1.4 % too little stress at 10 under a pressure from inside, 3.7 % at 5 and
-   7.7 % at 3; drawn elsewhere the force is another one (see above). The width of a long strip does not matter.
+   7.7 % at 3, and the same drawn elsewhere (see above). The width of a long strip does not matter.
 
    *Corners of frames.* Two equal members, 20 mm high and `L` long, at a right angle, one end held, the
    other loaded: how much less the beams move than the solid (%), in the plane; out of it. "Cut": both cut

@@ -73,7 +73,7 @@ use crate::solve::SolveError;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::{Point, ShellFaceMesh, ShellMesh};
 use simplesim_core::shell::SurfacePosition;
-use simplesim_core::thin_results::PushedSide;
+use simplesim_core::thin_results::{CoveredLoad, PushedSide};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// By side (top, bottom): ∫ v dA on the drawn surface and on the real side, with the size v of the pressure.
@@ -536,7 +536,7 @@ impl Thin<'_> {
 
     /// Where a sheet stands on a face with a pressure, which counts below its end too although nothing can push there:
     /// a note where that is more than 1 % of the load of the part.
-    pub(super) fn covered(&self, part: &ShellPart) -> Vec<String> {
+    pub(super) fn covered(&self, part: &ShellPart) -> Vec<CoveredLoad> {
         let (shells, nodes) = (&self.mesh.shells, &self.mesh.nodes);
         let mut load: BTreeMap<usize, [f64; 2]> = BTreeMap::new();
         for p in (self.pushes.iter()).filter(|p| part.elements.contains(&p.element)) {
@@ -574,14 +574,20 @@ impl Thin<'_> {
                 covered += load[on][side] * face.thickness * norm(sub(b, a));
             }
             if covered > TOLD * all {
-                out.push(format!(
+                let share = covered / all;
+                let text = format!(
                     "Part '{}': the pressure on it also counts below the edge of the sheet that stands on it \
                      (joint '{}'). That is about {:.0} % of its load. Split the face there and leave that strip out if it \
                      matters.",
                     part.name,
                     s.joint,
-                    100.0 * covered / all
-                ));
+                    100.0 * share
+                );
+                out.push(CoveredLoad {
+                    part: part.id,
+                    share,
+                    text,
+                });
             }
         }
         out

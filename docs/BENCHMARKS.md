@@ -1010,7 +1010,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    That is for sheets joined edge to edge. Where an edge stands on the face of another sheet, a pressure on
    that face counts below the edge too, as nothing divides the face there. With a lid 5 % wider than the tube, 5 mm
    thick and loaded all over, the load is 16 % too high: 5 % below the wall and 11 % outside it. A note tells
-   how much is below the edge when it is more than 1 %.
+   how much is below the edge when it is more than 1 %, in Simple mode too from 10 % on.
 
    *Theories for thin sheets* put the pressure on the middle surface. Tests against them
    (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the
@@ -1195,8 +1195,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    pushed between two joints also has the difference of the spans between fixtures above. It is rough: twice too much
    for the rail that is pushed at its end. Thinner tubes give way at their joints about as much as this, so
    they have at most the note without a number; the example "Small tube frame" and a stand of long solid bars
-   have none. **Without a note though far off:** a narrow stub that presses in the middle of a thin wall (tube 20 × 2, posts 40 mm
-   apart). Not looked at: a load spread along a short length between two posts.
+   have none.
 
    *A step to a much thicker beam* (`limits_solids::table_steps`). The beams have the whole thicker section right from the
    step; the material of the thick one gives way round the end of the thin one. In a line, held at one end, 100 N down,
@@ -1246,6 +1245,28 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    not used for it. The note comes from 10 % on, so a little more can be without one (10.4 % in the table).
    Where the thick beam is a tube there is the note without a number, if a solid one would matter.
 
+   *A narrow beam on a thin wall* (`limits_solids::table_pressed_walls`). A beam with both ends fixed, and a stub that presses on
+   its middle with 100 N; solids of Tet10, 1.6 to 3 mm. How much more the solid moves at the end of the stub (%), and whether there is
+   the note, which has no number:
+
+   | Beam (mm), length | Stub | Solid | Note |
+   |---|---|---|---|
+   | Tube 20 × 2, 100 | 5; 10; 15; tube 20 × 2 | +99; +38; −3.5; −13 | yes; yes; –; – |
+   | Tube 20 × 2, 240 | 10 | +3.4 | – |
+   | Tube 20 × 1; 20 × 4, 100 | 10 | +214; −7.0 | yes; – |
+   | Tube 40 × 2, 160 | 10; tube 20 × 2 | +801; +285 | yes; yes |
+   | Round tube Ø20 × 2; × 1, 100 | Ø10 | +17; +88 | yes; yes |
+   | I 40 × 4; × 2, 160, on the flange | 10 | −15; −9.6 | –; – |
+   | I 40 × 4; × 2, 160, on the web | 10 | +139; +689 | yes; yes |
+   | Channel 40 × 2, 160, on the web | 10 | +790 | yes |
+
+   The wall bends in below the stub by about 0.12 (1 − b/W)^2.7 W² N/(E t³) for a wall W wide and t thick and a beam b wide, half
+   as much on a round tube. That is fitted to the tubes, and agrees with the webs. It decides only
+   whether there is a note: where the wall does more than 10 % of the work of the frame. The movement and the stress of the
+   wall are higher than shown then, so Simple mode shows it too. A channel that is pushed along its web twists, which is another matter
+   (above). Not measured: legs of angles and webs of T sections, and force and moment together (a moment on a
+   thin wall has the note of the other joints).
+
    *Steps with open sections* (`limits_solids::table_open_steps`). 120 mm, a neck of 20 mm (the last two: 30 mm), 120 mm; height =
    width × walls in mm. How much more the solid moves (%), pushed down; sideways:
 
@@ -1264,6 +1285,11 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The estimate for bars does not fit them (13 for 25 %, and far too little on a web), so all of these have the note
    without a number. There is none if the thin section is more than 0.9 times as large as the other one, or if a rough
    limit says that it matters little.
+
+   *Known limits of the notes on movement.* More than 10 % off without a note: a T picked on a solid and pushed down along its web
+   (+10 to +11 %); a bar of Ø20 with a neck Ø10 × 10 that is twisted (10.4 %). Not measured: a load spread along a
+   short rail between two posts; tubes with walls between a fifth and a tenth of their height at joints that are close to each
+   other; short beams between joints on sheets.
 
    *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
    long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,

@@ -1092,13 +1092,17 @@ section wins.
   the owner decides.
 - **Small tabs and stubs** (less than 10 % of a part or frame that is thin enough otherwise): one note
   and no stop, also below 3 (owner decision 2026-12-23).
-- **Pressure on a curved sheet acts on the drawn surface** (owner decision 2026-12-24): the total load is
-  the pressure times the area of the face that the user sees, also when the sheet is drawn as the middle
-  of its wall. With pressure inside a tube drawn like that, the highest stress is then too high: about 8 %
-  at a diameter of 10 times the wall, 4 % at 20. With pressure from outside it is too low, which is not the
-  safe side: about 9 % at 10, 5 % at 20, and for a ball 16 % and 9 %. A note tells the user. Draw the
-  surface that the pressure pushes on for an exact load. (The owner was told of the low side after the
-  decision and may change it.)
+- **Pressure on a curved sheet acts on the real surface** (owner decision 2026-12-24: "Pressure on a curved
+  sheet should interact with the real surface"). The load is the pressure times the area of the side that
+  it pushes on, the top or the bottom of the sheet with its thickness, wherever the surface is drawn. Where sheets
+  meet at a fold, their real sides end where they meet, so a closed tank stays in balance. For a force per area
+  with a direction this goes for the part square to the sheet; the part along the sheet acts on the drawn
+  surface. A force in N stays what was typed, and a flat sheet has the same load as before. When the load
+  differs by more than 1 % from the pressure times the drawn area, a quiet note says so; Simple mode does not
+  show it, as the result is right.
+  *This replaces "Drawn middle", the decision of earlier the same day, by which the pressure acted on the area of
+  the drawn surface: the stress of a tube of 10 times its wall was then 8 % too high with pressure inside and 9 %
+  too low with pressure outside.*
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held

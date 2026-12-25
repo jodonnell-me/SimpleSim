@@ -95,7 +95,9 @@ jobs:
         continue-on-error: true
         env:
           SIMPLESIM_REQUIRE_GMSH: '1'
-        run: cargo test --release -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 sheet_corners:: limits_solids::table_steps limits_solids::table_spans
+        run: >-
+          cargo test --release -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1
+          sheet_corners::table limits_solids::table_steps limits_solids::table_spans
       # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
       - name: Last night's speed results (for the 15 % check)
         if: always()

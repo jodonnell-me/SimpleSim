@@ -55,8 +55,8 @@
 //!   material there is a block as thick as both. Neither sheet can bend inside it, and it lies on the
 //!   other part from the outside of the corner to the inside. At the fold of an angle it goes on half a
 //!   thickness beyond the middles. So the joint holds a **pad** there that moves as one with the nodes at
-//!   the fold, u + θ × r, in place of the part of the sheet that is on it, with hats of its own: from 1 on
-//!   one side of the pad to 0 on the other, along the fold as the elements. They hold the mean movement
+//!   the fold, u + θ × r, in place of the part of the sheet that is on it, with hats of its own along the
+//!   fold. Under every hat the mean of the opening is held, and its first moment across the pad: the movement
 //!   and the turn, as those of an edge on a solid do. With t₁ the thickness of this sheet, t₂ that of the
 //!   other and β the angle by which the fold turns, the pad goes to
 //!
@@ -369,14 +369,10 @@ const PADS: usize = 2;
 /// 1/(1 − ν²) for ν = 0.3, which makes Young's modulus that of a slice that cannot get wider.
 const PLANE: f64 = 1.1;
 /// A strip narrower than this share of its pad gets a note.
-const NARROW: f64 = 0.6;
+const NARROW: f64 = 0.75;
 /// Where one sheet is this many times as thick as the next, with a step between them, a joint of the thinner
 /// one gets a note.
 const STEP: f64 = 1.3;
-/// A foot this many times as thick as its upright, and legs with a cosine of the angle between them above
-/// this (below 85°), get a note with a larger error.
-const THICK_FOOT: f64 = 1.1;
-const ACUTE: f64 = 0.087;
 /// More than the faces of any shell.
 const NAMES: usize = 1 << 28;
 
@@ -405,7 +401,7 @@ impl Sum {
         (3.0 * self.across[1] / self.size).sqrt()
     }
 
-    /// Whether not much more than half of the pad is on the other part, and its sheet not beside it.
+    /// Whether a good part of the pad is not on the other part, and its sheet not beside it.
     fn is_narrow(&self) -> bool {
         self.half_on() < NARROW * self.half && self.across[3] < 0.5 * self.size
     }
@@ -1484,8 +1480,37 @@ struct BelowCorner {
     /// See [`Pad::thin`] and [`Pad::goes_on`].
     thin: f64,
     goes_on: f64,
-    /// Whether this sheet is clearly thicker than the one that stands on it, or the two make an acute angle.
-    worse: bool,
+    worse: Worse,
+}
+
+/// How much too far a sheet moves that stands on this one, by the shape of the corner.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Worse {
+    Usual,
+    /// About this (%) at a length of 13 thicknesses.
+    By(u8),
+    Most,
+}
+
+/// For a foot `ratio` times as thick as its upright, and the cosine of the angle between the legs.
+/// Measured against solids (docs/BENCHMARKS.md, section 20): foot and upright of 5/3 +9.5 %, 6/3 +13.7 %, 8/3
+/// +23.5 %; 60° +10.8 %, 45° +20.8 %, 30° +47.4 %.
+fn worse(ratio: f64, cos: f64) -> Worse {
+    let thick = match ratio {
+        r if r <= 1.1 => Worse::Usual,
+        r if r <= 1.7 => Worse::By(10),
+        r if r <= 2.01 => Worse::By(15),
+        r if r <= 2.7 => Worse::By(25),
+        _ => Worse::Most,
+    };
+    let acute = match cos.clamp(-1.0, 1.0).acos().to_degrees() {
+        a if a >= 85.0 => Worse::Usual,
+        a if a >= 59.5 => Worse::By(10),
+        a if a >= 44.5 => Worse::By(20),
+        a if a >= 29.5 => Worse::By(50),
+        _ => Worse::Most,
+    };
+    thick.max(acute)
 }
 
 /// Between values at the corners of a triangle.
@@ -1970,11 +1995,13 @@ impl Maker<'_> {
                     near(ground, 0.1 * t) && near(other, self.far)
                 };
                 let goes_on = (0..LOOKS).filter(|k| on(*k)).count() as f64 / LOOKS as f64;
-                // Those that stand up, not a sheet that goes on behind.
-                let worse = others.iter().any(|((_, w, _), other)| {
-                    let up = dot(*w, to).abs() > 0.1;
-                    up && (t > THICK_FOOT * other || dot(*w, into) > ACUTE)
-                });
+                // Those that stand up, not a sheet that goes on behind. A gentle fold between two
+                // thicknesses is calculated as a wedge, and is not worse.
+                let worse = (others.iter())
+                    .filter(|((_, w, _), _)| dot(*w, to).abs() > 0.1)
+                    .filter(|_| !self.thin.in_wedge(here.0))
+                    .map(|((_, w, _), other)| worse(t / other, dot(*w, into)))
+                    .fold(Worse::Usual, Worse::max);
                 out.push(BelowCorner {
                     worse,
                     thin,
@@ -2009,7 +2036,7 @@ impl Maker<'_> {
         let ((on_a, step_a), (on_b, step_b)) =
             (self.below_corners(&ga, &gb), self.below_corners(&gb, &ga));
         let corners = !(on_a.is_empty() && on_b.is_empty());
-        let worse = on_a.iter().chain(&on_b).any(|c| c.worse);
+        let worse = (on_a.iter().chain(&on_b).map(|c| c.worse)).fold(Worse::Usual, Worse::max);
         ga.add_pads(on_a);
         gb.add_pads(on_b);
         // The hats are those of the smaller elements, whichever side comes first.
@@ -2245,12 +2272,24 @@ impl Maker<'_> {
         out.on_faces = true;
         if corners {
             // Measured against solids: docs/BENCHMARKS.md, section 20.
-            let much = if worse {
-                "Pushed across its bend it moves about 10 % too far, because the sheet below is the thicker one or the \
-                 angle between the two is below 90°."
-            } else {
-                "Pushed across its bend it moves about 5 % too far if it is 10 times as long as it is thick, more if \
-                 it is shorter and less if it is longer."
+            let why = "because the sheet below is the thicker one or the angle between the two is below 90°.";
+            let much = match worse {
+                Worse::Usual => "Pushed across its bend it moves about 5 % too far if it is 10 times as long as it is \
+                                 thick, more if it is shorter and less if it is longer."
+                    .to_string(),
+                Worse::By(percent) => format!(
+                    "Pushed across its bend it moves {} too far if it is 13 times as long as it is thick, and more if \
+                     it is shorter, {why}{}",
+                    match percent {
+                        10 => "about 10 %".to_string(),
+                        _ => format!("up to about {percent} %"),
+                    },
+                    if percent > 10 { " Calculate the part as a solid if that matters." } else { "" }
+                ),
+                Worse::Most => format!(
+                    "Pushed across its bend it moves much too far, by a quarter to a half or more, {why} Calculate the \
+                     part as a solid."
+                ),
             };
             out.notes.push(format!(
                 "Joint '{}': a sheet has a corner on this joint. The part of it that stands up there does not \

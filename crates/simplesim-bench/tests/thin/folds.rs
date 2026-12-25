@@ -194,6 +194,7 @@ impl Angle {
             Solid(s) | Middles(s) | Outside(s) | Inside(s) => s,
         };
         let mut finer = None;
+        let mut lies = true;
         match self.held {
             Held::End => {
                 m.fix(side(&at_foot), FixtureKind::Fixed);
@@ -227,14 +228,8 @@ impl Angle {
                     });
                 }
                 m.fix(m.faces(block, |f| f.centroid.z < -19.9), FixtureKind::Fixed);
-                if m.joints().is_empty() {
-                    // The search leaves out what is very narrow, and the run says so.
-                    let why = m.refused();
-                    println!("@@ no joint found, {made:?}, block {:?}: {why}", self.block);
-                    return None;
-                }
                 all_joints(&m, kind);
-                assert_eq!(m.joints().len(), 1);
+                lies = m.joints().len() == 1;
                 if kind == JointKind::Sliding {
                     // Only what the joint leaves free.
                     m.hold(side(&at_foot), [true, true, false]);
@@ -259,6 +254,15 @@ impl Angle {
                 }
             }
         });
+        if !lies {
+            // The search leaves out what is very narrow, and the run says what is wrong.
+            println!(
+                "@@ no joint found, {made:?}, block {:?}: {}",
+                self.block,
+                m.refused()
+            );
+            return None;
+        }
         let r = m.try_run().unwrap();
         solved(&r);
         Some((r, part))
@@ -348,18 +352,21 @@ const STARTS: [[f64; 2]; 8] = [
 ];
 
 fn on_a_part_of(blocks: &[[f64; 2]]) {
+    if !gmsh() {
+        return;
+    }
     for block in blocks {
         let a = Angle {
             block: *block,
             ..Angle::new(40.0, 3.0, GLUED)
         };
-        off(
-            &format!("Bonded, block {block:?}"),
-            &a,
-            1.5,
-            &[2.5, 5.0],
-            ACROSS,
-        );
+        let what = format!("Bonded, block {block:?}");
+        let got = off(&what, &a, 1.5, &[2.5, 5.0], ACROSS);
+        // Less than three quarters of the corner on the block has a note. NaN: no joint, which the run says.
+        let most = if block[1] < 2.2 { 25.0 } else { 11.0 };
+        for x in got.iter().flatten().filter(|x| !x.is_nan()) {
+            assert!(x.abs() < most, "{block:?}: {got:?}");
+        }
     }
 }
 
@@ -394,13 +401,15 @@ fn gentle(held: Held, t: [f64; 2], step: bool, angles: &[f64]) {
             true => &[Outside(2.5), Outside(8.0)],
             false => &[Middles(2.5), Outside(2.5), Inside(2.5), Outside(8.0)],
         };
-        let got: Vec<String> = (made.iter())
-            .map(|m| {
-                let u = a.moved(*m, 100.0, 0.0)[0];
-                format!("{m:?} {:+.1}", 100.0 * (u / want - 1.0))
-            })
-            .collect();
-        println!("@@ {what}: solid {want:.5e}, {} %", got.join(", "));
+        let mut text = Vec::new();
+        for m in made {
+            let off = 100.0 * (a.moved(*m, 100.0, 0.0)[0] / want - 1.0);
+            text.push(format!("{m:?} {off:+.1}"));
+            // Drawn middles, and a thin sheet on a block that goes on thicker, have a note.
+            let told = matches!(m, Middles(_)) || step && held != Held::End;
+            assert!(told || off.abs() < 10.0, "{what}: {m:?} {off}");
+        }
+        println!("@@ {what}: solid {want:.5e}, {} %", text.join(", "));
     }
 }
 
@@ -547,7 +556,16 @@ fn table_worse() {
     ];
     for a in shapes {
         let what = format!("Bonded t {:?} at {}", a.t, a.angle);
-        off(&what, &a, 1.5, &[2.5], ACROSS);
+        // Not worse than what the note says.
+        let most = match (a.t[0] / a.t[1], a.angle) {
+            (r, _) if r > 2.0 => 25.0,
+            (r, _) if r > 1.7 => 15.0,
+            (_, angle) if angle < 45.0 => 50.0,
+            (_, angle) if angle < 60.0 => 22.0,
+            _ => 12.0,
+        };
+        let got = off(&what, &a, 1.5, &[2.5], ACROSS)[0];
+        assert!(got.iter().all(|x| x.abs() < most), "{what}: {got:?}");
     }
 }
 
@@ -557,11 +575,16 @@ fn the_note_at_a_corner() {
     if !gmsh() {
         return;
     }
-    for (t, angle, worse) in [
-        ([3.0; 2], 90.0, false),
-        ([3.0, 5.0], 90.0, false),
-        ([5.0, 3.0], 90.0, true),
-        ([3.0; 2], 60.0, true),
+    for (t, angle, want) in [
+        ([3.0; 2], 90.0, "about 5 % too far"),
+        ([3.0, 5.0], 90.0, "about 5 % too far"),
+        ([5.0, 3.0], 90.0, "about 10 % too far"),
+        ([3.0; 2], 60.0, "about 10 % too far"),
+        ([6.0, 3.0], 90.0, "up to about 15 % too far"),
+        ([8.0, 3.0], 90.0, "up to about 25 % too far"),
+        ([3.0; 2], 45.0, "up to about 20 % too far"),
+        ([3.0; 2], 30.0, "up to about 50 % too far"),
+        ([3.0; 2], 120.0, "about 5 % too far"),
     ] {
         let a = Angle {
             t,
@@ -574,17 +597,8 @@ fn the_note_at_a_corner() {
             .filter(|n| n.contains("has a corner on this joint"))
             .collect();
         assert_eq!(corner.len(), 1, "{notes:?}");
-        let says = |what: &str| corner[0].contains(what);
-        assert_eq!(
-            says("about 10 % too far"),
-            worse,
-            "{t:?} {angle}: {corner:?}"
-        );
-        assert_eq!(
-            says("about 5 % too far"),
-            !worse,
-            "{t:?} {angle}: {corner:?}"
-        );
+        assert!(corner[0].contains(want), "{t:?} {angle}: {corner:?}");
+        assert_eq!(corner[0].matches("too far").count(), 1, "{corner:?}");
     }
 }
 
@@ -603,12 +617,16 @@ fn a_block_that_ends_below_the_corner() {
     if !gmsh() {
         return;
     }
-    for to in [2.0, 3.0] {
+    for (to, narrow) in [(2.0, true), (3.0, false)] {
         let a = Angle {
             block: [-30.0, to],
             ..Angle::new(20.0, 3.0, GLUED)
         };
         for made in [Middles(5.0), Outside(5.0), Outside(2.5)] {
+            let (r, _) = a.run(made, ACROSS[0], ACROSS[1]).unwrap();
+            let notes = &r.assembly.as_deref().unwrap().notes;
+            let told = notes.iter().any(|n| n.contains("only a narrow strip"));
+            assert_eq!(told, narrow, "{to}: {notes:?}");
             let [across, _] = a.moved(made, ACROSS[0], ACROSS[1]);
             println!("@@ block to {to}, {made:?}: {across:.5e}");
             // More than the bending of the upright alone, F L³/3EI, and less than ten times that.

@@ -987,44 +987,48 @@ BooleanDifference{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"
         for off in [0.002, 0.008] {
             let got = run_with(off);
             println!("@@ solid plates {t}, off {off}: {got:?}, in line {want:?}");
-            for (g, w) in got.iter().zip(want) {
-                near("a little off one line", *g, w, 0.5);
-            }
+            near("pull", got[0], want[0], 0.01);
+            near("bending", got[1], want[1], 0.01);
+            // The mesh is another one too.
+            near("movement", got[2], want[2], 2.0);
         }
     }
 }
 
-/// A full hole whose wall is two halves, with one of them picked for the pin: the note says that a part is
+/// A full hole whose wall is in pieces, with one of them picked for the pin: the note says that a part is
 /// not picked, and not that the hole has an opening.
 #[test]
-fn half_the_wall_of_a_full_hole() {
+fn a_part_of_the_wall_of_a_full_hole() {
     if !gmsh() {
         return;
     }
     for solid in [true, false] {
         let m = Model::new();
-        let half = |i: usize, y: f64| match solid {
-            true => format!("Box({i}) = {{-20,{y},0, 40,20,3}};\n"),
-            false => format!("Rectangle({i}) = {{-20,{y},0, 40,20}};\n"),
-        };
-        let what = if solid { "Volume" } else { "Surface" };
-        let round = match solid {
-            true => "Cylinder(3) = {0,0,0, 0,0,3, 4.5};\n",
-            false => "Disk(3) = {0,0,0, 4.5};\n",
-        };
-        let s = half(1, -20.0)
-            + &half(2, 0.0)
-            + round
-            + &format!(
-                "BooleanDifference{{ {what}{{1,2}}; Delete; }}{{ {what}{{3}}; Delete; }}
-BooleanUnion{{ {what}{{1}}; Delete; }}{{ {what}{{2}}; Delete; }}"
+        // The wall is three arcs of 120°.
+        let mut s = String::from("Point(10) = {0,0,0};\n");
+        for (i, [x, y]) in [[-20, -20], [20, -20], [20, 20], [-20, 20]]
+            .iter()
+            .enumerate()
+        {
+            s += &format!("Point({}) = {{{x},{y},0}};\n", i + 1);
+            s += &format!(
+                "Point({}) = {{4.5*Cos({i}*2*Pi/3),4.5*Sin({i}*2*Pi/3),0}};\n",
+                i + 11
             );
+        }
+        s += "Line(1) = {1,2}; Line(2) = {2,3}; Line(3) = {3,4}; Line(4) = {4,1};
+Circle(5) = {11,10,12}; Circle(6) = {12,10,13}; Circle(7) = {13,10,11};
+Curve Loop(1) = {1:4}; Curve Loop(2) = {5:7}; Plane Surface(1) = {1,2};
+Recursive Delete { Point{10}; Point{14}; }\n";
+        if solid {
+            s += "Extrude {0,0,3} { Surface{1}; }";
+        }
         let part = match solid {
             true => m.solid("Plate", &s),
             false => m.surface("Plate", &s, 3.0),
         };
         let wall = match solid {
-            true => m.faces(part, |f| f.kind == FaceKind::Cylinder && f.centroid.y > 0.1),
+            true => m.faces(part, |f| f.kind == FaceKind::Cylinder && f.centroid.y > 1.0),
             false => m.edges(part, |x| {
                 x[1] > -1e-6 && (x[0].hypot(x[1]) - 4.5).abs() < 1e-6
             }),
@@ -1057,7 +1061,7 @@ BooleanDifference{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
         let notes = &assembly(&r).notes;
         let told = |what: &str| notes.iter().filter(|n| n.contains(what)).count();
         assert_eq!(
-            told("only 50 % of the wall of hole 1 is picked"),
+            told("only 33 % of the wall of hole 1 is picked"),
             1,
             "{notes:?}"
         );

@@ -88,6 +88,14 @@ jobs:
         env:
           SIMPLESIM_REQUIRE_GMSH: '1'
         run: cargo test --release -p simplesim-bench --test fine_benchmarks -- --ignored --nocapture
+      # Folded sheets against solids (issue #368): the cases that are too slow for pull requests.
+      - name: Folded sheets, nightly cases
+        id: folds
+        if: always()
+        continue-on-error: true
+        env:
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: cargo test --release -p simplesim-bench --test thin -- --ignored --nocapture folds::table_gentle folds::table_ends folds::table_starts folds::table_worse
       # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
       - name: Last night's speed results (for the 15 % check)
         if: always()
@@ -181,7 +189,7 @@ jobs:
             bench-speed.json
           retention-days: 90
       - name: Fail the job when a gate failed or a run did not finish
-        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure' || steps.sheets.outcome == 'failure' || steps.fine.outcome == 'failure'
+        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure' || steps.sheets.outcome == 'failure' || steps.fine.outcome == 'failure' || steps.folds.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
           exit 1

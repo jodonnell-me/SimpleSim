@@ -44,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Up to this angle between the normals (degrees) the sheets have a wedge between them, and from
 /// [`CORNER`] on they meet in a corner.
 const WEDGE: f64 = 20.0;
-const CORNER: f64 = 45.0;
+const CORNER: f64 = 30.0;
 /// Up to this angle a step is looked for: at a sharper fold the backs have no edges right below it.
 const STEPS: f64 = 60.0;
 /// How far an edge of the solid may be from the back of a sheet, as a share of the thickness.

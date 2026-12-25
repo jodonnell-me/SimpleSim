@@ -1099,6 +1099,11 @@ section wins.
   safe side: about 9 % at 10, 5 % at 20, and for a ball 16 % and 9 %. A note tells the user. Draw the
   surface that the pressure pushes on for an exact load. (The owner was told of the low side after the
   decision and may change it.)
+- **Two shapes of folded sheet on a solid block move about 10 % too far, and a note says so** (owner decision
+  2026-12-24): a foot thicker than its upright (measured +9.5 % for 5 and 3 mm) and an angle between the legs
+  below 90° (measured +10.8 % for 60°). No better method for them in 0.9.6. Beyond that it is more, and
+  the note says the larger figure: +13.7 % for 6 and 3 mm, +23.5 % for 8 and 3 mm, +21 % for 45°, +47 % for
+  30°. The owner has not been asked about these yet.
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held

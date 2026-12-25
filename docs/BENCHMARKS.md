@@ -1263,7 +1263,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *Folded sheets* (`crates/simplesim-bench/tests/thin/folds.rs`). An angle, foot 40 mm (outside), 40 mm wide, pushed at the
    end of its upright square to it. How much more it moves than the solid (Tet10 of 1.5 mm, of 1 mm or less for
    1 mm sheets), with elements of 2.5 mm. **Made of its middles, or of the faces on the outside or on the inside of
-   the fold, it is the same to 0.2 %.**
+   the fold, it is the same to 0.3 %** in this table, whose legs make 60 to 150°. For gentle folds between two
+   thicknesses it is not: see below.
 
    | Upright × thickness (mm), angle | Foot held at its end | Its lower face fixed | Bonded on a steel block |
    |---|---|---|---|
@@ -1275,8 +1276,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 40 × 5, foot 3 | +3.7 | −2.5 | +2.5 % |
    | 40 × 3, foot 5 | +6.8 | +7.7 | +9.6 % |
    | 40 × 3, 60° | +8.6 | +9.8 | +10.8 % |
-   | 40 × 3, 120° | +0.9 | −3.1 | −0.3 % |
-   | 40 × 3, 150° | +0.4 | −5.7 | −1.5 % |
+   | 40 × 3, 120° | +0.9 | −3.1 | @A120 % |
+   | 40 × 3, 150° | +0.4 | −5.7 | @A150 % |
    | 20, 40, 80 × 3 with a Sliding joint | | | +6.8, +3.2, +1.5 % |
    | 40 × 3 on the block, pulled along the upright | | | −1.9 % |
 
@@ -1292,10 +1293,64 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    a pad as wide as the upright below the corner, which moves as one with the fold (`thin/middles.rs`, `thin/joints.rs`).
    Nothing in either is fitted to these numbers.
 
+   *Worse shapes on a block* (`folds::table_worse`; upright 40 × 3 mm, elements of 2.5 mm, the solid of 1.5 mm; the
+   three ways of making the sheet within 0.1 %). The owner accepted about 10 % for a thicker foot and for acute angles
+   on 2026-12-24. The rows below 60° and above 5 mm are worse than that; the note at the joint gives the figure of
+   the shape.
+
+   | Foot of 4, 5, 6, 8 mm, 90° | +6.2, +9.5, +13.7, +23.5 % |
+   |---|---|
+   | Foot of 3 mm, 80, 75, 60, 45, 30° | +5.1, +6.1, +10.8, +20.8, +47.4 % |
+
+   *Pushed another way* (40 × 3, elements of 2.5 mm, solids of 2 mm with 0.6 mm at the corners): across to the other
+   side +1.2 %, pulled along the upright −3.2 %, pushed along the bend −4.4 %, twisted +1.2 %.
+
+   *Gentle folds between two thicknesses* (`thin/wedges.rs`, `folds::table_gentle…`). The middles of 6 and 3 mm sheets
+   meet 4 mm from the picked fold line at 160° between the legs, 9 mm at 170°, 17 mm at 175°. The solid is a wedge
+   there. Until 2026-12-24 the sheets above 160° kept the length of the picked faces: +119 % (outside) and −59 %
+   (inside) at 170° for 6 and 3 mm on a block. Now they have the thickness and the middle of the wedge. Off against the
+   solid (Tet10 of 1.5 mm), elements of 2.5 mm, middles / outside / inside:
+
+   | Foot and upright | Held | 140° | 150° | 155° | 160° | 166° | 170° | 175° |
+   |---|---|---|---|---|---|---|---|---|
+   | 6 and 3 mm | end of the foot | 5.4 / 5.4 / 5.4 | 5.6 / 5.6 / 5.6 | 5.9 / 0.8 / 0.9 | 6.5 / −0.5 / −0.7 | 7.7 / −0.2 / −0.3 | 8.7 / 0.1 / 0.0 | 5.3 / 0.3 / 0.3 % |
+   | 3 and 6 mm | end of the foot | 2.2 / 2.2 / 2.2 | 2.3 / 2.3 / 2.3 | 2.6 / 0.3 / 0.7 | 3.1 / −0.1 / −0.2 | 4.7 / 0.0 / −0.1 | 7.5 / 0.0 / −0.1 | 31.8 / 0.1 / 0.1 % |
+   | 6 and 3 mm | on a block | 7.8 / 7.8 / 7.7 | 7.5 / 7.1 / 7.4 | 7.7 / −1.0 / 1.8 | 8.0 / −1.6 / −1.2 | 8.5 / −0.8 / −0.3 | 7.3 / −0.2 / 0.2 | −26.2 / −1.7 / −1.4 % |
+   | 3 and 6 mm | on a block | @T140 | @T150 | @T155 | @T160 | @T166 | @T170 | @T175 % |
+
+   With outside elements of 8 mm the last three columns are −3.1 to +1.4 %. The step between 150 and 155° is where the
+   wedge takes over from the corner (20 to 30° between the normals, mixed): the sheet theory of the corner is that much too soft. Sheets
+   made of **drawn middles** do not change, as a drawing of middles does not say how the thickness changes; they get a note.
+
+   *A step in thickness* at the fold (the solid has an edge below the fold on each of its two backs, `folds::table_steps`), 6
+   and 3 mm, 150 to 180° (a flat sheet at 180°), faces on the outside: held at the end −1.1 to −4.0 % and −0.1 to −0.9 % (thin foot).
+   On a block: @S63 (thick foot) and **@S36 (thin foot)**. In the last case the thin sheet
+   beside the step is not as stiff as the calculation makes it; a note says up to a fifth. Before that change they were the
+   same up to 160° or more, and silent.
+
+   *A corner that is only partly on the block* (`folds::table_ends`, `folds::table_starts`; 40 × 40 × 3, block to
+   x or from x; the corner is x = 0 to 3; elements of 2.5 and 5 mm; faces on the outside).
+
+   | Block to x = | 0.5 | 1 | 1.5 | 2 | 2.5 | 2.9 | 3 | 3.1 | 4 | 5 |
+   |---|---|---|---|---|---|---|---|---|---|---|
+   | Now | @E |
+   | Commit ade813e | not calculated | | | | | | | −9.5 (Tet10 refined at the corner) | −1.3 (4.5) | −0.5 (6) % |
+
+   | Block from x = | −1 | 1 | 2 | 2.5 | 2.9 | 3 | 3.1 | 5 |
+   |---|---|---|---|---|---|---|---|---|
+   | Now | @B |
+   | Before | 3.4; 2.3 | 3.8; 2.4 | 1.9; 0.6 | 1.3; 1.8 | 0.7; 0.8 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
+
+   To 0.1 mm the search finds no joint, for solids and sheets alike, and the run says that the part can move freely; to 1.5 mm (2.9
+   mm) it finds none for sheets made of drawn middles (of the inside), whose drawn surface begins there. Below three quarters of the corner a note says that the
+   movement can be up to a quarter too small. About 3 % are left as a step where the block begins right at the inside of the corner
+   (solids: +0.7 %): there the solid corner still keeps the foot from bending up to x = 3, and the sheet bends from its middle at 1.5 on.
+   Legs of one thickness on a block near 180°, where the pad below the fold becomes nothing: @Q (before: a step of 3.6 % between 174 and 174.3°).
+
    *What is left* is the theory of sheets. It bends the legs up to the point where the middles meet, half a thickness
    inside the solid corner, and joins them stiffly there. The error in movement falls with the length of the leg: about
-   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse, about 10 %
-   at 13 thicknesses, as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
+   5 % at 10 thicknesses, 7 to 8 % at 7. An acute angle and a thick foot with a thin upright are worse (table above),
+   as more of the leg is inside the corner. A note at the joint tells it. On a much softer block (E a tenth) +5.5 % in place
    of +3.2 %, on a much stiffer one +1.6 %.
 
    *Not covered:* angles below 90° cannot be made of picked faces yet (the program takes the two faces for the two

@@ -629,6 +629,9 @@ pub struct SoftCorners {
     /// The same from the places where a beam goes on as a much thicker one, which gives way there; 0 if that
     /// matters little.
     pub steps: f64,
+    /// An estimate of how much too large the calculated movement is, because the joints of solid bars are stiffer
+    /// than calculated; 0 below [`WORTH_TELLING`].
+    pub blocks: f64,
     /// The points with joints that can matter and have no estimate.
     pub without_number: Vec<BeamPointId>,
     /// The warning in plain English.
@@ -639,7 +642,9 @@ impl SoftCorners {
     /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown, and
     /// always when there is no number that says how little it is.
     pub fn in_simple_mode(&self) -> bool {
-        self.share + self.steps > WORTH_TELLING || !self.without_number.is_empty()
+        self.share + self.steps > WORTH_TELLING
+            || self.blocks > 0.0
+            || !self.without_number.is_empty()
     }
 }
 

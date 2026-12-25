@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 /// How much a corner gives way, in lengths of the sheet: at a fold of two sheets and where more meet, for one mean
 /// thickness of the two; and where a fixture takes the moment instead of another sheet, for one own thickness (a
 /// stiff stamp on the edge of a half-plane has 16/(12 π) = 0.42).
-const GIVES: [f64; 3] = [0.24, 0.175, 0.41];
+pub(super) const GIVES: [f64; 3] = [0.24, 0.175, 0.41];
 /// Sheets that meet at less than this sine go on into each other.
 const FLAT: f64 = 0.35;
 

@@ -978,3 +978,433 @@ BooleanFragments{{ Volume{{1}}; Delete; }}{{ Surface{{100}}; Delete; }}",
     }
     assert!(last < 3.0);
 }
+
+/// A frame of beams and the solid of the same beams, all drawn to the points where they meet.
+struct Built {
+    at: Vec<Point>,
+    /// Two points (from 1) and the cross-section.
+    beams: Vec<(u32, u32, SectionShape)>,
+    held: Vec<u32>,
+    pushed: Vec<u32>,
+    load: Point,
+}
+
+impl Built {
+    /// How much more the solid moves than the beams (%), and the results of the beams.
+    fn run(&self, what: &str, size: f64) -> (f64, RunResults) {
+        let m = Model::new();
+        let mut known: Vec<(SectionShape, CrossSectionId)> = Vec::new();
+        let mut beams = Vec::new();
+        for ((a, b, shape), i) in self.beams.iter().zip(1..) {
+            let id = match known.iter().find(|k| k.0 == *shape) {
+                Some(k) => k.1,
+                None => {
+                    let id = m.section(&format!("S{i}"), *shape);
+                    known.push((*shape, id));
+                    id
+                }
+            };
+            beams.push(beam(i, *a, *b, id));
+        }
+        let f = m.frame("Frame", &self.at, beams);
+        m.fix(points(f, &self.held), FixtureKind::Fixed);
+        m.force(points(f, &self.pushed), self.load);
+        let r = m.run();
+        let along = |u: Point| (0..3).map(|k| u[k] * self.load[k]).sum::<f64>() / norm(self.load);
+        let ends = self.pushed.iter();
+        let of_beams = ends
+            .map(|p| along(r.displacement[node_at(&r, *p)]))
+            .sum::<f64>()
+            / self.pushed.len() as f64;
+
+        let frame = m.project().frame(f).unwrap().clone();
+        // All outsides together less all insides, so hollows are open to each other.
+        let mut script = String::new();
+        let mut volumes = [Vec::new(), Vec::new()];
+        for (b, i) in frame.beams.iter().zip(1..) {
+            let shape = self.beams[i - 1].2;
+            let (a, c) = frame.ends(b).unwrap();
+            let (a, x) = (a.to_array(), sub(c.to_array(), a.to_array()));
+            let [_, y, z] = frame.axes(b).unwrap().map(|v| v.to_array());
+            let outline = shape.outline(24);
+            for (l, points) in std::iter::once(&outline.outer)
+                .chain(outline.inner.iter())
+                .enumerate()
+            {
+                let start = 1000 * (2 * i + l);
+                let n = points.len();
+                for (k, p) in points.iter().enumerate() {
+                    let at: Point = [0, 1, 2].map(|c| a[c] + p[0] * y[c] + p[1] * z[c]);
+                    let (name, [u, v, w]) = (start + k, at);
+                    let _ = writeln!(script, "Point({name}) = {{{u},{v},{w}}};");
+                }
+                for k in 0..n {
+                    let (p, q) = (start + k, start + (k + 1) % n);
+                    let _ = writeln!(script, "Line({p}) = {{{p},{q}}};");
+                }
+                let _ = writeln!(
+                    script,
+                    "Curve Loop({start}) = {{{start}:{}}};
+Plane Surface({start}) = {{{start}}};
+out{start}[] = Extrude {{{},{},{}}} {{ Surface{{{start}}}; }};",
+                    start + n - 1,
+                    x[0],
+                    x[1],
+                    x[2]
+                );
+                volumes[l].push(format!("out{start}[1]"));
+            }
+        }
+        for (list, to) in volumes.iter().zip(["all", "less"]) {
+            let _ = match list.as_slice() {
+                [first, rest @ ..] if !rest.is_empty() => writeln!(
+                    script,
+                    "{to}[] = BooleanUnion{{ Volume{{{first}}}; Delete; }}{{ Volume{{{}}}; Delete; }};",
+                    rest.join(",")
+                ),
+                _ => writeln!(script, "{to}[] = {{{}}};", list.join(",")),
+            };
+        }
+        if !volumes[1].is_empty() {
+            let _ = writeln!(
+                script,
+                "BooleanDifference{{ Volume{{all[]}}; Delete; }}{{ Volume{{less[]}}; Delete; }}"
+            );
+        }
+        let m = Model::new();
+        let p = m.solid("Solid", &script);
+        // The end face of the beam at a point: square to the beam, through the point.
+        let end = |point: u32, x: Point| {
+            let (a, b, _) = self
+                .beams
+                .iter()
+                .find(|b| b.0 == point || b.1 == point)
+                .unwrap();
+            let way = sub(self.at[*b as usize - 1], self.at[*a as usize - 1]);
+            let far = sub(x, self.at[point as usize - 1]);
+            let off = (0..3).map(|k| far[k] * way[k]).sum::<f64>() / norm(way);
+            off.abs() < 1e-4 && norm(far) < 45.0
+        };
+        let on = |list: &[u32], x: Point| list.iter().any(|q| end(*q, x));
+        let square = |f: &Face, list: &[u32]| {
+            let flat = f.normal.is_some_and(|n| {
+                list.iter().any(|q| {
+                    let (a, b, _) = self.beams.iter().find(|b| b.0 == *q || b.1 == *q).unwrap();
+                    let way = sub(self.at[*b as usize - 1], self.at[*a as usize - 1]);
+                    let n = n.to_array();
+                    (0..3).map(|k| n[k] * way[k]).sum::<f64>().abs() > 0.99 * norm(way)
+                })
+            });
+            flat && on(list, f.centroid.to_array())
+        };
+        m.fix(m.faces(p, |f| square(f, &self.held)), FixtureKind::Fixed);
+        m.force(m.faces(p, |f| square(f, &self.pushed)), self.load);
+        tet10(&m, size);
+        let s = m.try_run().unwrap();
+        let of_solid = along(mean(&s, |x| on(&self.pushed, x)));
+        let more = 100.0 * (of_solid / of_beams - 1.0);
+        println!(
+            "| {what} | {more:+.1} | {:?} | ({} nodes)",
+            thin(&r)
+                .soft_corners
+                .iter()
+                .map(|s| (s.share, s.steps, s.blocks, s.without_number.len()))
+                .collect::<Vec<_>>(),
+            s.mesh.nodes.len()
+        );
+        (more, r)
+    }
+}
+
+/// Two rails along x, 100 mm above each other and held at one end, with `count` rungs `pitch` apart; pushed down at
+/// the other end, 20 mm behind the last rung.
+fn ladder(rail: SectionShape, rung: SectionShape, pitch: f64, count: u32) -> Built {
+    let mut at = Vec::new();
+    let mut beams = Vec::new();
+    for z in [0.0, 100.0] {
+        let first = at.len() as u32 + 1;
+        for i in 0..=count {
+            at.push([pitch * f64::from(i), 0.0, z]);
+        }
+        at.push([pitch * f64::from(count) + 20.0, 0.0, z]);
+        beams.extend((0..=count).map(|i| (first + i, first + i + 1, rail)));
+    }
+    let row = count + 2;
+    beams.extend((1..=count).map(|i| (1 + i, 1 + i + row, rung)));
+    Built {
+        at,
+        beams,
+        held: vec![1, 1 + row],
+        pushed: vec![row, 2 * row],
+        load: [0.0, 0.0, -100.0],
+    }
+}
+
+/// A rail along x on two posts `apart`, 100 mm high and held at the bottom. Pushed down at the end of the rail, 100 mm
+/// beside the first post, or by a short stub in the middle between the posts.
+fn on_posts(rail: SectionShape, post: SectionShape, apart: f64, middle: bool) -> Built {
+    let mut out = Built {
+        at: vec![
+            [0.0; 3],
+            [0.0, 0.0, 100.0],
+            [apart, 0.0, 0.0],
+            [apart, 0.0, 100.0],
+            [-100.0, 0.0, 100.0],
+            [apart + 100.0, 0.0, 100.0],
+        ],
+        beams: vec![(1, 2, post), (3, 4, post), (5, 2, rail), (4, 6, rail)],
+        held: vec![1, 3],
+        pushed: vec![5],
+        load: [0.0, 0.0, -100.0],
+    };
+    if middle {
+        out.at.push([apart / 2.0, 0.0, 100.0]);
+        out.at.push([apart / 2.0, 0.0, 130.0]);
+        let stub = SectionShape::Rectangle {
+            height: 10.0,
+            width: 10.0,
+        };
+        out.beams.extend([(2, 7, rail), (7, 4, rail), (7, 8, stub)]);
+        out.pushed = vec![8];
+    } else {
+        out.beams.push((2, 4, rail));
+    }
+    out
+}
+
+/// Short lengths between other beams: the joint of solid bars is a block that hardly bends. One small case against its solid,
+/// and what has no note: a stand of thin tubes of usual proportions (the example "Small tube frame"), and long
+/// solid bars.
+#[test]
+fn the_note_on_joints_of_solid_bars() {
+    if !gmsh() {
+        return;
+    }
+    let bar = |side| SectionShape::Rectangle {
+        height: side,
+        width: side,
+    };
+    let (more, r) = ladder(bar(10.0), bar(10.0), 40.0, 2).run("small ladder", 4.0);
+    let off = 100.0 * (1.0 / (1.0 + more / 100.0) - 1.0);
+    let soft = &thin(&r).soft_corners[0];
+    println!("{off:.1} {soft:?}");
+    assert!(off > 10.0 && (100.0 * soft.blocks - off).abs() < 0.25 * off + 2.0);
+    assert!(soft.text.contains("% too large") && soft.in_simple_mode());
+
+    let stand = |shape: SectionShape| {
+        let m = Model::new();
+        let s = m.section("Bar", shape);
+        let mut at = Vec::new();
+        for y in [0.0, 400.0] {
+            for (x, z) in [
+                (0.0, 0.0),
+                (0.0, 150.0),
+                (0.0, 500.0),
+                (1000.0, 500.0),
+                (1000.0, 150.0),
+                (1000.0, 0.0),
+            ] {
+                at.push([x, y, z]);
+            }
+        }
+        let pairs = [
+            (1, 2),
+            (2, 3),
+            (3, 4),
+            (4, 5),
+            (5, 6),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 11),
+            (11, 12),
+            (2, 8),
+            (5, 11),
+        ];
+        let beams = pairs
+            .iter()
+            .zip(1..)
+            .map(|((a, b), i)| beam(i, *a, *b, s))
+            .collect();
+        let f = m.frame("Stand", &at, beams);
+        m.fix(points(f, &[1, 6, 7, 12]), FixtureKind::Fixed);
+        m.force(super::beams(f, &[3, 8]), [0.0, 0.0, -4000.0]);
+        m.run()
+    };
+    let tube = SectionShape::RectangularTube {
+        height: 30.0,
+        width: 30.0,
+        wall: 3.0,
+    };
+    for shape in [tube, SectionShape::RoundBar { diameter: 16.0 }] {
+        let r = stand(shape);
+        println!("{:?}", r.mesh.notes);
+        let soft = thin(&r).soft_corners.first();
+        assert!(
+            soft.is_none_or(|s| s.blocks == 0.0 && s.steps == 0.0),
+            "{soft:?}"
+        );
+        assert!(thin(&r).slenderness.iter().all(|s| s.warning.is_none()));
+    }
+}
+
+/// Steps between open sections: a note without a number, and none for a small step.
+#[test]
+fn a_step_between_open_sections() {
+    if !gmsh() {
+        return;
+    }
+    let i = |side: f64| SectionShape::ISection {
+        height: side,
+        width: side,
+        web: 4.0,
+        flange: 4.0,
+    };
+    for (thin_one, note) in [(i(20.0), true), (i(38.0), false)] {
+        let m = Model::new();
+        let [a, b] = [("Large", i(40.0)), ("Small", thin_one)].map(|(n, s)| m.section(n, s));
+        let at = [0.0, 200.0, 240.0, 440.0].map(|x| [x, 0.0, 0.0]);
+        let f = m.frame(
+            "Shaft",
+            &at,
+            vec![beam(1, 1, 2, a), beam(2, 2, 3, b), beam(3, 3, 4, a)],
+        );
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[4]), [0.0, 0.0, -100.0]);
+        let r = m.run();
+        let soft = thin(&r).soft_corners.first();
+        assert_eq!(soft.is_some(), note, "{soft:?}");
+        if let Some(s) = soft {
+            assert_eq!(s.without_number, [BeamPointId(2), BeamPointId(3)]);
+            assert_eq!(s.steps, 0.0);
+        }
+    }
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_between_beams() {
+    if !gmsh() {
+        return;
+    }
+    let flat = |height, width| SectionShape::Rectangle { height, width };
+    let round = |diameter| SectionShape::RoundBar { diameter };
+    let tube = |height, wall| SectionShape::RectangularTube {
+        height,
+        width: height,
+        wall,
+    };
+    let mut wrong = Vec::new();
+    let mut judge = |what: String, (more, r): (f64, RunResults)| {
+        // How much too large the movement of the beams is.
+        let off = 100.0 * (1.0 / (1.0 + more / 100.0) - 1.0);
+        let soft = thin(&r).soft_corners.first();
+        let said = soft.map_or(0.0, |s| 100.0 * s.blocks);
+        let right = if said > 0.0 {
+            (said - off).abs() < 0.5 * off + 6.0
+        } else {
+            // Thin walls have the note without a number.
+            off < 12.0 || soft.is_some_and(|s| !s.without_number.is_empty())
+        };
+        if !right {
+            wrong.push(format!("{what}: {off:.1} and {said:.1}"));
+        }
+    };
+    for (rail, rung, size) in [
+        (flat(20.0, 10.0), flat(20.0, 10.0), 4.0),
+        (flat(20.0, 10.0), flat(10.0, 10.0), 4.0),
+        (round(20.0), round(20.0), 4.0),
+        (round(20.0), round(10.0), 4.0),
+        (flat(10.0, 20.0), flat(10.0, 20.0), 4.0),
+        (tube(20.0, 2.0), tube(20.0, 2.0), 3.0),
+        (tube(20.0, 4.0), tube(20.0, 4.0), 3.0),
+    ] {
+        for (pitch, count) in [(40.0, 5), (100.0, 2), (200.0, 1)] {
+            let what = format!("ladder {rail:?} rungs {rung:?} every {pitch}");
+            let got = ladder(rail, rung, pitch, count).run(&what, size);
+            judge(what, got);
+        }
+    }
+    for (rail, post, size) in [
+        (flat(20.0, 10.0), flat(10.0, 10.0), 3.0),
+        (flat(20.0, 10.0), flat(20.0, 10.0), 3.0),
+        (tube(20.0, 2.0), tube(20.0, 2.0), 3.0),
+    ] {
+        for apart in [40.0, 100.0] {
+            for middle in [false, true] {
+                let what = format!("rail {rail:?} posts {post:?} {apart} apart, middle {middle}");
+                let got = on_posts(rail, post, apart, middle).run(&what, size);
+                judge(what, got);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Three pieces in a line, held at one end, pushed down and sideways at the other: open sections.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_open_steps() {
+    use SectionShape::*;
+    if !gmsh() {
+        return;
+    }
+    let i = |h: f64, t: f64| ISection {
+        height: h,
+        width: h,
+        web: t,
+        flange: t,
+    };
+    let t = |h: f64, t: f64| TSection {
+        height: h,
+        width: h,
+        web: t,
+        flange: t,
+    };
+    let u = |h: f64, t: f64| Channel {
+        height: h,
+        width: h,
+        web: t,
+        flange: t,
+    };
+    let l = |h: f64, t: f64| Angle {
+        height: h,
+        width: h,
+        thickness: t,
+    };
+    let block = |h: f64| Rectangle {
+        height: h,
+        width: h,
+    };
+    for (what, thick, thin_one, long, size) in [
+        ("block 60, I 20x2", block(60.0), i(20.0, 2.0), 20.0, 4.0),
+        ("block 60, T 20x3", block(60.0), t(20.0, 3.0), 20.0, 4.0),
+        ("block 60, U 20x3", block(60.0), u(20.0, 3.0), 20.0, 4.0),
+        ("block 60, L 20x3", block(60.0), l(20.0, 3.0), 20.0, 4.0),
+        ("I 40x4, bar 10", i(40.0, 4.0), block(10.0), 20.0, 3.0),
+        ("T 40x4, bar 10", t(40.0, 4.0), block(10.0), 20.0, 3.0),
+        ("I 60x4, I 20x2", i(60.0, 4.0), i(20.0, 2.0), 20.0, 3.0),
+        ("I 40x4, I 30x4", i(40.0, 4.0), i(30.0, 4.0), 30.0, 3.0),
+        ("T 40x4, T 30x4", t(40.0, 4.0), t(30.0, 4.0), 30.0, 3.0),
+    ] {
+        for load in [[0.0, 0.0, -100.0], [0.0, 100.0, 0.0]] {
+            let b = Built {
+                at: vec![
+                    [0.0; 3],
+                    [120.0, 0.0, 0.0],
+                    [120.0 + long, 0.0, 0.0],
+                    [240.0 + long, 0.0, 0.0],
+                ],
+                beams: vec![(1, 2, thick), (2, 3, thin_one), (3, 4, thick)],
+                held: vec![1],
+                pushed: vec![4],
+                load,
+            };
+            let (more, r) = b.run(&format!("{what}, load {load:?}"), size);
+            // No sound estimate: the note has the points and no number.
+            let soft = thin(&r).soft_corners.first().expect(what);
+            assert!(more.abs() > 5.0 && soft.steps == 0.0);
+            assert_eq!(soft.without_number, [BeamPointId(2), BeamPointId(3)]);
+        }
+    }
+}

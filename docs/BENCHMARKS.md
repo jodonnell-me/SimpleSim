@@ -1427,9 +1427,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *A step in thickness* at the fold (the solid has an edge below the fold on each of its two backs, `folds::table_steps`), 6
    and 3 mm, 150 to 180° (a flat sheet at 180°), faces on the outside: held at the end −1.1 to −4.0 % and −0.1 to −0.9 % (thin foot).
-   On a block: @S63 (thick foot) and **@S36 (thin foot)**. In the last case the thin sheet
-   beside the step is not as stiff as the calculation makes it; a note says up to a fifth. Before that change they were the
-   same up to 160° or more, and silent.
+   On a block +0.4 to −3.7 % with the thick foot, but **with the thin foot +3.1 % at 150°, −7.7 % at 160°, −15.3 % at 170°
+   and −17.8 % at 175°** (elements of 8 mm: +19.9 to −4.2 %). There the 6 mm leg hardly bends, and most of the movement is the
+   turn of the glued 3 mm sheet right beside the step, which a sheet does not show exactly. A note at the joint says so. At 180°, where all of it lies
+   on the block, −1.4 and −3.9 % (8 mm: +17 and +3 %, of a movement of 0.003 mm and less).
 
    *A corner that is only partly on the block* (`folds::table_ends`, `folds::table_starts`; 40 × 40 × 3, block to
    x or from x; the corner is x = 0 to 3; elements of 2.5 and 5 mm; faces on the outside).

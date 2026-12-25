@@ -2314,8 +2314,9 @@ impl Maker<'_> {
         }
         if step_a || step_b {
             out.notes.push(format!(
-                "Joint '{}': a sheet on this joint goes on as a thicker one, with a step. The thicker one is \
-                 joined stiffly to the thin one there, so it can move up to a fifth too little.",
+                "Joint '{}': a sheet on this joint goes on as a thicker one, with a step. The thin one bends and \
+                 shears right beside the step in a way that sheets do not show, so the thicker one can move up to a \
+                 fifth too little, and with elements larger than about twice the thickness also a fifth too much.",
                 self.joint.name
             ));
         }

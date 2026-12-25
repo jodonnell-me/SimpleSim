@@ -447,12 +447,10 @@ fn joined_tee(h: f64, t: f64, f: f64, gap: f64, long: f64) -> (f64, Option<Sheet
 Extrude {{0,{long},0}} {{ Curve{{1}}; }}"
     );
     let upright = m.surface("Upright", &upright, t);
-    for j in m.joints() {
-        println!("joint {j:?}");
-    }
     m.fix(m.edges(flat, |x| x[0].abs() > f - 1e-6), FixtureKind::Fixed);
     let end = move |x: Point| x[2] > top - 1e-6;
-    m.force(m.edges(upright, end), [100.0, 0.0, 0.0]);
+    // As much on every mm as 100 N on 30 mm.
+    m.force(m.edges(upright, end), [long / 0.3, 0.0, 0.0]);
     m.size(1.5 * t);
     let r = m.run();
     let list = (0..r.mesh.nodes.len()).filter(|n| end(r.mesh.nodes[*n]));
@@ -469,10 +467,10 @@ fn the_note_on_a_joint() {
     if !gmsh() {
         return;
     }
-    let long = 30.0;
-    let (want, _) = tee(20.0, 4.0, 4.0, 30.0).run(As::Solid(1.0), long);
+    // 120 mm along the joint: at its ends the program joins the edges there too.
+    let (want, _) = tee(20.0, 4.0, 4.0, 30.0).run(As::Solid(1.0), 30.0);
     for (gap, note) in [(2.0, false), (0.5, true)] {
-        let (got, said) = joined_tee(20.0, 4.0, 30.0, gap, long);
+        let (got, said) = joined_tee(20.0, 4.0, 30.0, gap, 120.0);
         let row = (100.0 * (got / want - 1.0), said);
         println!("{gap}: {row:?}");
         fits("joined T", &row);

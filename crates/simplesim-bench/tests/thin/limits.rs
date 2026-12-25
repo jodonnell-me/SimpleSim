@@ -1598,6 +1598,43 @@ fn a_step_to_a_much_thicker_beam() {
     }
 }
 
+/// A bar that goes on as a tube: how it is joined to the wall is not known, so there is no number. A pole of tubes that
+/// get thinner has no note.
+#[test]
+fn a_step_to_a_tube() {
+    if !gmsh() {
+        return;
+    }
+    let tube = |diameter: f64| SectionShape::RoundTube {
+        diameter,
+        wall: 2.0,
+    };
+    let run = |pieces: [(f64, SectionShape); 3]| {
+        let m = Model::new();
+        let mut at = vec![[0.0; 3]];
+        let mut beams = Vec::new();
+        for ((long, shape), i) in pieces.into_iter().zip(1..) {
+            at.push([at[at.len() - 1][0] + long, 0.0, 0.0]);
+            beams.push(beam(i, i, i + 1, m.section(&format!("S{i}"), shape)));
+        }
+        let f = m.frame("Pole", &at, beams);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[4]), [0.0, 0.0, -10.0]);
+        thin(&m.run()).soft_corners.clone()
+    };
+    let bar = SectionShape::RoundBar { diameter: 15.0 };
+    let soft = run([(300.0, tube(40.0)), (20.0, bar), (300.0, tube(40.0))]);
+    println!("{soft:?}");
+    assert_eq!(soft[0].without_number, [BeamPointId(2), BeamPointId(3)]);
+    assert_eq!(soft[0].steps, 0.0);
+    let poles = [
+        (1000.0, tube(40.0)),
+        (1000.0, tube(30.0)),
+        (1000.0, tube(20.0)),
+    ];
+    assert!(run(poles).is_empty());
+}
+
 /// Only a moment that one member hands to another one bends the walls: a cantilever of a thin tube with side
 /// arms that nothing loads moves as it does without them, and has no note.
 #[test]

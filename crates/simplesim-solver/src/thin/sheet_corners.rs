@@ -119,43 +119,73 @@ impl Thin<'_> {
 
     /// The work that is too much where the sheet `own` ends at another one in a joint. Such a sheet can end at the side
     /// of the other one, where the real one does. The corner gives way there as at a fold, so it is even too stiff.
-    /// The other sheet goes on below it, and bends in the calculation where the real one is held by the block.
+    ///
+    /// The other sheet goes on below it, and bends in the calculation where the real one is held by the block. Its
+    /// moment m changes there by the moment M that it takes over. With m̄ the mean of both sides the sum of their
+    /// squares is 2 m̄² + M²/2; if it goes on to one side only, it is M².
     fn at_joint(&self, sheets: &Sheets, values: &[SheetValue], tie: &SheetTie, own: &Meets) -> f64 {
+        /// An element of the other sheet.
+        struct Other {
+            far: f64,
+            reach: f64,
+            thickness: f64,
+            soft: f64,
+            /// Whether it is on the one and the other side of this sheet.
+            beside: [bool; 2],
+            /// Where its middle is.
+            side: usize,
+            moment: f64,
+        }
         let shells = &self.mesh.shells;
-        // The element of the other sheet that is nearest.
-        let near = (tie.shells.iter())
-            .filter_map(|o| {
-                let (m, n) = self.middle_of(*o)?;
+        let others: Vec<Other> = (tie.shells.iter())
+            .filter_map(|e| {
+                let (m, n) = self.middle_of(*e)?;
                 let mean = |v: &[Point]| -> Point {
                     [0, 1, 2].map(|c| (v[0][c] + v[1][c] + v[2][c]) / 3.0)
                 };
                 let (at, n) = (mean(&m), unit(mean(&n))?);
-                let thickness = shells.face_of(*o)?.thickness;
-                let reach = own.reach(at, n, thickness)?;
-                Some((norm(sub(at, own.middle)), *o, reach, m, thickness))
+                let thickness = shells.face_of(*e)?.thickness;
+                let away = |p: Point| dot(sub(p, own.middle), own.normal);
+                let on = |sign: f64| (m[..3].iter()).any(|c| sign * away(*c) > 0.01 * thickness);
+                let at_nodes = &sheets.value_of[sheets.nodes * e..][..3];
+                let moments = at_nodes
+                    .iter()
+                    .map(|v| across(&values[*v as usize].moment, own.normal));
+                Some(Other {
+                    far: norm(sub(at, own.middle)),
+                    reach: own.reach(at, n, thickness)?,
+                    thickness,
+                    soft: self.softness(*e)?,
+                    beside: [on(1.0), on(-1.0)],
+                    side: usize::from(away(at) < 0.0),
+                    moment: moments.sum::<f64>() / 3.0,
+                })
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((_, other, reach, corners, thickness)) = near else {
+            .collect();
+        let Some(near) = others.iter().min_by(|a, b| a.far.total_cmp(&b.far)) else {
             return 0.0;
         };
-        let give = GIVES[1] * 0.5 * (own.thickness + thickness);
-        let ends = own.work() * (reach - give);
-        // On how many sides of this one it goes on.
-        let beside = |sign: f64| {
-            (corners[..3].iter())
-                .any(|c| sign * dot(sub(*c, own.middle), own.normal) > 0.01 * thickness)
+        let give = GIVES[1] * 0.5 * (own.thickness + near.thickness);
+        let ends = own.work() * (near.reach - give);
+        // Those about as near as the nearest one.
+        let here = || others.iter().filter(|o| o.far < 2.0 * near.far);
+        let means: Vec<f64> = (0..2)
+            .filter_map(|side| {
+                let on = || here().filter(|o| o.side == side).map(|o| o.moment);
+                let count = on().count();
+                (count > 0).then(|| on().sum::<f64>() / count as f64)
+            })
+            .collect();
+        let mean = means.iter().sum::<f64>() / means.len().max(1) as f64;
+        let moment = own.moment();
+        let taken = dot(moment, moment);
+        let both = (0..2).all(|k| here().any(|o| o.beside[k]));
+        let squares = if both {
+            2.0 * mean * mean + 0.5 * taken
+        } else {
+            taken
         };
-        let sides = f64::from(u8::from(beside(1.0)) + u8::from(beside(-1.0)));
-        let Some(soft) = self.softness(other) else {
-            return ends;
-        };
-        let at = &sheets.value_of[sheets.nodes * other..][..3];
-        let moment = at
-            .iter()
-            .map(|v| across(&values[*v as usize].moment, own.normal));
-        let moment = moment.sum::<f64>() / 3.0;
-        let over = sides * (0.5 * own.thickness - give) * own.length;
-        ends + over * soft * moment * moment
+        ends + (0.5 * own.thickness - give) * own.length * near.soft * squares
     }
 
     /// Work per length of a sheet and per moment squared (both per length of the fold).

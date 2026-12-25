@@ -82,7 +82,7 @@ fn table_tee() {
         return;
     }
     for long in [200.0, 600.0] {
-        for size in [None, Some(20.0), Some(8.0), Some(4.0)] {
+        for size in [None, Some(40.0), Some(20.0), Some(8.0), Some(4.0)] {
             for kind in [Tee::One, Tee::Two, Tee::Split, Tee::Halves] {
                 tee(kind, size, long);
             }
@@ -108,6 +108,9 @@ struct Pot {
     lid_first: bool,
     /// How thick the wall and the lid are.
     thick: [f64; 2],
+    /// How far the lid is moved along X (mm) and turned about its middle (degrees).
+    moved: f64,
+    turned: f64,
 }
 
 /// How a pot moves: its middle, the stress there, the whole force, what the corner note says, and the notes on parts that touch.
@@ -118,6 +121,8 @@ struct Moved {
     stress: f64,
     force: f64,
     corner: Option<f64>,
+    /// The length of all joints (mm).
+    joined: f64,
     touch: Vec<String>,
 }
 
@@ -130,6 +135,8 @@ const POT: Pot = Pot {
     adaptive: false,
     lid_first: false,
     thick: [10.0, 10.0],
+    moved: 0.0,
+    turned: 0.0,
 };
 
 impl Pot {
@@ -163,7 +170,18 @@ impl Pot {
         } else {
             "Delete { Surface{1}; }\n"
         };
-        let flat = flat(self.lid);
+        let mut flat = flat(self.lid);
+        if self.turned != 0.0 {
+            let turn = self.turned;
+            flat +=
+                &format!("Rotate {{ {{0,0,1}}, {{0,0,0}}, {turn}*Pi/180 }} {{ Surface{{50}}; }}\n");
+        }
+        if self.moved != 0.0 {
+            flat += &format!(
+                "Translate {{ {}, 0, 0 }} {{ Surface{{50}}; }}\n",
+                self.moved
+            );
+        }
         let (wall_part, lid_part) = if self.one {
             let both = format!("{wall}{rest}{flat}BooleanFragments{{ Surface{{:}}; Delete; }}{{}}");
             let p = m.surface("One", &both, self.thick[0]);
@@ -233,6 +251,7 @@ impl Pot {
             most: r.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max),
             stress: r.von_mises[n],
             force: r.applied_total[2],
+            joined: (m.joints().iter()).filter_map(|j| j.facts?.length).sum(),
             corner: thin(&r).sheet_corners.first().map(|s| 100.0 * s.share),
             touch: notes
                 .iter()
@@ -240,7 +259,11 @@ impl Pot {
                 .cloned()
                 .collect(),
         };
-        let joints: Vec<String> = m.joints().iter().map(|j| j.name.clone()).collect();
+        let joints: Vec<String> = m
+            .joints()
+            .iter()
+            .map(|j| format!("{} {:.0?}", j.name, j.facts.and_then(|f| f.length)))
+            .collect();
         println!(
             "POT {self:?}: moves {:.5}, most {:.5}, stress {:.2}, force {:.0}, corner {:.1?}, {} nodes, {joints:?} {:?}",
             out.end,
@@ -842,4 +865,135 @@ Rotate { {1,0,0}, {0,0,0}, -Pi/2 } { Surface{1}; }\nTranslate {0,20,-1} { Surfac
         let end = r.displacement[nearest(&r, [120.0, 20.0, 0.0])][2];
         println!("HATS web {web}, strip {strip}: {:.3} µm", 1e3 * end);
     }
+}
+
+/// The note on one part with two thicknesses against the solids of [`UNEQUAL`]: within 7 points (before, up to 28 too
+/// much). Two parts are held at the block and have none.
+#[test]
+fn the_note_on_corners_of_two_thicknesses() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, lid, solid) in UNEQUAL {
+        let pot = Pot {
+            round,
+            thick,
+            lid,
+            ..POT
+        };
+        let one = Pot { one: true, ..pot }.run();
+        let real = 100.0 * (one.most / solid - 1.0);
+        println!(
+            "NOTE {round} {thick:?}, lid {lid}: {real:.1} %, says {:?}",
+            one.corner
+        );
+        match one.corner {
+            Some(said) => assert!((said - real).abs() < 7.0, "{said} instead of {real}"),
+            // The known gap, see docs/BENCHMARKS.md, section 19: a thin wall on a thick lid.
+            None => assert_eq!(thick, [4.0, 12.0]),
+        }
+        assert!(pot.run().corner.is_none());
+    }
+}
+
+/// Lids that are not centred.
+const SHIFTED: [(bool, f64, f64, f64); 9] = [
+    (true, 104.0, 3.0, 0.0),
+    (true, 102.0, 4.0, 0.0),
+    (true, 105.0, 0.5, 0.0),
+    (true, 105.0, 8.0, 0.0),
+    (false, 104.0, 3.0, 0.0),
+    (false, 104.0, 0.0, 2.0),
+    (false, 106.0, 0.0, 3.0),
+    (false, 102.0, 1.0, 3.0),
+    (false, 108.0, 4.0, 3.0),
+];
+
+/// The rim of such a lid lies on the wall in one place and goes beyond it in another. The whole wall is joined, the load
+/// and the movement are those of one part. Before, the length found was 36 to 388 mm of 200 and 628, and the load up to
+/// 12 % too high.
+#[test]
+fn a_lid_that_is_not_centred() {
+    if !gmsh() {
+        return;
+    }
+    for (round, lid, moved, turned) in SHIFTED {
+        let pot = Pot {
+            round,
+            lid,
+            moved,
+            turned,
+            ..POT
+        };
+        let got = pot.run();
+        assert!(got.touch.is_empty(), "{:?}", got.touch);
+        let whole = if round { 628.3 } else { 800.0 };
+        near("joined", got.joined, whole, 3.0);
+        // As one part the line of the wall must not come very near to the rim, or cross it.
+        let crosses = if round {
+            lid - moved < 100.9
+        } else {
+            lid < 103.0
+        };
+        if !crosses {
+            let want = Pot { one: true, ..pot }.run();
+            near("load", got.force, want.force, 0.5);
+            near("movement", got.end, want.end, 1.0);
+            near("stress", got.stress, want.stress, 1.0);
+        }
+    }
+}
+
+/// A wall on a plate of three faces that is joined to one of them only: the note has both lengths.
+#[test]
+fn a_wall_that_is_joined_in_part() {
+    if !gmsh() {
+        return;
+    }
+    let m = Model::new();
+    m.size(20.0);
+    let plate = m.surface(
+        "Plate",
+        "Rectangle(1) = {-100,0,0, 200,200}; Rectangle(2) = {-100,200,0, 200,200}; Rectangle(3) = {-100,400,0, 200,200};
+BooleanFragments{ Surface{:}; Delete; }{}",
+        5.0,
+    );
+    m.surface(
+        "Wall",
+        "Point(1) = {0,0,2.5}; Point(2) = {0,600,2.5}; Line(1) = {1,2};\nExtrude {0,0,100} { Curve{1}; }",
+        5.0,
+    );
+    m.fix(m.edges(plate, |x| x[1].abs() < 1e-3), FixtureKind::Fixed);
+    let acceleration = Vec3::new(0.0, 0.0, -G);
+    m.load(Target::Body, LoadKind::Gravity { acceleration });
+    let touch = |m: &Model| -> Vec<String> {
+        let r = m.run();
+        let notes = r.mesh.notes.iter().filter(|n| n.contains("touch"));
+        notes.cloned().collect()
+    };
+    assert_eq!(touch(&m), Vec::<String>::new());
+    let own = m.joints().remove(0);
+    m.ok(Command::SetSuppressed {
+        id: own.id.0,
+        suppressed: true,
+    });
+    m.ok(Command::AddJoint {
+        study: m.study,
+        name: "By hand".into(),
+        a: own.a.clone(),
+        b: m.faces(plate, |f| f.centroid.y < 200.0),
+        kind: JointKind::Bonded,
+        gap_limit: None,
+    });
+    let notes = touch(&m);
+    println!("{notes:#?}");
+    let said = notes
+        .iter()
+        .find(|n| n.contains("touches the other part along about"));
+    let numbers: Vec<f64> = (said.unwrap().split_whitespace())
+        .filter_map(|w| w.parse().ok())
+        .collect();
+    assert_eq!(numbers.len(), 2);
+    near("touches", numbers[0], 600.0, 5.0);
+    near("joined", numbers[1], 200.0, 5.0);
 }

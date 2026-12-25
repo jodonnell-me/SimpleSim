@@ -631,6 +631,9 @@ impl Thin<'_> {
         let held = Joined::new(self, ties, &at_node);
         // One note for each two faces or beams that touch.
         let mut places: BTreeMap<[(String, String); 2], (Contact, Point, usize)> = BTreeMap::new();
+        // Edges of sheets that touch another sheet or a solid there, and whether they are joined elsewhere.
+        let free = self.free_edges(&at_node);
+        let mut loose: BTreeMap<[String; 2], Loose> = BTreeMap::new();
         for pair in contacts(self, of, &at_node, &held) {
             if pair.contact == Contact::Touching
                 && matches!(
@@ -648,6 +651,10 @@ impl Thin<'_> {
             }
             let mut sides = [0, 1].map(|k| self.name_of(project, pair.what[k]));
             sides.sort();
+            if pair.contact == Contact::Touching {
+                let to = loose.entry([0, 1].map(|k| sides[k].0.clone())).or_default();
+                to.add(self, &free, &pair);
+            }
             let to = places.entry(sides).or_insert((pair.contact, pair.at, 0));
             if pair.contact > to.0 {
                 (to.0, to.1) = (pair.contact, pair.at);
@@ -681,6 +688,25 @@ impl Thin<'_> {
                 ),
             });
         }
+        let mut parts: Vec<String> = Vec::new();
+        for ([one, two], edges) in &loose {
+            let joined = self.joined_along(project, ties, [one, two]);
+            let touching = joined + edges.length(self);
+            if joined <= 0.0 || joined >= (1.0 - CLEARLY) * touching {
+                continue;
+            }
+            let [joined, touching] =
+                [joined, touching].map(|v| units.value_text(Quantity::Length, v.round()));
+            let who = if one == two {
+                format!("In '{one}', the edge of a sheet touches another face")
+            } else {
+                format!("'{one}' and '{two}': the edge of a sheet touches the other part")
+            };
+            parts.push(format!(
+                "{who} along about {touching}, but it is joined along {joined} only. The rest is calculated as not joined."
+            ));
+        }
+        found.splice(0..0, parts);
         if found.len() > MOST_NOTES {
             let more = found.len() - MOST_NOTES;
             found.truncate(MOST_NOTES);
@@ -717,6 +743,49 @@ impl Thin<'_> {
         Ok(())
     }
 
+    /// How long the edges are along which joints hold these two parts together (mm).
+    fn joined_along(&self, project: &Project, ties: &[&SheetTie], parts: [&String; 2]) -> f64 {
+        let on = |tie: &SheetTie| {
+            let mut names: BTreeSet<String> = (tie.shells.iter())
+                .map(|e| self.name_of(project, What::Sheet(*e)).0)
+                .collect();
+            for p in self.mesh.parts.iter().filter(|_| !tie.solids.is_empty()) {
+                let own = &p.nodes;
+                if tie.solids.iter().any(|n| own.contains(n)) {
+                    names.insert(project.part_name(p.keys.part));
+                }
+            }
+            names
+        };
+        (ties.iter())
+            .filter(|t| !t.edges.is_empty())
+            .filter(|t| {
+                let names = on(t);
+                names.len() == if parts[0] == parts[1] { 1 } else { 2 }
+                    && parts.iter().all(|p| names.contains(*p))
+            })
+            .map(|t| t.length)
+            .sum()
+    }
+
+    /// The edges of sheets where no other element goes on, by element.
+    fn free_edges(&self, at_node: &HashMap<usize, Vec<usize>>) -> HashMap<usize, Vec<usize>> {
+        let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (e, t) in self.mesh.shells.tris.iter().enumerate() {
+            for k in 0..3 {
+                let [a, b] = [t[k], t[(k + 1) % 3]].map(|n| at_node.get(&n));
+                let both = a
+                    .into_iter()
+                    .flatten()
+                    .filter(|f| b.is_some_and(|b| b.contains(f)));
+                if both.count() == 1 {
+                    out.entry(e).or_default().push(k);
+                }
+            }
+        }
+        out
+    }
+
     /// The part or frame of a patch, and its face or beam.
     fn name_of(&self, project: &Project, what: What) -> (String, String) {
         let face = |key: FaceId| {
@@ -738,6 +807,50 @@ impl Thin<'_> {
         }
     }
 }
+
+/// What touches of the edges of sheets between two parts without being joined there.
+#[derive(Default)]
+struct Loose {
+    /// (element, its edge), by the piece that it belongs to.
+    edges: BTreeMap<usize, BTreeSet<(usize, usize)>>,
+}
+
+impl Loose {
+    fn add(&mut self, thin: &Thin, free: &HashMap<usize, Vec<usize>>, pair: &Pair) {
+        let half = |w: What| match w {
+            What::Sheet(e) => 0.5 * thin.thickness_of(e).unwrap_or(0.0),
+            _ => 0.0,
+        };
+        let near = 1.01 * (half(pair.what[0]) + half(pair.what[1]));
+        for (k, what) in pair.what.into_iter().enumerate() {
+            let What::Sheet(e) = what else {
+                continue;
+            };
+            let corners = thin.mesh.shells.tris[e];
+            for edge in free.get(&e).into_iter().flatten() {
+                let ends = [corners[*edge], corners[(*edge + 1) % 3]].map(|n| thin.points[n]);
+                if norm(sub(on_line(pair.at, ends), pair.at)) <= near {
+                    let own = self.edges.entry(pair.pieces[k]).or_default();
+                    own.insert((e, *edge));
+                }
+            }
+        }
+    }
+
+    /// The longer one of what the edges of both parts touch along (mm).
+    fn length(&self, thin: &Thin) -> f64 {
+        let long = |(e, k): &(usize, usize)| {
+            let t = thin.mesh.shells.tris[*e];
+            norm(sub(thin.points[t[*k]], thin.points[t[(*k + 1) % 3]]))
+        };
+        (self.edges.values())
+            .map(|list| list.iter().map(long).sum::<f64>())
+            .fold(0.0, f64::max)
+    }
+}
+
+/// An edge that touches along more than it is joined by this share has a note with both lengths.
+const CLEARLY: f64 = 0.1;
 
 /// The most notes on places that touch.
 const MOST_NOTES: usize = 8;

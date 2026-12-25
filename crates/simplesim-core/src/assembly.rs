@@ -1796,7 +1796,7 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
 
 /// The version of the search for joints of shells and beams. One more when it finds other joints
 /// than before, so that the joints of saved projects are found again.
-const SHEET_SEARCH: u32 = 3;
+const SHEET_SEARCH: u32 = 4;
 
 /// Fingerprint of everything a search for joints depends on. `None` for a study in which
 /// nothing can touch (one solid, or beams only).

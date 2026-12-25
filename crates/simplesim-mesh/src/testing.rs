@@ -222,6 +222,11 @@ fn split_in_session(
         .map_err(|e| MeshError::Input(format!("could not read back the split file: {e}")))
 }
 
+/// Sets a numeric option of Gmsh for all meshes that this process makes from now on, to force what is rare.
+pub fn set_gmsh_option(name: &str, value: f64) -> Result<(), MeshError> {
+    Session::new()?.set_number(name, value)
+}
+
 #[cfg(test)]
 mod split_tests {
     #![allow(clippy::unwrap_used)]

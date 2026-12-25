@@ -14,6 +14,7 @@
 
 #![allow(unsafe_code)]
 
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -171,6 +172,85 @@ pub type Mapped = (Vec<(i32, i32)>, Vec<Vec<(i32, i32)>>);
 pub struct Session {
     api: &'static Api,
     guard: MutexGuard<'static, State>,
+    /// Whether a caller keeps the log.
+    logging: bool,
+    /// Lines of that log that [`Session::optimise_curved`] has dealt with, by their place.
+    dealt_with: BTreeSet<usize>,
+}
+
+/// What [`Session::optimise_curved`] makes of the errors that Gmsh logged.
+#[derive(Debug, PartialEq)]
+enum Logged {
+    /// None.
+    Nothing,
+    /// Only that the optimiser of curved elements did not reach its limit.
+    PoorShapes,
+    /// Another one: its text, and its place among the lines.
+    Failed(String, usize),
+}
+
+/// Whether Gmsh optimises curved elements after a mesh.
+const OPTIMISE_CURVED: &str = "Mesh.HighOrderOptimize";
+/// Gmsh's numbers for tetrahedra with 10 nodes and triangles with 6.
+const TET10: i32 = 11;
+const TRI6: i32 = 9;
+
+/// Added to the notes of a mesh whose curved elements are poor but can be calculated with.
+pub const POOR_SHAPES_NOTE: &str = "Some curved elements have a poor shape, so the results near them are less exact. A smaller \
+     element size there gives better ones.";
+/// Why a mesh is refused.
+pub const FOLDED_ELEMENTS: &str = "Some curved elements would be folded over, because they are too large for the curved faces of \
+     the part. Use a smaller element size, or draft elements.";
+
+/// The lines Gmsh writes when its optimiser of curved elements stays below its limit.
+const POOR_SHAPES: [&str; 2] = [
+    "Failed to reach critical value",
+    "Optimization failed (some measures below critical value)",
+];
+/// The start of the lines of the summary that Gmsh writes as errors after any error.
+const SUMMARY: [&str; 3] = ["---", "Mesh generation error summary", "Check the full log"];
+
+/// Whether a line of the log is an error, and its text.
+fn error_text(line: &str) -> Option<&str> {
+    let text = line.strip_prefix("Error")?;
+    Some(text.trim_start_matches([' ', ':']).trim_end())
+}
+
+/// What to do with a mesh that the optimiser of curved elements left below its limit, by the smallest Jacobian: a note, or
+/// a refusal if an element is folded over somewhere that the solver looks at.
+fn judge(smallest: f64) -> Result<&'static str, MeshError> {
+    // Also not if it is not a number.
+    if smallest > 0.0 {
+        Ok(POOR_SHAPES_NOTE)
+    } else {
+        Err(MeshError::Input(FOLDED_ELEMENTS.into()))
+    }
+}
+
+fn sort_errors(lines: &[String]) -> Logged {
+    let count = |t: &str| {
+        // "2 errors", "1 warning"
+        let mut words = t.split_whitespace();
+        words.next().is_some_and(|w| w.parse::<u32>().is_ok())
+            && (words.next()).is_some_and(|w| w.starts_with("error") || w.starts_with("warning"))
+            && words.next().is_none()
+    };
+    let mut first: Option<(&str, usize)> = None;
+    let mut poor = false;
+    for (i, text) in (lines.iter().enumerate()).filter_map(|(i, l)| Some((i, error_text(l)?))) {
+        if POOR_SHAPES.iter().any(|p| text.starts_with(p)) {
+            poor = true;
+        } else if !(SUMMARY.iter().any(|p| text.starts_with(p)) || count(text)) {
+            return Logged::Failed(text.to_owned(), i);
+        } else {
+            first = first.or(Some((text, i)));
+        }
+    }
+    match first {
+        _ if poor => Logged::PoorShapes,
+        Some((text, i)) => Logged::Failed(text.to_owned(), i),
+        None => Logged::Nothing,
+    }
 }
 
 impl Session {
@@ -189,7 +269,12 @@ impl Session {
             check(api, ierr)?;
             guard.initialised = true;
         }
-        let mut s = Session { api, guard };
+        let mut s = Session {
+            api,
+            guard,
+            logging: false,
+            dealt_with: BTreeSet::new(),
+        };
         if first {
             s.set_number("General.Terminal", 0.0)?;
         }
@@ -306,6 +391,16 @@ impl Session {
         self.check(ierr)
     }
 
+    /// Read a numeric Gmsh option.
+    pub fn option_number(&mut self, name: &str) -> Result<f64, MeshError> {
+        let n = cstr(name)?;
+        let (mut out, mut ierr) = (0.0, 0);
+        // SAFETY: `n` is a valid C string; Gmsh writes one number into `out`.
+        unsafe { (self.api.option_get_number)(n.as_ptr(), &mut out, &mut ierr) };
+        self.check(ierr)?;
+        Ok(out)
+    }
+
     /// Read a text Gmsh option.
     pub fn option_string(&mut self, name: &str) -> Result<String, MeshError> {
         let n = cstr(name)?;
@@ -361,12 +456,98 @@ impl Session {
         Ok(([b[0], b[1], b[2]], [b[3], b[4], b[5]]))
     }
 
-    /// Generate a mesh up to dimension `dim`.
-    pub fn generate(&mut self, dim: i32) -> Result<(), MeshError> {
+    /// Generate the mesh up to dimension `dim`. `notes`: gets a plain-English note if curved elements have a poor shape.
+    ///
+    /// Gmsh raises its errors as C++ exceptions. Its optimiser of curved elements (`Mesh.HighOrderOptimize` 1) does so
+    /// inside a parallel loop, which no exception may leave: the whole program was stopped, with one thread too. So the
+    /// optimiser is called by itself here, which gives the same mesh, see [`Session::optimise_curved`]. The rest keeps
+    /// its exceptions: without them Gmsh goes on for minutes after some errors ("Identical points").
+    pub fn generate(&mut self, dim: i32, notes: &mut Vec<String>) -> Result<(), MeshError> {
+        let curved = self.option_number("Mesh.ElementOrder")? > 1.0
+            && self.option_number(OPTIMISE_CURVED)? == 1.0;
+        if curved {
+            self.set_number(OPTIMISE_CURVED, 0.0)?;
+        }
         let mut ierr = 0;
         // SAFETY: plain call with an error out-parameter.
         unsafe { (self.api.mesh_generate)(dim, &mut ierr) };
-        self.check(ierr)
+        // First, as another call can change Gmsh's last error.
+        let made = self.check(ierr);
+        if curved {
+            made.and(self.set_number(OPTIMISE_CURVED, 1.0))?;
+            return self.optimise_curved(notes);
+        }
+        made
+    }
+
+    /// Gmsh's optimiser of curved elements. During it Gmsh only writes its errors down (`General.AbortOnError` 1), and they
+    /// are read from the log here. If it did not reach its limit there is a mesh all the same, and the mesh decides: one with
+    /// folded elements is refused ([`crate::quality::smallest_jacobian`]), else a note tells of the poor ones.
+    fn optimise_curved(&mut self, notes: &mut Vec<String>) -> Result<(), MeshError> {
+        let own_log = !self.logging;
+        if own_log {
+            self.logger_start()?;
+        }
+        let before = self.logged().len();
+        let result = self.optimise_logged();
+        let lines = self.logged().split_off(before);
+        let sorted = sort_errors(&lines);
+        let kept = match &sorted {
+            Logged::Failed(_, i) => Some(*i),
+            _ => None,
+        };
+        let gone = (lines.iter().enumerate())
+            .filter(|(i, l)| error_text(l).is_some() && Some(*i) != kept)
+            .map(|(i, _)| before + i);
+        self.dealt_with.extend(gone);
+        if own_log {
+            self.logger_take();
+        }
+        if let Logged::Failed(text, _) = sorted {
+            return Err(MeshError::Gmsh(text));
+        }
+        result?;
+        if sorted == Logged::PoorShapes {
+            notes.push(judge(self.smallest_jacobian()?)?.to_owned());
+        }
+        Ok(())
+    }
+
+    /// The call itself, with `General.AbortOnError` 1 for it alone.
+    fn optimise_logged(&mut self) -> Result<(), MeshError> {
+        self.set_number("General.AbortOnError", 1.0)?;
+        let mut ierr = 0;
+        // SAFETY: the method is a valid C string; no entities are given (all of them), so none are read; `ierr` is an
+        // error out-parameter.
+        unsafe {
+            let method = c"HighOrder".as_ptr();
+            (self.api.mesh_optimize)(method, 0, 1, std::ptr::null(), 0, &mut ierr);
+        }
+        let made = self.check(ierr);
+        // 2, an exception, is what the API of Gmsh starts with.
+        let back = self.set_number("General.AbortOnError", 2.0);
+        made.and(back)
+    }
+
+    /// The smallest Jacobian of all curved elements ([`crate::quality::smallest_jacobian`]); not a number if one has none.
+    fn smallest_jacobian(&mut self) -> Result<f64, MeshError> {
+        let (tags, coords) = self.nodes()?;
+        let xyz: HashMap<usize, [f64; 3]> = tags.into_iter().zip(coords).collect();
+        let missing = || MeshError::Gmsh("a node of the mesh has no position".into());
+        let mut smallest = f64::INFINITY;
+        for (element, nodes) in [(TET10, 10), (TRI6, 6)] {
+            for e in self.element_nodes(element, -1)?.chunks_exact(nodes) {
+                let at = |i: &usize| xyz.get(i).copied();
+                let x: Vec<[f64; 3]> =
+                    (e.iter().map(at).collect::<Option<_>>()).ok_or_else(missing)?;
+                let own = crate::quality::smallest_jacobian(&x).unwrap_or(f64::NAN);
+                if own.is_nan() {
+                    return Ok(own);
+                }
+                smallest = smallest.min(own);
+            }
+        }
+        Ok(smallest)
     }
 
     /// All mesh nodes: (tags, coordinates).
@@ -1315,19 +1496,79 @@ impl Session {
         let mut ierr = 0;
         // SAFETY: plain call with an error out-parameter.
         unsafe { (self.api.logger_start)(&mut ierr) };
-        self.check(ierr)
+        self.check(ierr)?;
+        self.logging = true;
+        self.dealt_with.clear();
+        Ok(())
     }
 
-    /// Messages logged since `logger_start`; stops logging.
-    pub fn logger_take(&mut self) -> Vec<String> {
+    /// The messages logged so far; they stay in the log.
+    fn logged(&mut self) -> Vec<String> {
         let (mut p, mut n, mut ierr) = (std::ptr::null_mut(), 0usize, 0);
         // SAFETY: Gmsh fills `p` with `n` string pointers.
         unsafe { (self.api.logger_get)(&mut p, &mut n, &mut ierr) };
         // SAFETY: `p`/`n` were just set by Gmsh.
         let ptrs = unsafe { self.take_vec(p, n) };
-        let lines = ptrs.into_iter().map(|s| self.take_string(s)).collect();
+        ptrs.into_iter().map(|s| self.take_string(s)).collect()
+    }
+
+    /// Messages logged since `logger_start`; stops logging. Without the errors that [`Session::optimise_curved`] has dealt with:
+    /// those of a mesh that was made after all, and what came after the first one.
+    pub fn logger_take(&mut self) -> Vec<String> {
+        let lines = self.logged();
+        let mut ierr = 0;
         // SAFETY: plain call with an error out-parameter.
         unsafe { (self.api.logger_stop)(&mut ierr) };
-        lines
+        self.logging = false;
+        let gone = std::mem::take(&mut self.dealt_with);
+        (lines.into_iter().enumerate())
+            .filter(|(i, _)| !gone.contains(i))
+            .map(|x| x.1)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(all: &[&str]) -> Vec<String> {
+        all.iter().map(|l| (*l).to_owned()).collect()
+    }
+
+    #[test]
+    fn poor_elements_have_a_note_and_folded_ones_are_refused() {
+        assert_eq!(judge(1e-3), Ok(POOR_SHAPES_NOTE));
+        for folded in [0.0, -0.2, f64::NAN] {
+            assert_eq!(judge(folded), Err(MeshError::Input(FOLDED_ELEMENTS.into())));
+        }
+        assert!(FOLDED_ELEMENTS.contains("smaller element size, or draft elements"));
+    }
+
+    #[test]
+    fn errors_in_the_log() {
+        let poor = [
+            "Info: Meshing 3D...",
+            "Warning: Failed to reach target in pass 0",
+            "Error: Failed to reach critical value in pass 0 for measure(s): ScaledJac",
+            "Error: Optimization failed (some measures below critical value)",
+            "Error: ------------------------------",
+            "Error: Mesh generation error summary",
+            "Error:     2 warnings",
+            "Error:     2 errors",
+            "Error: Check the full log for details",
+            "Error: ------------------------------",
+        ];
+        assert_eq!(sort_errors(&lines(&poor)), Logged::PoorShapes);
+        assert_eq!(sort_errors(&lines(&poor[..2])), Logged::Nothing);
+        // Another error counts, wherever it is; a summary alone too.
+        let mut both = poor.to_vec();
+        both.insert(5, "Error: 2 errors in surface 7");
+        let failed = Logged::Failed("2 errors in surface 7".into(), 5);
+        assert_eq!(sort_errors(&lines(&both)), failed);
+        assert!(matches!(
+            sort_errors(&lines(&poor[5..])),
+            Logged::Failed(..)
+        ));
     }
 }

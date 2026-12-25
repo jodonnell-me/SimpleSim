@@ -48,6 +48,7 @@ pub struct Api {
     pub write: unsafe extern "C" fn(*const c_char, Ierr),
     pub option_set_number: unsafe extern "C" fn(*const c_char, f64, Ierr),
     pub option_set_string: unsafe extern "C" fn(*const c_char, *const c_char, Ierr),
+    pub option_get_number: unsafe extern "C" fn(*const c_char, *mut f64, Ierr),
     pub option_get_string: unsafe extern "C" fn(*const c_char, *mut *mut c_char, Ierr),
     pub get_entities: unsafe extern "C" fn(*mut *mut c_int, *mut usize, c_int, Ierr),
     pub get_entity_name: unsafe extern "C" fn(c_int, c_int, *mut *mut c_char, Ierr),
@@ -80,6 +81,8 @@ pub struct Api {
         Ierr,
     ),
     #[allow(clippy::type_complexity)]
+    /// (method, force, iterations, entities, their count, error)
+    pub mesh_optimize: unsafe extern "C" fn(*const c_char, c_int, c_int, *const c_int, usize, Ierr),
     pub mesh_get_elements_by_type: unsafe extern "C" fn(
         c_int,
         *mut *mut usize,
@@ -297,6 +300,8 @@ impl Api {
             write: sym!("gmshWrite"),
             option_set_number: sym!("gmshOptionSetNumber"),
             option_set_string: sym!("gmshOptionSetString"),
+            option_get_number: sym!("gmshOptionGetNumber"),
+            mesh_optimize: sym!("gmshModelMeshOptimize"),
             option_get_string: sym!("gmshOptionGetString"),
             get_entities: sym!("gmshModelGetEntities"),
             get_entity_name: sym!("gmshModelGetEntityName"),

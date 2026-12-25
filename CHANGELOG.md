@@ -49,6 +49,9 @@ All notable user-visible changes. Newest first.
   and 47 % (30 degrees) too high. The results have a note. One shell part with two thicknesses at a
   corner moves 12 % to 40 % too much, with a note in nearly all tested shapes. Adaptive meshing of a solid can stop just
   above the target error (#381).
+- **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
+  curved elements could be made for a part. Now the run goes on with a note, or stops and says what
+  to do: a smaller element size, or draft elements.
 - **Help** pages now show numbered steps as a list.
 
 ## v0.9.5 — fine models (2026-12-23)

@@ -316,7 +316,7 @@ fn mesh_in_session(
 
     set_options(s, size, min_size, curvature, quadratic)?;
     check_cancel(control)?;
-    timing::time("mesh: Gmsh generate", || s.generate(3))?;
+    timing::time("mesh: Gmsh generate", || s.generate(3, &mut notes))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 

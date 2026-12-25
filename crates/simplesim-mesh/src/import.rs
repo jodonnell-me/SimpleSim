@@ -391,7 +391,7 @@ pub(crate) fn coarse_mesh(s: &mut Session, diag: f64) -> Result<HashMap<usize, V
     s.set_number("Mesh.MeshSizeExtendFromBoundary", 1.0)?;
     s.set_number("Mesh.ElementOrder", 1.0)?;
     crate::skin::limit_triangles(s, size / 20.0, size, crate::skin::DRAWING)?;
-    s.generate(2)?;
+    s.generate(2, &mut Vec::new())?;
     let (node_tags, coords) = s.nodes()?;
     Ok(node_tags.into_iter().zip(coords).collect())
 }

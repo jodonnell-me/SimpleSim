@@ -37,6 +37,9 @@ pub enum On {
         at: f64,
         /// (y, z) in its cross-section (mm).
         section: [f64; 2],
+        /// Where a joint acts the beam has two values at one place: this is the one after
+        /// it (towards end `b`).
+        after: bool,
     },
 }
 
@@ -101,6 +104,15 @@ pub fn anchor(results: &RunResults, drawn: &Drawn, node: usize, place: Point) ->
                     beam,
                     at,
                     section,
+                    // A corner of the same place and point of the section was drawn before.
+                    after: (drawn.on.iter().take(node).enumerate()).any(|(i, on)| {
+                        *on == DrawnOn::Beam(frame, beam, at)
+                            && (drawn.view.mesh.nodes.get(i))
+                                .and_then(|p| in_section(results, frame, beam, at, *p))
+                                .is_some_and(|[y, z]| {
+                                    (y - section[0]).hypot(z - section[1]) <= 1e-9
+                                })
+                    }),
                 },
                 None => On::Solid,
             }
@@ -237,14 +249,16 @@ fn beam(
     id: BeamId,
     at: f64,
     section: [f64; 2],
+    after: bool,
 ) -> Option<Found> {
     let length = results.thin.as_deref()?.frame(frame)?.beam(id)?.length;
     let slack = 1e-6 * length.max(1.0);
     if at > length + slack {
         return None;
     }
-    // Per place along the beam: the corner of the section nearest to the kept one.
-    let mut places: Vec<(f64, f64, usize)> = Vec::new();
+    // Per place along the beam: the corner of the section nearest to the kept one, before a
+    // step at that place and after it (the same without one).
+    let mut places: Vec<(f64, f64, usize, usize)> = Vec::new();
     let mut size: f64 = 0.0;
     for (i, on) in drawn.on.iter().enumerate() {
         let &DrawnOn::Beam(f, b, x) = on else {
@@ -259,19 +273,23 @@ fn beam(
         match places.last_mut() {
             Some(last) if (last.0 - x).abs() <= slack => {
                 if far < last.1 - slack {
-                    *last = (x, far, i);
+                    *last = (x, far, i, i);
+                } else if far <= last.1 + slack {
+                    last.3 = i;
                 }
             }
-            _ => places.push((x, far, i)),
+            _ => places.push((x, far, i, i)),
         }
     }
-    let after = places.iter().position(|p| p.0 >= at - slack)?;
-    let (x1, far, i1) = places[after];
+    let next = places.iter().position(|p| p.0 >= at - slack)?;
+    let (x1, far, i1, behind) = places[next];
     let inside = far <= 0.1 * size;
-    if (x1 - at).abs() <= slack || after == 0 {
-        return Some(mix(&[(i1, 1.0)], drawn, inside));
+    if (x1 - at).abs() <= slack || next == 0 {
+        let i = if after { behind } else { i1 };
+        return Some(mix(&[(i, 1.0)], drawn, inside));
     }
-    let (x0, _, i0) = places[after - 1];
+    // Between two places: from after the step behind to before the step ahead.
+    let (x0, _, _, i0) = places[next - 1];
     let t = (at - x0) / (x1 - x0);
     Some(mix(&[(i0, 1.0 - t), (i1, t)], drawn, inside))
 }
@@ -292,6 +310,7 @@ pub fn read(results: &RunResults, drawn: &Drawn, on: On) -> Option<Found> {
             beam: id,
             at,
             section,
-        } => beam(results, drawn, frame, id, at, section),
+            after,
+        } => beam(results, drawn, frame, id, at, section, after),
     }
 }

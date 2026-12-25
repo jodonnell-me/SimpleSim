@@ -9,8 +9,8 @@ use simplesim_core::model::StepFile;
 use simplesim_core::run::{RunControl, RunResults};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::{
-    Command, FixtureKind, ForceDirection, ForceDistribution, FrameId, LoadKind, PartId, Target,
-    Vec3,
+    BeamId, Command, FixtureKind, ForceDirection, ForceDistribution, FrameId, LoadKind, PartId,
+    Target, Vec3,
 };
 use simplesim_mesh::new_bodies;
 
@@ -432,33 +432,285 @@ fn noise_reads_as_zero_and_a_small_value_stays() {
     let mut values = vec![1.0, 1e-6, -1e-6, 1e-10, -1e-12, f64::NAN];
     super::thin_draw::drop_noise(&mut values);
     assert_eq!(&values[..5], &[1.0, 1e-6, -1e-6, 0.0, 0.0]);
+    // Beams are coarser for stresses, against the highest of the beams; what is not of a
+    // beam (the first value) keeps the finer limit.
+    let mut values = vec![3.0e-7, 1.0, 9.0e-7, 2.0e-6, -9.0e-7];
+    super::thin_draw::drop_beam_noise(&mut values, &[1, 2, 3, 4]);
+    assert_eq!(values, [3.0e-7, 1.0, 0.0, 2.0e-6, 0.0]);
 }
 
-/// Every text the Results tab draws in one frame (after a first one that loads the fonts).
-fn tab_texts(app: &mut crate::app::SimpleSimApp) -> String {
-    app.results
-        .sync(app.doc.project(), &mut app.view, ColorMap::Viridis, false);
-    let ctx = egui::Context::default();
-    let mut out = String::new();
-    for pass in 0..2 {
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            crate::layout::results_tab::show(app, ui);
+/// A simply supported beam of two halves with hinges at its ends: the corners and ends where
+/// there is no stress read 0 and not a few millionths of a millionth.
+#[test]
+fn a_simply_supported_beam_has_a_lowest_stress_of_nothing() {
+    let rollers = FixtureKind::Displacement {
+        x: None,
+        y: Some(0.0),
+        z: Some(0.0),
+        system: None,
+    };
+    let (doc, _) = row(
+        &[0.0, 500.0, 1000.0],
+        true,
+        &[(1, FixtureKind::Fixed), (3, rollers)],
+        (2, [0.0, 0.0, -1000.0]),
+    );
+    let (panel, _) = shown(&doc, solve(&doc), false);
+    let data = panel.current_plot_data().unwrap();
+    assert_eq!(data.min, 0.0, "max {}", data.max);
+}
+
+/// A plate with a bar along it, the bar drawn in two halves; `backwards` draws the second half
+/// from the far end. The bar is held at its start and pulled through the plate.
+fn stiffened(backwards: bool) -> (Document, FrameId) {
+    let mut doc = strip([0.0, 0.0, -10.0]);
+    let study = doc.active_study().unwrap().id;
+    let section = simplesim_core::CrossSectionId(apply(
+        &mut doc,
+        Command::AddCrossSection {
+            name: "Rib".into(),
+            shape: simplesim_core::cross_section::SectionShape::Rectangle {
+                height: 10.0,
+                width: 4.0,
+            },
+        },
+    ));
+    let points = [0.0, 50.0, 100.0]
+        .into_iter()
+        .zip(1..)
+        .map(|(x, id)| simplesim_core::BeamPoint {
+            id: simplesim_core::BeamPointId(id),
+            position: Vec3::new(x, 20.0, 6.0),
+        })
+        .collect();
+    let beam = |id, a, b| simplesim_core::Beam {
+        id: BeamId(id),
+        a: simplesim_core::BeamPointId(a),
+        b: simplesim_core::BeamPointId(b),
+        section: Some(section),
+        direction: None,
+        hinge_a: false,
+        hinge_b: false,
+        line: None,
+    };
+    let second = if backwards {
+        beam(2, 3, 2)
+    } else {
+        beam(2, 2, 3)
+    };
+    let frame = FrameId(apply(
+        &mut doc,
+        Command::AddFrame {
+            name: "Rib".into(),
+            points,
+            beams: vec![beam(1, 1, 2), second],
+            source: None,
+            studies: vec![study],
+        },
+    ));
+    steel(&mut doc);
+    apply(
+        &mut doc,
+        Command::AddFixture {
+            study,
+            name: "Fixed 2".into(),
+            target: Target::BeamPoints {
+                frame,
+                points: vec![simplesim_core::BeamPointId(1)],
+            },
+            kind: FixtureKind::Fixed,
+        },
+    );
+    (with_joints(doc), frame)
+}
+
+/// The joint along a bar acts at its nodes: the graph goes in vertical steps, the same whether
+/// the second half is drawn forwards or backwards.
+#[test]
+fn a_bar_joined_along_a_sheet_reads_the_same_drawn_either_way() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    let graph = |backwards| {
+        let (doc, frame) = stiffened(backwards);
+        let results = solve(&doc);
+        let thin = results.thin.clone().unwrap();
+        let frame = thin.frame(frame).unwrap();
+        let run = simplesim_core::beam_runs::run_of(frame, BeamId(1), true).unwrap();
+        assert_eq!(run.pieces.len(), 2);
+        assert_eq!(run.pieces[1].reversed, backwards);
+        simplesim_core::beam_runs::samples(frame, &run)
+    };
+    let (forwards, backwards) = (graph(false), graph(true));
+    let largest = |q: usize| {
+        (forwards.iter())
+            .map(|s| s.forces.list()[q].abs())
+            .fold(0.0, f64::max)
+    };
+    let steps = |g: &[simplesim_core::beam_runs::Sample]| {
+        g.windows(2)
+            .filter(|w| {
+                w[1].s == w[0].s && (w[1].forces.pull - w[0].forces.pull).abs() > 1e-3 * largest(0)
+            })
+            .count()
+    };
+    assert!(steps(&forwards) > 4, "{}", steps(&forwards));
+    assert_eq!(steps(&backwards), steps(&forwards));
+    assert_eq!(forwards.len(), backwards.len());
+    let force = largest(0).max(largest(1)).max(largest(2));
+    let moment = largest(3).max(largest(4)).max(largest(5));
+    for (a, b) in forwards.iter().zip(&backwards) {
+        assert!((a.s - b.s).abs() < 1e-6, "{} {}", a.s, b.s);
+        for (q, (x, y)) in a.forces.list().iter().zip(b.forces.list()).enumerate() {
+            let size = if q < 3 { force } else { moment };
+            assert!(
+                (x - y).abs() < 1e-6 * size,
+                "at {}: {q}: {x} against {y}",
+                a.s
+            );
+        }
+    }
+}
+
+/// A point kept at a step keeps its side of it, and the table reads what the probe read; the
+/// highest stress is drawn on the side that has it.
+#[test]
+fn a_kept_point_at_a_step_keeps_its_side() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    let (doc, frame) = stiffened(false);
+    let results = solve(&doc);
+    let highest = results.highest_von_mises();
+    let (mut panel, view) = shown(&doc, results, false);
+    let drawn = panel.thin_drawn().unwrap();
+    assert!(drawn.data.values.iter().any(|v| *v == highest) || drawn.data.max >= highest);
+    let nodes: Vec<usize> = (0..drawn.on.len())
+        .filter(|&i| matches!(drawn.on[i], DrawnOn::Beam(f, ..) if f == frame))
+        .collect();
+    let mut at_steps = 0;
+    for node in nodes {
+        let before = (drawn.on.iter().zip(&drawn.view.mesh.nodes).take(node)).any(|(on, p)| {
+            *on == drawn.on[node]
+                && (0..3).all(|k| (p[k] - drawn.view.mesh.nodes[node][k]).abs() < 1e-9)
         });
-        if pass == 1 {
-            for clipped in &output.shapes {
-                if let egui::epaint::Shape::Text(t) = &clipped.shape {
-                    out.push_str(t.galley.text());
-                    out.push('\n');
-                }
+        at_steps += usize::from(before);
+        let (probe, at, row) = click_and_keep(&mut panel, &view, node);
+        let reading = row.reading.unwrap();
+        assert_eq!(panel.value_text(reading.value.unwrap()), probe, "{at:?}");
+        same(row.point, at);
+    }
+    assert!(at_steps > 0);
+}
+
+/// Adaptive meshing and draft shells together are said at once in the Mesh editor, in either
+/// order, and OK changes nothing.
+#[test]
+fn the_mesh_editor_refuses_draft_shells_with_adaptive_meshing() {
+    if !simplesim_mesh::is_available() {
+        eprintln!("skipped: no Gmsh");
+        return;
+    }
+    use crate::editors::mesh::MeshEditor;
+    let doc = strip([0.0, 0.0, -10.0]);
+    let project = doc.project();
+    let study = doc.active_study().unwrap();
+    let refusal = Err(simplesim_core::adaptive::NO_DRAFT_SHELLS.to_owned());
+    // Draft chosen while adaptive meshing is on.
+    let mut editor = MeshEditor::new(project, study);
+    let mut element = editor.element;
+    editor.adaptive.set_on(true, &mut element);
+    editor.element = element;
+    assert!(editor.command(project, study).is_ok());
+    editor.draft_shells = true;
+    assert_eq!(editor.command(project, study).map(|_| ()), refusal);
+    // Adaptive meshing switched on while draft is on.
+    let mut editor = MeshEditor::new(project, study);
+    editor.draft_shells = true;
+    assert!(editor.command(project, study).is_ok());
+    let mut element = editor.element;
+    editor.adaptive.set_on(true, &mut element);
+    editor.element = element;
+    assert_eq!(editor.command(project, study).map(|_| ()), refusal);
+    // The sentence is on screen, not only the greyed OK.
+    let mut app = crate::app::SimpleSimApp::with_settings(Default::default());
+    app.doc = doc;
+    app.start.open = false;
+    app.setup.editor = Some(crate::editors::Editor::Mesh(MeshEditor::new(
+        app.doc.project(),
+        app.doc.active_study().unwrap(),
+    )));
+    let Some(crate::editors::Editor::Mesh(open)) = app.setup.editor.as_mut() else {
+        panic!("no Mesh editor");
+    };
+    *open = editor;
+    let ctx = egui::Context::default();
+    let mut text = String::new();
+    for _ in 0..3 {
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            eframe::App::ui(&mut app, ui, &mut eframe::Frame::_new_kittest());
+        });
+        text.clear();
+        for clipped in &output.shapes {
+            if let egui::epaint::Shape::Text(t) = &clipped.shape {
+                text.push_str(t.galley.text());
+                text.push('\n');
             }
         }
         output.textures_delta.clear();
     }
-    out
+    assert!(
+        text.contains(simplesim_core::adaptive::NO_DRAFT_SHELLS),
+        "{text}"
+    );
 }
 
-/// The line about the units of the warnings shows once after the display units changed, and
-/// not before: for a study with a sheet and a solid too, which has the lines of an assembly.
+/// The window of the graphs, opened while the work tree is there, is not under it: it opens
+/// beside the tree or, in a small window, above it.
+#[test]
+fn the_graphs_window_does_not_open_under_the_work_tree() {
+    let (doc, _) = cantilever();
+    let study = doc.active_study().unwrap().id;
+    let results = Arc::new(solve(&doc));
+    for size in [egui::vec2(1280.0, 800.0), egui::vec2(1024.0, 640.0)] {
+        let mut app = crate::app::SimpleSimApp::with_settings(Default::default());
+        app.settings.mode = crate::settings::UiMode::Advanced;
+        app.start.open = false;
+        app.doc = cantilever().0;
+        app.store
+            .insert(study, Arc::clone(&results), Duration::from_secs(1));
+        let ctx = egui::Context::default();
+        let frame = |app: &mut crate::app::SimpleSimApp| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest());
+            });
+            output.textures_delta.clear();
+        };
+        frame(&mut app);
+        frame(&mut app);
+        app.beam_graphs.open = true;
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        let tree = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("work_tree_overlay"));
+        let rect = |id| ctx.memory(|m| m.area_rect(id)).unwrap();
+        let area = rect(tree.id);
+        // A window's id is made of its title as egui holds it.
+        let title = Some(std::borrow::Cow::Borrowed(crate::beam_graphs::TITLE));
+        let window = rect(egui::Id::unique(title));
+        let both = area.intersect(window);
+        if both.is_positive() {
+            assert_ne!(ctx.layer_id_at(both.center()), Some(tree), "{size:?}");
+        }
+    }
+}
+
 #[test]
 fn the_units_line_shows_once_when_the_units_changed_after_the_run() {
     if !simplesim_mesh::is_available() {

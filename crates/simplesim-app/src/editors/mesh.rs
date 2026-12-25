@@ -512,7 +512,7 @@ impl MeshEditor {
             .mesh_cell(study.mesh_cell)
             .map(|c| c.settings.clone())
             .unwrap_or_default();
-        let settings = MeshSettings {
+        let mut settings = MeshSettings {
             element: self.element,
             draft_shells: self.draft_shells,
             size: self.overall(project.display_units)?,
@@ -520,6 +520,14 @@ impl MeshEditor {
             adaptive: self.adaptive.settings()?,
             ..current
         };
+        // Refused by the command; said here, so that it shows as soon as both are chosen.
+        if settings.adaptive.is_some() && settings.draft_shells {
+            if crate::thin_scene::has_shell(project, study) {
+                return Err(simplesim_core::adaptive::NO_DRAFT_SHELLS.into());
+            }
+            // Without a shell there is no choice on screen, and nothing that it would change.
+            settings.draft_shells = false;
+        }
         if let Some(problem) = simplesim_core::mesh_control_problems(&settings, "Mesh").first() {
             return Err(problem.clone());
         }

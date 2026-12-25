@@ -333,6 +333,13 @@ fn a_whole_tour_in_full_window_frames_changes_nothing() {
         let mut app = example_app();
         app.request_start_action(crate::start::StartAction::OpenExample(id.into()));
         full_frame(&ctx, &mut app, vec![]);
+        // The parts are read in the background, and the view turns to them when they are
+        // there: "before" is after that, however long the reading takes.
+        while app.parts.is_loading() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            full_frame(&ctx, &mut app, vec![]);
+        }
+        full_frame(&ctx, &mut app, vec![]);
         full_frame(&ctx, &mut app, vec![]);
         let before = fingerprint(&app);
         let count = find(id).unwrap().steps.len();

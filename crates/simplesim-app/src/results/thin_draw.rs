@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use simplesim_core::beam_runs::forces_between;
+use simplesim_core::report::ComponentQuantity;
 use simplesim_core::run::{FeMesh, Point, RunResults, von_mises};
 use simplesim_core::stress::{FosCriterion, Strengths, principal_stresses};
 use simplesim_core::thin_results::{
@@ -517,6 +518,10 @@ fn frame(
         for pair in beam.stations.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             places.push(a);
+            // Two stations at one place are the two sides of a step: nothing between them.
+            if b.at <= a.at {
+                continue;
+            }
             let mid = (a.at + b.at) / 2.0;
             places.push(BeamStation {
                 at: mid,
@@ -530,18 +535,25 @@ fn frame(
         let peak = &beam.highest_stress;
         // The station and the outline point of the beam's highest stress: that corner shows
         // exactly that value.
-        let peak_station = (places.iter().enumerate())
-            .min_by(|a, b| {
-                (a.1.at - peak.at)
-                    .abs()
-                    .total_cmp(&(b.1.at - peak.at).abs())
-            })
-            .map(|(i, _)| i);
         let peak_point = (section.loops.iter().flatten().enumerate())
             .min_by(|a, b| {
                 let d = |p: [f64; 2]| (p[0] - peak.section[0]).hypot(p[1] - peak.section[1]);
                 d(a.1.at).total_cmp(&d(b.1.at))
             })
+            .map(|(i, _)| i);
+        // Where a joint acts there are two stations at one place: the peak belongs to the
+        // side whose forces give the higher stress there.
+        let nearest = (places.iter())
+            .map(|s| (s.at - peak.at).abs())
+            .fold(f64::INFINITY, f64::min);
+        let there = |s: &BeamStation| {
+            peak_point
+                .and_then(|k| section.loops.iter().flatten().nth(k))
+                .map_or(0.0, |p| p.von_mises(&s.forces))
+        };
+        let peak_station = (places.iter().enumerate())
+            .filter(|(_, s)| (s.at - peak.at).abs() <= nearest + 1e-9 * beam.length)
+            .max_by(|a, b| there(a.1).total_cmp(&there(b.1)))
             .map(|(i, _)| i);
         let base = first + build.corners.len();
         for (i, station) in places.iter().enumerate() {
@@ -627,6 +639,28 @@ pub(super) fn drop_noise(values: &mut [f64]) {
     let largest = (values.iter().filter(|v| v.is_finite())).fold(0.0_f64, |m, v| m.max(v.abs()));
     for v in values.iter_mut() {
         if v.abs() <= NOISE * largest {
+            *v = 0.0;
+        }
+    }
+}
+
+/// The same for a stress of a beam, against the highest stress of the beams. It is coarser:
+/// a beam's stress is its forces times what the calculation of the cross-section gives at a
+/// point, and where the exact stress is nothing (the corner of a rectangle under shear, the
+/// end of a beam without moment) a few millionths of a millionth more than rounding are left.
+/// Showing 0 changes a value by at most a millionth of the highest, far below the last digit
+/// shown of the highest and below what beam theory itself is exact to. Sheets and solids keep
+/// the finer limit.
+pub const BEAM_NOISE: f64 = 1e-6;
+
+pub(super) fn drop_beam_noise(values: &mut [f64], beams: &[usize]) {
+    let largest = (beams.iter().filter_map(|i| values.get(*i)))
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    for i in beams {
+        if let Some(v) = values.get_mut(*i)
+            && v.abs() <= BEAM_NOISE * largest
+        {
             *v = 0.0;
         }
     }
@@ -782,6 +816,15 @@ pub fn draw(
     values.extend(corner);
     if !element_plot && plot != Plot::FactorOfSafety {
         drop_noise(&mut values);
+        let displacement_component = plot == Plot::Component
+            && component.is_some_and(|c| c.rc.quantity == ComponentQuantity::Displacement);
+        if has_sides(plot) && !plot.is_strain() && !displacement_component {
+            let beams: Vec<usize> = (build.corners.iter().enumerate())
+                .filter(|(_, c)| matches!(c.on, DrawnOn::Beam(..)))
+                .map(|(i, _)| first + i)
+                .collect();
+            drop_beam_noise(&mut values, &beams);
+        }
     }
 
     // For a plot per element: the tetrahedra drawn, then one value per drawn triangle.

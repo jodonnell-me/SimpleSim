@@ -158,7 +158,7 @@ pub(crate) fn frame_of<'a>(project: &'a Project, args: &Value) -> Result<&'a Bea
     };
     project
         .frame(id)
-        .ok_or_else(|| "That frame does not exist.".to_string())
+        .ok_or_else(|| "Those beams do not exist.".to_string())
 }
 
 fn section_of(project: &Project, v: &Value) -> Result<CrossSectionId, String> {

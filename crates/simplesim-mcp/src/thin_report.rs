@@ -34,7 +34,8 @@ pub const BEAM_SIGNS: &str = "Beam forces are what the part of the beam beyond a
     together. Shear y and shear z are the forces along y and z. Torque, bending y and bending z are \
     moments about x, y and z by the right-hand rule. A bending y above zero pulls the side of the \
     section at z above zero and presses the other side. A bending z above zero presses the side \
-    at y above zero and pulls the other side.";
+    at y above zero and pulls the other side. Two places at the same distance along a beam are the \
+    two sides of a step, where something acts on it: first before it, then after it.";
 
 /// Numbers of a section's sizes (mm) as shown values; the type stays text.
 fn shown_sizes(project: &Project, sizes: Value) -> Value {
@@ -457,10 +458,10 @@ fn beam_of(
     beam: BeamId,
 ) -> Result<(&FrameResult, &BeamResult), String> {
     let f = (results.thin.as_ref().and_then(|t| t.frame(frame)))
-        .ok_or("That frame is not in this study's results.")?;
+        .ok_or("Those beams are not in this study's results.")?;
     let b = f
         .beam(beam)
-        .ok_or_else(|| format!("That frame has no beam {}.", beam.0))?;
+        .ok_or_else(|| format!("There is no beam {} in those beams.", beam.0))?;
     Ok((f, b))
 }
 
@@ -520,9 +521,10 @@ pub(crate) fn beam_results(state: &dyn Reader, args: &Value) -> ToolResult {
     data["axes"] = json!({"x": b.axes[0], "y": b.axes[1], "z": b.axes[2]});
     data["signs"] = json!(BEAM_SIGNS);
     let mut message = format!(
-        "Beam {beam} of frame '{}': {} places along it.",
+        "Beam {beam} of '{}': {} places along it.",
         frame.name,
-        b.stations.len()
+        // Two stations at one place (a step) are one place.
+        1 + b.stations.windows(2).filter(|w| w[1].at > w[0].at).count()
     );
     for w in (results.thin.iter()).flat_map(|t| t.simple_mode_warnings()) {
         let _ = write!(message, " WARNING: {w}");

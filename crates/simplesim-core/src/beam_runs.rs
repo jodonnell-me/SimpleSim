@@ -264,6 +264,12 @@ pub fn samples(frame: &FrameResult, run: &Run) -> Vec<Sample> {
         if let Some(last) = beam.stations.last() {
             add(last.at, last.forces);
         }
+        // Two places at the same distance are the two sides of a step: they must stay in the
+        // order of the run, so a beam that runs backwards is turned round first (the sort
+        // keeps the order of equals).
+        if piece.reversed {
+            own.reverse();
+        }
         own.sort_by(|a, b| a.s.total_cmp(&b.s));
         out.extend(own);
     }
@@ -476,6 +482,82 @@ mod tests {
             assert_eq!(s.forces.pull, 0.0);
             assert_eq!(s.forces.shear_y, 0.01);
             assert_eq!(s.forces.moment_z, 0.0);
+        }
+    }
+
+    /// A joint along a beam gives two stations at one place: the forces before it, then after
+    /// it. Drawn either way, the graph goes from the one side to the other in the same order,
+    /// and the signs are those of the run.
+    #[test]
+    fn a_step_inside_a_beam_reads_the_same_whichever_way_it_is_drawn() {
+        let station = |at, forces| BeamStation {
+            at,
+            node: Some(0),
+            forces,
+            von_mises: 0.0,
+        };
+        // A pull that falls from 9 to 3 at 4 mm from the start of the run.
+        let with = |id, start, axes, stations| {
+            let mut b = beam(id, start, axes, [forces(0.0, 0.0, 0.0); 2]);
+            b.stations = stations;
+            b
+        };
+        let pull = |v| forces(v, 0.0, 0.0);
+        let forwards = with(
+            1,
+            [0.0; 3],
+            ALONG,
+            vec![
+                station(0.0, pull(9.0)),
+                station(4.0, pull(9.0)),
+                station(4.0, pull(3.0)),
+                station(10.0, pull(3.0)),
+            ],
+        );
+        // The same beam from its far end: 6 mm from there, and the pull is still a pull.
+        let backwards = with(
+            2,
+            [10.0, 0.0, 0.0],
+            BACK,
+            vec![
+                station(0.0, pull(3.0)),
+                station(6.0, pull(3.0)),
+                station(6.0, pull(9.0)),
+                station(10.0, pull(9.0)),
+            ],
+        );
+        let graph = |frame: &FrameResult, run: &Run| -> Vec<(f64, f64)> {
+            samples(frame, run)
+                .iter()
+                .map(|s| (s.s, s.forces.pull))
+                .collect()
+        };
+        let frame = FrameResult {
+            frame: FrameId(1),
+            beams: vec![forwards, backwards],
+            sections: Vec::new(),
+        };
+        let run = run_of(&frame, BeamId(1), false).unwrap();
+        let a = graph(&frame, &run);
+        // The run of the backwards beam, told in the axes and from the start of the other.
+        let mut turned = run.clone();
+        turned.pieces = vec![Piece {
+            beam: BeamId(2),
+            reversed: true,
+            offset: 0.0,
+            length: 10.0,
+        }];
+        let b = graph(&frame, &turned);
+        let at_step = |g: &[(f64, f64)]| -> Vec<f64> {
+            g.iter().filter(|(s, _)| *s == 4.0).map(|x| x.1).collect()
+        };
+        assert_eq!(at_step(&a), [9.0, 3.0], "{a:?}");
+        assert_eq!(at_step(&b), [9.0, 3.0], "{b:?}");
+        for (s, v) in a.iter().chain(&b) {
+            assert!(
+                *s == 4.0 || *v == if *s < 4.0 { 9.0 } else { 3.0 },
+                "{s} {v}"
+            );
         }
     }
 

@@ -135,7 +135,7 @@ fn frame_from_file(project: &Project, args: &Value) -> Result<FrameId, String> {
             );
         }
     };
-    let frame = project.frame(id).ok_or("That frame does not exist.")?;
+    let frame = project.frame(id).ok_or("Those beams do not exist.")?;
     if frame.source.is_none() {
         return Err(format!(
             "Frame '{}' was drawn, not read from a CAD file, so it has no file to replace.",

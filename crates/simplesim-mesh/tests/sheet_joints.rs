@@ -814,7 +814,7 @@ fn the_order_of_beams_on_a_line() {
         let own = w.s.project().frame(frame).unwrap().clone();
         let mut listed = own.clone();
         listed.beams.sort_by_key(|x| x.id);
-        listed.beams = order.map(|k| listed.beams[k].clone()).to_vec();
+        listed.beams = order.map(|k| listed.beams[k]).to_vec();
         let mut project = w.s.project().clone();
         *project.frames.iter_mut().find(|f| f.id == frame).unwrap() = listed;
         let found = simplesim_mesh::find_joints(&project, study)

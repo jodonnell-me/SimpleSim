@@ -221,6 +221,19 @@ fn box_of_line(line: &[Point]) -> (Point, Point) {
     (lo, hi)
 }
 
+/// The nearest place on many edges.
+#[derive(Debug, PartialEq)]
+struct Near<'l> {
+    /// How far it is (mm).
+    far: f64,
+    /// Where along the edge, 0 to 1.
+    along: f64,
+    place: Point,
+    edge: (usize, usize),
+    /// At the nodes of the edge.
+    normals: &'l [Point],
+}
+
 /// Many edges, to look for the nearest one.
 struct Lines<'l> {
     list: &'l [Line],
@@ -234,20 +247,21 @@ impl<'l> Lines<'l> {
         Self { list, grid }
     }
 
-    /// The nearest one to `x`, if not farther away than `reach`; the first of several that are as near. How far
-    /// it is, where along it, that place, which edge, and the normals at its nodes.
-    fn nearest(
-        &self,
-        x: Point,
-        reach: f64,
-    ) -> Option<(f64, f64, Point, (usize, usize), &'l [Point])> {
+    /// The nearest one to `x`, if not farther away than `reach`; the first of several that are as near.
+    fn nearest(&self, x: Point, reach: f64) -> Option<Near<'l>> {
         let near = (self.grid).near((x.map(|v| v - reach), x.map(|v| v + reach)));
         let all = near.into_iter().map(|i| {
-            let (id, line, normals) = &self.list[i];
-            let (s, place) = nearest(line, x);
-            (norm(sub(place, x)), s, place, *id, normals.as_slice())
+            let (edge, line, normals) = &self.list[i];
+            let (along, place) = nearest(line, x);
+            Near {
+                far: norm(sub(place, x)),
+                along,
+                place,
+                edge: *edge,
+                normals,
+            }
         });
-        (all.min_by(|a, b| a.0.total_cmp(&b.0))).filter(|x| x.0 <= reach)
+        (all.min_by(|a, b| a.far.total_cmp(&b.far))).filter(|x| x.far <= reach)
     }
 }
 
@@ -281,10 +295,10 @@ fn guests(
                 let (x, y) = (nodes[a], nodes[b]);
                 let middle = std::array::from_fn(|c| 0.5 * (x[c] + y[c]));
                 let length = norm(sub(x, y));
-                let Some((far, _, _, (other, edge), _)) = find(middle, meet.far + 0.05 * length)
-                else {
+                let Some(near) = find(middle, meet.far + 0.05 * length) else {
                     continue;
                 };
+                let (far, (other, edge)) = (near.far, near.edge);
                 let beside = Beside::new(shells, nodes, other, edge);
                 let own = shells.normals[e][0];
                 if flat(e) && flat(other) && norm(cross(own, beside.normal)) < SAME {
@@ -297,8 +311,13 @@ fn guests(
                 let ids = shells.nodes_of(e);
                 let at = of_edge(k, ids.len()).filter_map(|i| {
                     // That place is not farther from here than the one found from the middle, but for a bent edge.
-                    let (_, s, place, _, normals) = find(nodes[ids[i]], far + 2.0 * length)?;
-                    let (h, _) = line_shape(s, normals.len());
+                    let Near {
+                        along,
+                        place,
+                        normals,
+                        ..
+                    } = find(nodes[ids[i]], far + 2.0 * length)?;
+                    let (h, _) = line_shape(along, normals.len());
                     let sum = (h.iter().zip(normals))
                         .fold([0.0; 3], |sum, (h, n)| add_scaled(sum, *h, *n));
                     Some((ids[i], place, unit(sum)?))
@@ -755,7 +774,9 @@ mod tests {
             let want = all
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .filter(|x| x.0 <= reach);
-            let got = lines.nearest(x, reach).map(|g| (g.0, g.1, g.2, g.3));
+            let got = lines
+                .nearest(x, reach)
+                .map(|g| (g.far, g.along, g.place, g.edge));
             assert_eq!(got, want);
             found += usize::from(got.is_some());
         }

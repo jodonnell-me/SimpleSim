@@ -29,7 +29,8 @@
 //! # Which area
 //! That of the real side that is pushed, with the thickness of the sheet (owner decision 2026-12-24), for a
 //! pressure and in part for a force per area with a direction: see [`super::sides`]. A force in N stays what was
-//! typed. [`Thin::pushed_sides`] tells the user when the area differs from the drawn one by more than 1 %.
+//! typed. [`Thin::pushed_sides`] tells the user when the area differs from the drawn one by more than 1 %. An
+//! element that other sheets cover as a whole has no push at all, one that they cover in part has all of it.
 //!
 //! # A support on the same face
 //! It takes the push there directly, and nothing of it goes into the sheet, as on a solid: fixtures that
@@ -43,7 +44,8 @@
 
 use super::Thin;
 use super::sides::{Areas, Traction, on_real_side};
-use crate::surface::{add_scaled, dot, norm, unit};
+use crate::coupling::cross;
+use crate::surface::{add_scaled, dot, norm, sub, unit};
 use simplesim_core::run::Point;
 use std::collections::BTreeMap;
 
@@ -59,6 +61,10 @@ pub(super) struct Push {
     pub areas: Areas,
     /// That force has a direction of its own.
     pub directed: bool,
+    /// ∫ v dA of its size v along the normal, on the drawn surface.
+    pub drawn: f64,
+    /// How much of that does not count, as other sheets stand there.
+    pub below: f64,
 }
 
 /// What a support on a face does with a push on the same face.
@@ -75,7 +81,14 @@ pub(super) enum Takes {
 impl Thin<'_> {
     /// The push on element `e` of a load with this force per area. `real`: it acts on the real side, not on the
     /// drawn surface, and whether it has a direction of its own.
-    pub(super) fn push(&self, e: usize, areas: Areas, real: Option<bool>, force: Traction) -> Push {
+    /// `areas` and `below`: see [`Thin::real_side_load`].
+    pub(super) fn push(
+        &self,
+        e: usize,
+        (areas, below): (Areas, f64),
+        real: Option<bool>,
+        force: Traction,
+    ) -> Push {
         let shells = &self.mesh.shells;
         let along = |x: Point, n: Point| force(x, n).map(|t| dot(t, n));
         let centre = self.middle_of_corners(e);
@@ -102,11 +115,20 @@ impl Thin<'_> {
                 [0.0, -value]
             };
         }
+        let [a, b, c] = shells.tris[e].map(|n| self.mesh.nodes[n]);
+        let area = 0.5 * norm(cross(sub(b, a), sub(c, a)));
+        let mean = at[..3].as_flattened().iter().map(|v| v.abs()).sum::<f64>() / 3.0;
+        for side in (0..2).filter(|side| real.is_some() && self.is_closed(e, *side)) {
+            // Nothing pushes there.
+            at.iter_mut().for_each(|v| v[side] = 0.0);
+        }
         Push {
             element: e,
             at,
             areas,
             directed: real == Some(true),
+            drawn: mean * area,
+            below,
         }
     }
 

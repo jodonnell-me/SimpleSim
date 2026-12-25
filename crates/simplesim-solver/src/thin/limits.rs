@@ -122,7 +122,7 @@ pub(crate) struct Limits {
     pub notes: Vec<String>,
     /// Where a pressure pushes on a side with another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
-    /// Where a pressure also counts below the edge of a sheet that stands on the face.
+    /// Where a pressure does not count below the edges of sheets that stand on the face.
     pub covered: Vec<CoveredLoad>,
     /// See [`simplesim_core::thin_results::ThinResults::coarse_edges`].
     pub coarse_edges: bool,

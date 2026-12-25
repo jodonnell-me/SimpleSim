@@ -21,6 +21,7 @@
 //! for one load. As it goes by the moment that is really there, sheets that only carry in their plane, as ribs along
 //! their length, count nothing however narrow they are, and wide ones little.
 
+use super::joints::in_block;
 use super::limits::in_fives;
 use super::report::{Sheets, end_forces};
 use super::{Groups, SheetTie, Thin};
@@ -194,12 +195,23 @@ impl Thin<'_> {
             taken
         };
         // The joint of a thick sheet on a thin one holds that over the whole block already.
-        let over = if tie.wide.contains(&own.element) {
+        let over = if tie.wide.contains(&own.element) && !tie.corner {
             0.0
         } else {
             let short = here().map(|o| o.short).fold(f64::INFINITY, f64::min);
             let short = if tie.corner && !both { short } else { 0.0 };
             0.5 * own.thickness - short - give
+        };
+        // At a corner the thinner one is held where it comes out of the block (`joints::in_block`).
+        let held = if tie.corner {
+            in_block(own.thickness, near.thickness)
+        } else {
+            0.0
+        };
+        let (ends, over) = if own.thickness < near.thickness {
+            (ends - held * own.work(), over)
+        } else {
+            (ends, over - held)
         };
         ends + over * own.length * near.soft * squares
     }

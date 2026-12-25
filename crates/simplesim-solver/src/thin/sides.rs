@@ -36,8 +36,17 @@
 //! The meshes do not share nodes there. Where edges of sheets are joined to edges of others ([`Meet`]), each
 //! side looks for the other one at its own nodes: the nearest place on the other's edge, with the normal and the side
 //! there, gives the plane nᵢ·(p − x) = δᵢ + nᵢ·(xᵢ − x). The rest is as at a fold. Both find the same line but for
-//! what the meshes differ, so little is left over of an even pressure. An edge that stands on a face covers a
-//! strip of it, which is not taken off; [`Thin::covered`] tells the user.
+//! what the meshes differ, so little is left over of an even pressure.
+//!
+//! An edge that stands on the face of another part ([`Stand`]) ends at the side of that face in the same way. And it covers
+//! a band of the face, where nothing can push. No edge of the mesh is there, so [`super::cover`] cuts the band
+//! out of the elements, and [`Thin::covered`] tells the user how much that is. So a lid that is joined to its wall has the
+//! same load as one that is made of one piece with it, also when it goes on beyond the wall.
+//!
+//! # Where the strips are too wide
+//! A strip that is taken off can be wider than what is there: a lid that ends less than half the thickness of its
+//! wall beyond the middle of that, or a narrow sheet between two thick ones. As a whole it would leave less than
+//! nothing. Then the bands are cut out of the elements too, and the strips do not count.
 //!
 //! # A force per area with a direction
 //! It keeps its direction, so it cannot be cut into a part square to the sheet and one along it, with an area for each:
@@ -57,21 +66,23 @@
 //! # What stays as it is drawn
 //! * A flat sheet: a group of connected sheets whose normals are all the same way, with no edge joined at an angle
 //!   to another part. Both sides have the drawn area, and the results are the same to the last bit as without
-//!   this.
+//!   this, but for the elements below a sheet that stands on it.
 //! * Forces in N and torques: the whole is what was typed.
 //!
 //! # Equations
 //! Their sign on the drawn surface says which side is pushed, and their value counts at the place on that side.
 //! Where they have no value there, or the other sign, the value on the drawn surface or zero does.
 
+use super::cover::{Cover, rule_on};
 use super::shells::{NEARLY_FLAT, middle_point};
 use super::{Groups, ShellPart, Thin};
 use crate::coupling::cross;
-use crate::element2d::TRI_EDGES;
+use crate::element2d::{TRI_EDGES, shape_2d};
 use crate::shell::{Shell, Side};
 use crate::solve::SolveError;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
 use crate::ties::Grid;
+use simplesim_core::patches::{Patch, Patches};
 use simplesim_core::run::{Point, ShellFaceMesh, ShellMesh};
 use simplesim_core::shell::SurfacePosition;
 use simplesim_core::thin_results::{CoveredLoad, PushedSide};
@@ -82,20 +93,22 @@ pub(super) type Areas = [[f64; 2]; 2];
 
 /// Normals that differ by less are the same way.
 const SAME: f64 = 1e-6;
+/// A sheet whose normal is nearer to that of a face than this cosine (20°) lies on it.
+const LIES: f64 = 0.94;
 /// Below this share of the load of a part a difference is not told.
 const TOLD: f64 = 0.01;
 /// Gauss's rule with three points on 0..1, exact to degree 5 (as in every textbook; the test of the
 /// boxes checks it).
-const ALONG: [(f64, f64); 3] = [
+pub(super) const ALONG: [(f64, f64); 3] = [
     (0.112_701_665_379_258_31, 5.0 / 18.0),
     (0.5, 8.0 / 18.0),
     (0.887_298_334_620_741_7, 5.0 / 18.0),
 ];
 /// The same with two points.
-const ACROSS: [f64; 2] = [0.211_324_865_405_187_1, 0.788_675_134_594_812_9];
+pub(super) const ACROSS: [f64; 2] = [0.211_324_865_405_187_1, 0.788_675_134_594_812_9];
 
 /// An edge of an element on one side of the sheet: the element, the edge of [`TRI_EDGES`], 0 the top, 1 the bottom.
-type SideEdge = (usize, usize, usize);
+pub(super) type SideEdge = (usize, usize, usize);
 
 /// Edges of sheets that a joint holds to edges of others: (element, edge) on both sides, and how far apart they can
 /// be (mm).
@@ -109,6 +122,19 @@ pub(super) struct Stand {
     pub edges: Vec<(usize, usize)>,
     pub on: Vec<usize>,
     pub joint: String,
+}
+
+/// An edge of an element that stands on a face of another part.
+pub(super) struct Standing {
+    /// The element and its edge.
+    pub edge: (usize, usize),
+    /// The element below its middle, and the side of that where it stands.
+    pub on: usize,
+    pub side: usize,
+    /// The place in the list of joints.
+    pub joint: usize,
+    /// By place in the element: the normal of the face below, and how far that is along it.
+    planes: Vec<(usize, (Point, f64))>,
 }
 
 /// An edge of an element of another part beside an edge of the mesh, and by node of that edge the nearest place on the
@@ -125,34 +151,36 @@ pub(super) struct Sides {
     /// Where the side of the element does not end where that of its neighbour does: the line where both meet, by the
     /// nodes of the edge (its two ends, then the middle).
     ends: HashMap<SideEdge, Vec<Point>>,
+    /// What the sheets cover of each other, where that is cut out of the elements.
+    cover: Cover,
 }
 
 /// From the drawn surface to a side (0 the top, 1 the bottom), along the normal.
-fn way_to(face: &ShellFaceMesh, side: usize) -> f64 {
+pub(super) fn way_to(face: &ShellFaceMesh, side: usize) -> f64 {
     let side = [SurfacePosition::Top, SurfacePosition::Bottom][side];
     face.position.middle_offset(face.thickness) - side.middle_offset(face.thickness)
 }
 
 /// The nodes of an edge in an element.
-fn of_edge(k: usize, nodes: usize) -> impl Iterator<Item = usize> {
+pub(super) fn of_edge(k: usize, nodes: usize) -> impl Iterator<Item = usize> {
     let [a, b] = TRI_EDGES[k];
     [a, b].into_iter().chain((nodes == 6).then_some(3 + k))
 }
 
 /// An element at an edge, seen along it.
 #[derive(Clone)]
-struct Beside {
-    element: usize,
+pub(super) struct Beside {
+    pub element: usize,
     edge: usize,
     /// Into the element, and its normal; both square to the edge.
-    inwards: Point,
-    normal: Point,
+    pub inwards: Point,
+    pub normal: Point,
     /// Its place in the list of guests, if it is of another part.
     guest: Option<usize>,
 }
 
 impl Beside {
-    fn new(shells: &ShellMesh, nodes: &[Point], element: usize, edge: usize) -> Self {
+    pub fn new(shells: &ShellMesh, nodes: &[Point], element: usize, edge: usize) -> Self {
         let (t, normals) = (shells.tris[element], shells.normals_of(element));
         let [a, b] = TRI_EDGES[edge];
         let along = unit(sub(nodes[t[b]], nodes[t[a]])).unwrap_or_default();
@@ -332,8 +360,64 @@ fn guests(
     out
 }
 
+/// Where the edges of `stands` stand.
+fn standing(shells: &ShellMesh, nodes: &[Point], stands: &[Stand]) -> Vec<Standing> {
+    let mut out = Vec::new();
+    for (joint, s) in stands.iter().enumerate() {
+        let below = s.on.iter().filter_map(|e| {
+            let at: Vec<Point> = shells.nodes_of(*e).iter().map(|n| nodes[*n]).collect();
+            Some((*e, Patch::new(&at)?))
+        });
+        let (elements, list): (Vec<usize>, Vec<Patch>) = below.unzip();
+        let below = Patches::new(list);
+        let thick = |e: usize| shells.face_of(e).map_or(0.0, |f| f.thickness);
+        let highest = s.on.iter().map(|e| thick(*e)).fold(0.0, f64::max);
+        for &(e, k) in &s.edges {
+            let own = Beside::new(shells, nodes, e, k);
+            let ids = shells.nodes_of(e);
+            let [a, b] = TRI_EDGES[k].map(|i| nodes[ids[i]]);
+            // It stands on the drawn surface, on one side or in the middle, or a gap away.
+            let reach = highest + thick(e) + norm(sub(b, a));
+            let foot = |x: Point| {
+                let foot = below.nearest(x, reach)?;
+                let on = elements[foot.patch];
+                let [r, s] = foot.rs;
+                let normals = shells.normals_of(on);
+                let weights = shape_2d(normals.len(), &[1.0 - r - s, r, s]).0;
+                let sum = (weights.iter().zip(&normals))
+                    .fold([0.0; 3], |sum, (h, n)| add_scaled(sum, *h, *n));
+                Some((on, foot.at, unit(sum)?))
+            };
+            let middle = std::array::from_fn(|c| 0.5 * (a[c] + b[c]));
+            let Some((on, _, normal)) = foot(middle) else {
+                continue;
+            };
+            // One that lies on the face does not stand on it.
+            if dot(own.normal, normal).abs() > LIES {
+                continue;
+            }
+            let side = usize::from(dot(own.inwards, normal) < 0.0);
+            let planes = of_edge(k, ids.len()).filter_map(|i| {
+                let x = nodes[ids[i]];
+                let (there, y, m) = foot(x)?;
+                let by = shells.face_of(there).map_or(0.0, |f| way_to(f, side));
+                Some((i, (m, by + dot(m, sub(y, x)))))
+            });
+            let planes = planes.collect();
+            out.push(Standing {
+                edge: (e, k),
+                on,
+                side,
+                joint,
+                planes,
+            });
+        }
+    }
+    out
+}
+
 impl Sides {
-    fn new(shells: &ShellMesh, nodes: &[Point], meets: &[Meet]) -> Self {
+    fn new(shells: &ShellMesh, nodes: &[Point], meets: &[Meet], stands: &[Stand]) -> Self {
         let count = shells.tris.len();
         // For every element the group of connected sheets that it is in.
         let mut joined = Groups::new(nodes.len());
@@ -356,10 +440,15 @@ impl Sides {
         for all in guests.values().flatten() {
             bent.insert(piece[all.beside.element]);
         }
+        let standing = standing(shells, nodes, stands);
+        for s in &standing {
+            bent.insert(piece[s.edge.0]);
+        }
         let flat: Vec<bool> = piece.iter().map(|p| !bent.contains(p)).collect();
         let mut out = Self {
             flat,
             ends: HashMap::new(),
+            cover: Cover::default(),
         };
         if bent.is_empty() {
             return out;
@@ -443,6 +532,26 @@ impl Sides {
                 }
             }
         }
+        for s in &standing {
+            let (e, k) = s.edge;
+            let corners = TRI_EDGES[k].map(|i| shells.tris[e][i]);
+            let [a, b] = [corners[0].min(corners[1]), corners[0].max(corners[1])];
+            // An edge where its own part goes on already ends there.
+            if edges.get(&[a, b]).is_some_and(|all| all.len() > 1) {
+                continue;
+            }
+            for side in 0..2 {
+                let mut apart = false;
+                for &(i, (m, by)) in &s.planes {
+                    let (n, d) = at(e, i, side);
+                    apart |= (d * dot(m, n) - by).abs() > SAME * d.abs().max(by.abs());
+                    planes.push((place(e, i, side), (m, by)));
+                }
+                if apart {
+                    open.push((e, k, side));
+                }
+            }
+        }
         let mut wanted: BTreeMap<usize, Vec<(Point, f64)>> = BTreeMap::new();
         for (e, k, side) in &open {
             for i in of_edge(*k, shells.nodes_of(*e).len()) {
@@ -481,6 +590,10 @@ impl Sides {
                 .collect();
             out.ends.insert((e, k, side), line);
         }
+        out.cover = Cover::new(shells, nodes, &out.ends, &standing);
+        for edge in &out.cover.gone {
+            out.ends.remove(edge);
+        }
         out
     }
 }
@@ -499,8 +612,10 @@ pub(super) type Traction<'t> = &'t dyn Fn(Point, Point) -> Result<Point, SolveEr
 
 impl Thin<'_> {
     fn sides(&self) -> &Sides {
-        self.sides
-            .get_or_init(|| Sides::new(&self.mesh.shells, &self.mesh.nodes, &self.meets))
+        self.sides.get_or_init(|| {
+            let mesh = &self.mesh;
+            Sides::new(&mesh.shells, &mesh.nodes, &self.meets, &self.stands)
+        })
     }
 
     /// Whether the sheet of an element is flat, so that both of its sides have the drawn area.
@@ -519,8 +634,21 @@ impl Thin<'_> {
         )
     }
 
+    /// Whether a sheet covers something of element `e`.
+    pub(super) fn is_covered(&self, e: usize) -> bool {
+        let on = &self.sides().cover.on;
+        (0..2).any(|side| on.contains_key(&(e, side)))
+    }
+
+    /// Whether nothing of this side of element `e` is open, so that nothing can push there.
+    pub(super) fn is_closed(&self, e: usize, side: usize) -> bool {
+        let on = &self.sides().cover.on;
+        on.get(&(e, side)).is_some_and(|open| open.all.is_empty())
+    }
+
     /// Adds a force per area to `f`, on the real side of element `e`. `shell`: the element below its CAD
     /// face, `drawn`: the side of it that this face is. `way`: the direction of the force if it has its own.
+    /// Also returns ∫ v dA of what is below sheets that stand there, which is not in the areas.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn real_side_load(
         &self,
@@ -531,11 +659,36 @@ impl Thin<'_> {
         way: Option<Point>,
         force: Traction,
         f: &mut [f64],
-    ) -> Result<Areas, SolveError> {
+    ) -> Result<(Areas, f64), SolveError> {
         let (own, mut areas) = shell.pushed_load(drawn, rule, way, force, on_real_side)?;
         let shells = &self.mesh.shells;
         let ids = shells.nodes_of(e);
         self.put(f, &ids, &own);
+        let cover = &self.sides().cover;
+        let mut below = 0.0;
+        for side in 0..2 {
+            let Some(open) = cover.on.get(&(e, side)) else {
+                continue;
+            };
+            let sides = [drawn, [Side::Top, Side::Bottom][side]];
+            // All of it off, and what is open on again.
+            let less = |rule: &[([f64; 3], f64)]| rule.iter().map(|(l, w)| (*l, -w)).collect();
+            let at_folds = open.at_folds.as_ref().map(|open| rule_on(open, rule));
+            if let Some(open) = &at_folds {
+                let change = [less(rule), open.clone()].concat();
+                let (own, size) = shell.square_load(sides, &change, way, force, on_real_side)?;
+                self.put(f, &ids, &own);
+                // Round-off is all that is left where nothing is open.
+                areas[side][1] = f64::max(areas[side][1] + size, 0.0);
+            }
+            if !open.below.is_empty() {
+                let before = at_folds.unwrap_or_else(|| rule.to_vec());
+                let change = [less(&before), rule_on(&open.all, rule)].concat();
+                let (own, size) = shell.square_load(sides, &change, way, force, on_real_side)?;
+                self.put(f, &ids, &own);
+                below -= size;
+            }
+        }
         let normals = shells.normals_of(e);
         for k in 0..TRI_EDGES.len() {
             for side in 0..2 {
@@ -549,11 +702,38 @@ impl Thin<'_> {
                 };
                 let (drawn, end) = (on(drawn), on([Side::Top, Side::Bottom][side]));
                 let normals: Vec<Point> = nodes.iter().map(|i| normals[*i]).collect();
-                for (s, w) in ALONG {
-                    let (h, dh) = line_shape(s, nodes.len());
-                    let sum = |h: &[f64], x: &[Point]| {
-                        (h.iter().zip(x)).fold([0.0; 3], |sum, (h, x)| add_scaled(sum, *h, *x))
-                    };
+                let sum = |h: &[f64], x: &[Point]| {
+                    (h.iter().zip(x)).fold([0.0; 3], |sum, (h, x)| add_scaled(sum, *h, *x))
+                };
+                // Where along the edge, the place, and the area there as a vector.
+                let mut points: Vec<(f64, Point, Point)> = Vec::new();
+                if let Some(open) = cover.strips.get(&(e, k, side)) {
+                    for [a, b, c] in open {
+                        let area = cross(sub(*b, *a), sub(*c, *a));
+                        let (s, _) = nearest(&end, middle_of([*a, *b, *c]));
+                        let (h, _) = line_shape(s, nodes.len());
+                        // Along the normal of the sheet, whichever way round the triangle is.
+                        let turned = dot(area, sum(&h, &normals)).signum();
+                        points.extend(rule.iter().map(|(l, w)| {
+                            let x =
+                                std::array::from_fn(|i| l[0] * a[i] + l[1] * b[i] + l[2] * c[i]);
+                            (nearest(&end, x).0, x, area.map(|c| turned * w * c))
+                        }));
+                    }
+                } else {
+                    for (s, w) in ALONG {
+                        let (h, dh) = line_shape(s, nodes.len());
+                        let (a, p) = (sum(&h, &end), sum(&h, line));
+                        let (da, dp) = (sum(&dh, &end), sum(&dh, line));
+                        for t in ACROSS {
+                            let by_s = add_scaled(da, t, sub(dp, da));
+                            let area = cross(sub(p, a), by_s).map(|c| 0.5 * w * c);
+                            points.push((s, add_scaled(a, t, sub(p, a)), area));
+                        }
+                    }
+                }
+                for (s, x, area) in points {
+                    let (h, _) = line_shape(s, nodes.len());
                     let normal = unit(sum(&h, &normals)).unwrap_or_default();
                     let along = |x: Point| force(x, normal).map(|t| dot(t, normal));
                     let finite = |x: Point| along(x).ok().filter(|v| v.is_finite());
@@ -564,90 +744,67 @@ impl Thin<'_> {
                     if value == 0.0 || usize::from(value > 0.0) != side {
                         continue;
                     }
-                    let (a, p) = (sum(&h, &end), sum(&h, line));
-                    let (da, dp) = (sum(&dh, &end), sum(&dh, line));
-                    for t in ACROSS {
-                        let x = add_scaled(a, t, sub(p, a));
-                        let by_s = add_scaled(da, t, sub(dp, da));
-                        let area = cross(sub(p, a), by_s).map(|c| 0.5 * w * c);
-                        let (real, square) = (on_real_side(value, along(x)), dot(area, normal));
-                        let push = match way {
-                            Some(d) => d.map(|c| real * dot(d, normal).signum() * square * c),
-                            None => area.map(|c| real * c),
-                        };
-                        areas[side][1] += value.abs() * square;
-                        // The force acts at x, not at the edge: with the moment of the way there.
-                        let turn = cross(sub(x, a), push);
-                        for (i, (h, at)) in h.iter().zip(&end).enumerate() {
-                            let node = ids[nodes[i]];
-                            self.put_force(f, node, *at, push.map(|c| h * c));
-                            let m = turn.map(|c| h * c);
-                            self.put(f, &[node], &[0.0, 0.0, 0.0, m[0], m[1], m[2]]);
-                        }
+                    let (real, square) = (on_real_side(value, along(x)), dot(area, normal));
+                    let push = match way {
+                        Some(d) => d.map(|c| real * dot(d, normal).signum() * square * c),
+                        None => area.map(|c| real * c),
+                    };
+                    areas[side][1] += value.abs() * square;
+                    // The force acts at x, not at the edge: with the moment of the way there.
+                    let turn = cross(sub(x, sum(&h, &end)), push);
+                    for (i, (h, at)) in h.iter().zip(&end).enumerate() {
+                        let node = ids[nodes[i]];
+                        self.put_force(f, node, *at, push.map(|c| h * c));
+                        let m = turn.map(|c| h * c);
+                        self.put(f, &[node], &[0.0, 0.0, 0.0, m[0], m[1], m[2]]);
                     }
                 }
             }
         }
-        Ok(areas)
+        Ok((areas, below))
     }
 
-    /// Where a sheet stands on a face with a pressure, which counts below its end too although nothing can push there:
-    /// a note where that is more than 1 % of the load of the part.
-    pub(super) fn covered(&self, part: &ShellPart) -> Vec<CoveredLoad> {
-        let (shells, nodes) = (&self.mesh.shells, &self.mesh.nodes);
-        let mut load: BTreeMap<usize, [f64; 2]> = BTreeMap::new();
+    /// How much of the pressure on a part does not count because other sheets stand there: one note for all of them,
+    /// where that is more than 1 % of the pressure times the drawn area.
+    pub(super) fn covered(&self, part: &ShellPart) -> Option<CoveredLoad> {
+        let (mut drawn, mut below) = (0.0, 0.0);
+        let mut joints: BTreeSet<usize> = BTreeSet::new();
         for p in (self.pushes.iter()).filter(|p| part.elements.contains(&p.element)) {
-            let to = load.entry(p.element).or_default();
-            (0..2).for_each(|side| {
-                to[side] += p.at[..3].iter().map(|v| v[side].abs()).sum::<f64>() / 3.0;
-            });
+            drawn += p.drawn;
+            below += p.below;
+            if p.below > 0.0 {
+                let on = |side| self.sides().cover.on.get(&(p.element, side));
+                joints.extend((0..2).filter_map(on).flat_map(|open| &open.below));
+            }
         }
-        let area = |e: usize| {
-            let [a, b, c] = shells.tris[e].map(|n| nodes[n]);
-            0.5 * norm(cross(sub(b, a), sub(c, a)))
+        if below <= TOLD * drawn {
+            return None;
+        }
+        let share = below / drawn;
+        let names: Vec<String> = (joints.iter().filter_map(|j| self.stands.get(*j)))
+            .map(|s| format!("'{}'", s.joint))
+            .collect();
+        let named = match names.len() {
+            1 => format!("joint {}", names[0]),
+            2..=4 => format!("joints {}", names.join(", ")),
+            n => format!(
+                "joints {} and {} more",
+                names[..3.min(n)].join(", "),
+                n.max(3) - 3
+            ),
         };
-        let all: f64 = load.iter().map(|(e, v)| (v[0] + v[1]) * area(*e)).sum();
-        let mut out = Vec::new();
-        for s in &self.stands {
-            let below: Vec<(usize, Point)> = (s.on.iter())
-                .filter(|e| load.contains_key(e))
-                .map(|e| (*e, self.middle_of_corners(*e)))
-                .collect();
-            let mut covered = 0.0;
-            for (e, k) in &s.edges {
-                let [a, b] = TRI_EDGES[*k].map(|i| nodes[shells.tris[*e][i]]);
-                let middle: Point = std::array::from_fn(|c| 0.5 * (a[c] + b[c]));
-                let far = |x: &Point| norm(sub(*x, middle));
-                let near = (below.iter()).min_by(|x, y| far(&x.1).total_cmp(&far(&y.1)));
-                let (Some((on, x)), Some(face)) = (near, shells.face_of(*e)) else {
-                    continue;
-                };
-                // Not beside the loaded face.
-                if far(x) > area(*on).sqrt() * 2.0 + face.thickness {
-                    continue;
-                }
-                let inwards = Beside::new(shells, nodes, *e, *k).inwards;
-                let side = usize::from(dot(inwards, shells.normals[*on][0]) < 0.0);
-                covered += load[on][side] * face.thickness * norm(sub(b, a));
-            }
-            if covered > TOLD * all {
-                let share = covered / all;
-                let text = format!(
-                    "Part '{}': the pressure on it also counts below the edge of the sheet that stands on it \
-                     (joint '{}'). That is about {:.0} % of its load. Split the face there and leave that strip out if it \
-                     matters.",
-                    part.name,
-                    s.joint,
-                    100.0 * share
-                );
-                out.push(CoveredLoad {
-                    part: part.id,
-                    share,
-                    text,
-                });
-            }
-        }
-        out
+        let text = format!(
+            "Part '{}': the pressure does not count below the edges of other sheets that stand on it ({named}), as \
+             nothing can push there. That takes off {:.0} % of the pressure times the whole drawn area that it is \
+             put on.",
+            part.name,
+            100.0 * share
+        );
+        Some(CoveredLoad {
+            part: part.id,
+            share,
+            text,
+        })
     }
 
     /// The middle of the corners of an element on the drawn surface.
@@ -673,33 +830,47 @@ impl Thin<'_> {
         }
         let mut out = Vec::new();
         for directed in [false, true] {
-            let own = || sums.iter().filter(|x| x.0.0 == directed).map(|x| *x.1);
-            let all: f64 = own().map(|s| s[0]).sum();
+            let own = || sums.iter().filter(|x| x.0.0 == directed);
+            let all: f64 = own().map(|(_, s)| s[0]).sum();
             for more in [false, true] {
-                let [drawn, real] = own()
-                    .filter(|[drawn, real]| {
+                let told: Vec<_> = own()
+                    .filter(|(_, [drawn, real])| {
                         (real - drawn).abs() > TOLD * drawn && (real > drawn) == more
                     })
-                    .fold([0.0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+                    .collect();
+                let [drawn, real] =
+                    (told.iter()).fold([0.0; 2], |a, (_, b)| [a[0] + b[0], a[1] + b[1]]);
                 if (real - drawn).abs() <= TOLD * all {
                     continue;
                 }
                 let share = real / drawn - 1.0;
+                let numbers: BTreeSet<u32> = (told.iter())
+                    .map(|((_, face, _), _)| self.mesh.cad_face(faces[*face].face).1.0)
+                    .collect();
+                let one = numbers.len() == 1;
+                let (which, these) = (
+                    named(if one { "face" } else { "faces" }, &numbers),
+                    if one { "this face" } else { "these faces" },
+                );
+                let who = format!("Part '{}' ({which})", part.name);
                 let (side, much) = [("inside", "less"), ("outside", "more")][usize::from(more)];
                 let percent = format!("{:.0} % {much}", 100.0 * share.abs());
-                let text = if directed {
+                let text = if real <= 1e-9 * drawn {
                     format!(
-                        "Part '{}': where a force per area pushes on the sheet, it acts on the {side} of the \
+                        "{who}: other sheets with their thickness cover all of {these} on the side of the pressure, so \
+                         it does not count there."
+                    )
+                } else if directed {
+                    format!(
+                        "{who}: where a force per area pushes on the sheet, it acts on the {side} of the \
                          real sheet, with its thickness. So the load is {percent} than the force per area times the \
-                         drawn area.",
-                        part.name
+                         drawn area of {these}."
                     )
                 } else {
                     format!(
-                        "Part '{}': a pressure acts on the {side} of the real sheet, with its thickness. That \
+                        "{who}: a pressure acts on the {side} of the real sheet, with its thickness. That \
                          has {percent} area than the drawn surface, so the load is {percent} than the pressure \
-                         times the drawn area.",
-                        part.name
+                         times the drawn area of {these}."
                     )
                 };
                 out.push(PushedSide {
@@ -713,9 +884,23 @@ impl Thin<'_> {
     }
 }
 
+/// The middle of three points.
+fn middle_of(x: [Point; 3]) -> Point {
+    std::array::from_fn(|c| x.iter().map(|x| x[c]).sum::<f64>() / 3.0)
+}
+
+/// "faces 1, 2, 3", at most five of them.
+fn named(word: &str, numbers: &BTreeSet<u32>) -> String {
+    let first: Vec<String> = numbers.iter().take(5).map(u32::to_string).collect();
+    match numbers.len() - first.len() {
+        0 => format!("{word} {}", first.join(", ")),
+        more => format!("{word} {} and {more} more", first.join(", ")),
+    }
+}
+
 /// The shape functions of a line with two or three nodes (the ends, then the middle) and their derivatives, at
 /// `s` from 0 to 1.
-fn line_shape(s: f64, nodes: usize) -> (Vec<f64>, Vec<f64>) {
+pub(super) fn line_shape(s: f64, nodes: usize) -> (Vec<f64>, Vec<f64>) {
     if nodes == 2 {
         return (vec![1.0 - s, s], vec![-1.0, 1.0]);
     }

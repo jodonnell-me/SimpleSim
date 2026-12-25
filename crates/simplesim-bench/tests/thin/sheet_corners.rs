@@ -597,3 +597,31 @@ fn table() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Other shapes of two thicknesses, up to 8 on 3, that were not used for any number of the estimate; for
+/// docs/BENCHMARKS.md, section 19.
+#[test]
+#[ignore = "a table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_two_thicknesses() {
+    if !gmsh() {
+        return;
+    }
+    for p in [
+        tee(30.0, 3.0, 8.0, 30.0),
+        tee(30.0, 8.0, 3.0, 30.0),
+        angle(30.0, 3.0, 8.0, 30.0),
+        angle(30.0, 8.0, 3.0, 30.0),
+        channel(30.0, 8.0, 3.0, 60.0),
+        channel(30.0, 3.0, 8.0, 60.0),
+        tube(30.0, 3.0, 8.0, 40.0),
+        tube(30.0, 8.0, 3.0, 40.0),
+        tube(30.0, 3.0, 6.0, 40.0),
+        tube(30.0, 6.0, 3.0, 40.0),
+        tee(30.0, 3.0, 8.0, 30.0).down(),
+        angle(30.0, 3.0, 8.0, 30.0).down(),
+    ] {
+        for row in p.row(20.0, 0.8) {
+            fits(&p.name, &row);
+        }
+    }
+}

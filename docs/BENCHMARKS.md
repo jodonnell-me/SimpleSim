@@ -689,12 +689,51 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    Before, the side with the shorter elements was held. If that was the rim of the lid, it spanned from
    outside to outside (0.143 for a lid of 105). If it was the wall, only the outermost ring of elements of the lid
    could hold it (0.141 with 2.3 mm). Now the edge that is nearer to the other sheet is held, on the whole face. The order of the
-   parts changes nothing, and adaptive meshing from 30 mm stays within 1.1 % of one part.
+   parts changes nothing, also with two thicknesses (next table), and adaptive meshing from 30 mm stays within 1.1 % of one part.
    *Less exact:* draft elements of 12 mm, down to −4.9 % for lids of 102 to 106, as the lid bends sharply at a line that
    is not a side of its elements.
    *The pressure:* up to the outside of the wall the load ends at the inside of the wall (28 353 N). A wider lid is a face that the
    wall stands on, and the pressure counts below the wall and beyond it too (35 299 N for 106; the same as one part
    29 016 N). A note tells the share below the wall. That hardly moves the middle of the lid, but it is in the reactions.
+
+   *Corners of two thicknesses* (`corner_joints::a_corner_of_two_thicknesses`). The same pots with walls and lids of other
+   thicknesses, largest movement (mm) and the difference from one solid (Tet10, `table_unequal_solids`). "One part" has the middles joined;
+   "two parts" is the range over elements of 12 and 12, 6 and 12, 12 and 6 mm.
+
+   | Pot, wall/lid, lid out to | Solid | One part | Two parts before | Two parts |
+   |---|---|---|---|---|
+   | Round 20/10, 100 | 0.0750 | +28 % | +7 or +28 % | +3.8 to +4.8 % |
+   | Round 20/10, 105 | 0.0750 | +28 % | +7 % | +2.9 to +3.8 % |
+   | Round 16/10, 105 | 0.0849 | +21 % | +8 % | +3.5 to +4.3 % |
+   | Round 10/6, 100 | 0.386 | +12 % | +4 or +12 % | +1.7 to +2.2 % |
+   | Round 4/12, 100 | 0.1522 | +12 % | +2 or +12 % | +1.9 to +3.4 % |
+   | Square 20/10, 100 | 0.0998 | +27 % | +7 or +27 % | +4.9 to +6.0 % |
+   | Square 20/4, 100 | 1.198 | +40 % | +5 or +40 % | +4.6 to +5.6 % |
+   | Square 10/4, 100 | 1.552 | +14 % | +3 or +14 % | +1.4 to +1.7 % |
+   | Square 10/4, 105 | 1.552 | +14 % | +2 % | −0.6 to +1.4 % |
+
+   Before, the thin sheet was held over the thickness of the thick one only if the edge of the thick one was taken, which hung on the
+   order of the parts and the size of the elements. Now it always is, by the thickness that the block really keeps stiff. It grows
+   evenly from nothing for the same thickness to all of it for 1.2 times (`a_corner_from_equal_to_unequal`), as two
+   parts of the same thickness stay the same as one part (+13.5 %, with a note). Where the lid goes on beyond the outside of the wall it is a T:
+   lid 112 with 20/10 +8 %, a step of 5 %.
+
+   *Elements of the wall larger than those of its plate* (`corner_joints::a_wall_with_larger_elements_than_its_plate`). The wall on a held plate above,
+   the plate as a sheet (one part 0.502) and as a solid (one solid: 0.411 with Tet10 of
+   7 mm, 0.422 with 5, 0.433 with 3.5; still rising, the errors at half the size give 0.455 at the end; 0.452 is taken), free end in mm:
+
+   | Wall, plate (mm) | Sheet before | Now | Solid before | Now |
+   |---|---|---|---|---|
+   | 20, 20 | 0.477 | 0.477 | 0.464 | 0.464 |
+   | 20, 8 | 0.520 | 0.518 | 0.522 | 0.463 |
+   | 40, 8 | 0.579 | 0.525 | 0.655 | 0.461 |
+   | 8, 8 | 0.502 | 0.502 | 0.474 | 0.474 |
+   | 8, 20 | 0.490 | 0.490 | 0.425 | 0.425 |
+   | 40, 40 | 0.451 | 0.451 | 0.480 | 0.480 |
+
+   The hat for the node halfway in the last elements is for sheets only: on the solid it made 40, 40 far too stiff (0.256).
+   A wall that is drawn from the middle of a solid plate was joined to its top and its bottom. Now it is joined to the side that it comes out
+   of; before, a note said that only half of its length could be connected.
 
    *What sheets and beams cannot show.* Where two plates meet the material gives way a little, and
    where they overlap it is stiffer; neither is in a model of middles. That is the 3 % of the T, whose
@@ -825,13 +864,11 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    elements would be held as a whole and make the base up to 21 % too stiff, so they get the line, with up
    to +11 % (elements of 20 mm) and +8 % (8 mm, 4 on 2) and a note.
 
-   *Where the hats are divided.* An edge whose elements are more than 8 times as long as those of the sheet
-   below gets more hats, 4 elements apart. There the movement steps by 1.6 %: a strip of 120 × 40 × 2 mm on a web
-   of the same thickness, the web with elements of 24 mm, bends by 7.59 µm with elements of 6.5 to 10 mm in the
-   strip, 7.56 with 3.5 (6.9 times as fine), 7.44 with 2.8 (8.6 times) and 7.43 with 1.2 mm; with even meshes it
-   is 7.49 (6 mm) and 7.47 (3 mm). So both forms are within 1.7 % of the settled value, and the divided one is the
-   closer one. The step stays: between the two forms there is none that is half of each, because a joint is so
-   stiff that a hat with a hundredth of its stiffness still holds. An earlier change would only move it.
+   *Where the hats are divided.* An edge whose elements are more than 2 times as long as those of the sheet or solid
+   below gets more hats, 2 elements apart (before: 8 times and 4 elements, with a step of 1.6 % there). A strip of 120 × 40 × 2 mm on a web of
+   the same thickness (`corner_joints::table_divided_hats`) bends by 6.44 µm with 3 mm in both and 6.43 with 6 mm. With a web of 24 mm it
+   is 6.39 with 12.5 and 11.5 mm in the strip, on both sides of the limit, 6.43 with 6.5, 6.41 with 2.8 and 6.42 with 1.2 mm.
+   For joints of two faces, and for the pads below corners, the rules did not change.
 
    *How stiff the joints are:* 1000 times an element of the softer side. 100 and 10 000 times change the
    T by 0.2 and 0.02 %.

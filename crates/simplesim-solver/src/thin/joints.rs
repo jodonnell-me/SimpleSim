@@ -49,8 +49,19 @@
 //!   it on average. They are not the same where a sheet goes on beyond the other one, as a lid that is
 //!   drawn as wide as the outside of its box. The end of the wall is on the middle of the lid, and the rim of the
 //!   lid is half a thickness away from the wall. Held at its rim, the lid would span from outside to outside, and a
-//!   round one of 200 × 10 moved 12 % too much. If both are as near ([`AS_NEAR`]) it makes no difference but
-//!   for the mesh, and the one with the shorter elements is taken.
+//!   round one of 200 × 10 moved 12 % too much. If both are as near ([`AS_NEAR`]) the one with the shorter elements
+//!   is taken. The two give the same but for the mesh, also with two thicknesses (next point).
+//! * **The block at a corner.** Where a thick sheet and a thin one meet in a corner, the material there is a block that
+//!   hardly bends, and the thin sheet bends only from the side of it on. So the thin one is held there and not where the
+//!   middles meet: half the thickness of the thick one from its middle, less what the block gives way
+//!   ([`in_block`], with the number that `super::sheet_corners` has from other solids). The strip in the
+//!   block hangs on it and carries nothing. It is one line, as any other hold, so elements of any size can do it, and it
+//!   does not matter which of the two edges is taken. Sheets of the same thickness are joined at their middles, as in
+//!   one part. Against solids that is −1 to +6 %, and with the middles joined +12 to +40 % (docs/BENCHMARKS.md,
+//!   section 17). So two parts of different thickness are nearer to the solid than one part, which has a note.
+//! * **Where the other side is finer.** The elements of the sheet below, or of the solid, can move away from the edge
+//!   between two hats. So an edge with elements more than [`FINER`] times as long gets more hats, one for that many
+//!   elements of the other side.
 //! * **Edge on a solid.** A solid has no turns. The end of the sheet has a thickness, so c goes over
 //!   the strip as wide as the sheet is thick, u_a(c) = u + θ × ζ n, and besides the mean of ⟦u⟧ its
 //!   first moment ∫ ζ ⟦u⟧ dζ is held: square to the face, which carries the bending moment, and along
@@ -144,7 +155,7 @@ use crate::ties::{Grid, clip};
 use simplesim_core::assembly::{Joint, JointKind};
 use simplesim_core::assembly_results::JointPull;
 use simplesim_core::cross_section::SectionShape;
-use simplesim_core::patches::{Patch, Patches};
+use simplesim_core::patches::{Foot, Patch, Patches};
 use simplesim_core::run::{FeMesh, Point, ShellFaceMesh};
 use simplesim_core::stress::principal_stresses;
 use simplesim_core::units::Quantity;
@@ -163,6 +174,16 @@ const MOSTLY_ON: f64 = 0.9;
 const THICKER: f64 = 1.2;
 /// Two edges are as near to each other's sheet if the difference is less than this share of the thickness.
 const AS_NEAR: f64 = 0.01;
+/// How far from the middle of the thicker of two sheets the thinner one begins to bend at their corner (mm): to the
+/// side of the block, less what the block gives way ([`super::sheet_corners::GIVES`]). Nothing for two sheets of
+/// the same thickness, which are joined at their middles as in one part, and all of it from [`THICKER`] on, evenly
+/// in between so that there is no step.
+pub(super) fn in_block(t: f64, other: f64) -> f64 {
+    let (thin, thick) = (t.min(other), t.max(other));
+    let share = ((thick / thin - 1.0) / (THICKER - 1.0)).clamp(0.0, 1.0);
+    let give = super::sheet_corners::GIVES[0] * 0.5 * (thin + thick);
+    share * (0.5 * thick - give).max(0.0)
+}
 /// Elements up to this many times the thickness of the web can do that. Larger ones would be held as
 /// a whole, and the base would be up to a fifth too stiff.
 const RESOLVES: f64 = 1.5;
@@ -473,11 +494,16 @@ impl Sum {
     }
 }
 
-/// An edge or a beam whose elements are this many times as long as those of the other side gets more hats
+/// A beam or a pad whose elements are this many times as long as those of the other side gets more hats
 /// than its nodes, one for every [`SPAN`] elements. A condition is a full matrix of all nodes below its
 /// hat, so its size must not grow with a finer other side.
 const MANY: f64 = 8.0;
 const SPAN: f64 = 4.0;
+/// The same for the edge of a sheet on another sheet or a solid, whose elements between two hats can move away from
+/// it: with one hat for elements of 40 mm on others of 8 mm a wall on a held plate gave way by 15 % too much on a sheet
+/// and 45 % on a solid. With one for every two elements that is 5 and 2 %; with one for each it is up to 7 %
+/// too stiff.
+const FINER: f64 = 2.0;
 /// The same for faces, where the number of nodes grows with the square.
 const MANY_ON_FACES: f64 = 3.0;
 const SPAN_ON_FACES: f64 = 2.0;
@@ -1652,19 +1678,19 @@ impl Maker<'_> {
                     mean(q) < (1.0 - 1e-9) * mean(p)
                 };
                 let mut tie = if second {
-                    self.edges_on_sheet(q, &on_p, true)?
+                    self.edges_on_sheet(q, &on_p, true, Some(&on_q))?
                 } else {
-                    self.edges_on_sheet(p, &on_q, false)?
+                    self.edges_on_sheet(p, &on_q, false, Some(&on_p))?
                 };
                 tie.corner = true;
                 tie.edges = [near_p, near_q].concat();
                 Ok(tie)
             }
             (Edges(p), Sheets(q)) => {
-                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false)
+                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), false, None)
             }
             (Sheets(q), Edges(p)) => {
-                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), true)
+                self.edges_on_sheet(p, &self.thin.sheets_as_ground(q.clone()), true, None)
             }
             (Edges(p), Solid(q)) => self.edges_on_solid(p, q, false),
             (Solid(q), Edges(p)) => self.edges_on_solid(p, q, true),
@@ -1750,7 +1776,7 @@ impl Maker<'_> {
         let sides: f64 = (there.iter())
             .map(|x| side(&ground.patches.list[x.2]))
             .sum();
-        parts(own, sides / there.len().max(1) as f64, MANY, SPAN)
+        parts(own, sides / there.len().max(1) as f64, FINER, FINER)
     }
 
     /// Edges of sheets on the middles of other sheets.
@@ -1759,6 +1785,8 @@ impl Maker<'_> {
         edges: &[(usize, usize)],
         ground: &Ground,
         swapped: bool,
+        // At a corner of two edges: the whole faces of the edges.
+        own_ground: Option<&Ground>,
     ) -> Result<SheetTie, SolveError> {
         let mut shells = ShellCache::default();
         let mut gather = Gather::default();
@@ -1806,9 +1834,36 @@ impl Maker<'_> {
                     let (second, o) =
                         self.thin
                             .motion_on(ground, &mut shells, patch, place, self.tm)?;
-                    let arm = sub(m.at, o.at);
+                    // See "The block at a corner" in the module notes.
+                    let block = own_ground
+                        .and_then(|own| self.beside_block((e, &m), own, (patch, &o), ground));
+                    let (mut first, mut m) = (first, m);
+                    let (mut second, mut o) = (second, o);
+                    if let Some((of_own, foot)) = block {
+                        wide.insert(e);
+                        let on = if of_own {
+                            own_ground.unwrap_or(ground)
+                        } else {
+                            ground
+                        };
+                        used.insert(on.elements[foot.patch]);
+                        let there =
+                            (self.thin).motion_on(on, &mut shells, foot.patch, foot.rs, self.tm)?;
+                        if of_own {
+                            (first, m) = there;
+                        } else {
+                            (second, o) = there;
+                        }
+                    }
+                    // The one that is held at the side of the block, or the end of the sheet that ends here.
+                    let c = if block.is_some_and(|b| !b.0) {
+                        o.at
+                    } else {
+                        m.at
+                    };
+                    let (to_m, to_o) = (sub(c, m.at), sub(c, o.at));
                     let rows: Vec<[Vec<f64>; 2]> = (AXES.iter())
-                        .map(|d| [along(&m, *d, [0.0; 3]), less(along(&o, *d, arm))])
+                        .map(|d| [along(&m, *d, to_m), less(along(&o, *d, to_o))])
                         .chain([[about(&m, tangent), less(about(&o, tangent))]])
                         .collect();
                     let hats = on_line(corners, 3 * e + k, parts, t);
@@ -1835,7 +1890,7 @@ impl Maker<'_> {
                         .sum::<f64>()
                         / 3.0;
                     let across = unit(cross(o.normal, tangent)).unwrap_or_default();
-                    let stands = dot(across, m.normal).abs() > 0.5;
+                    let stands = own_ground.is_none() && dot(across, m.normal).abs() > 0.5;
                     if stands && web > THICKER * base && size > RESOLVES * web {
                         without_width = without_width.max(web);
                     } else if stands && web > THICKER * base {
@@ -1900,6 +1955,42 @@ impl Maker<'_> {
             ));
         }
         Ok(out)
+    }
+
+    /// Where the thinner of two sheets comes out of the block at their corner, if the other one is more than
+    /// [`THICKER`] times as thick: whether that is the sheet of the edge, and the place. `m`: the end of
+    /// element `e`; `o`: the place on the other sheet.
+    fn beside_block(
+        &self,
+        (e, m): (usize, &Motion),
+        own: &Ground,
+        (patch, o): (usize, &Motion),
+        ground: &Ground,
+    ) -> Option<(bool, Foot)> {
+        let (t, _) = self.thin.sheet_of(e);
+        let (other, _) = self.thin.sheet_of(ground.elements[patch]);
+        let of_own = other > t;
+        let deep = in_block(t, other);
+        if deep <= 0.0 {
+            return None;
+        }
+        let (thin, on, thick) = if of_own { (m, own, o) } else { (o, ground, m) };
+        // In the thinner sheet, square to the thicker one.
+        let n = thick.normal;
+        let across = unit(add_scaled(n, -dot(n, thin.normal), thin.normal))?;
+        // Not where they go on into each other.
+        let sine = dot(across, n);
+        if sine.abs() < 0.5 {
+            return None;
+        }
+        // To the side on which the sheet goes on.
+        let at = |by: f64| add_scaled(thick.at, by / sine, across);
+        let foot = |by: f64| on.patches.nearest(at(by), t.max(other));
+        let far = |by: f64| foot(by).map_or(f64::INFINITY, |f| f.distance);
+        let whole = t.max(other);
+        let side = if far(whole) <= far(-whole) { 1.0 } else { -1.0 };
+        let foot = foot(side * deep)?;
+        (foot.distance < 0.2 * whole).then_some((of_own, foot))
     }
 
     fn own_patch(&self, e: usize) -> Result<Patch, SolveError> {

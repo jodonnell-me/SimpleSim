@@ -1445,8 +1445,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Before | 3.4; 2.3 | 3.8; 2.4 | 1.9; 0.6 | 1.3; 1.8 | 0.7; 0.8 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
 
    Before, nothing up to x = 3 was calculated (commit ade813e: the part could move freely), and it was −9.5 % at 3.1.
-   To 0.1 mm the search finds no joint, for solids and sheets alike, and the run says that the part can move freely; to 1.5 mm (2.9
-   mm) it finds none for sheets made of drawn middles (of the inside), whose drawn surface begins there. Below three quarters of the corner a note says that the
+   With the block to x = 0.1 the search finds no joint for any of the sheets, only for the solid; to 1.5 mm it finds none for sheets made of
+   drawn middles, and to 3.1 mm none for the faces on the inside, whose drawn faces begin at 1.5 and at 3. The run then stops
+   and says that the part is not held or joined. Below three quarters of the corner a note says that the
    movement can be up to a quarter too small. About 3 % are left as a step where the block begins right at the inside of the corner
    (solids: +0.7 %): there the solid corner still keeps the foot from bending up to x = 3, and the sheet bends from its middle at 1.5 on.
    Legs of one thickness on a block near 180°, where the pad below the fold becomes nothing: +0.8 to +1.5 % from 165 to 176° (before: a step of 3.6 % between 174 and 174.3°).

@@ -388,12 +388,7 @@ fn beam_forces_say_their_signs_and_match_a_cantilever() {
         "add_load",
         json!({"kind": "force", "points": [2], "force": {"y": 100, "z": -200, "unit": "N"}}),
     );
-    refused(
-        &mut s,
-        "run_study",
-        json!({}),
-        &["material for the frame of beams"],
-    );
+    refused(&mut s, "run_study", json!({}), &["material for the beams"]);
     ok(
         &mut s,
         "set_material",

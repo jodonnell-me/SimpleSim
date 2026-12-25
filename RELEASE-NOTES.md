@@ -413,7 +413,9 @@ The plan after 0.9.6 is below. The order can change after your comments.
   area is left that a finer mesh would improve. Look at the error that it shows.
 - **One shell part with two thicknesses** moves too much where the two meet at a corner: 12 % to 40 %
   in our tests. A note tells you the estimate. One tested shape has no note: a round pot with a
-  4 mm wall and a 12 mm lid (12 % too much). Two parts with a joint are more exact (up to 6 %).
+  4 mm wall and a 12 mm lid (12 % too much). Two parts with a joint are more exact (up to 6 %) if
+  the lid ends at the wall. If a thick lid goes beyond a thin wall, they move 13 % to 15 % too much,
+  and not every such shape has a note.
 - **Large elements at a T joint** of shells (40 mm in our test) make it 10 % to 12 % too stiff. There
   is no note. Use a smaller element size there.
 - **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.

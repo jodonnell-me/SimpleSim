@@ -100,6 +100,8 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
 - One part with two sheet thicknesses at a corner moves 12 % to 40 % too much. A note gives the estimate, within
   6 points of the solids. One tested shape has no note: a round pot with a 4 mm wall and a 12 mm lid (+12 %).
+- Two parts, a thin wall with a thick lid that goes beyond it: 13 % too much (4 and 12 mm, no note) and 15 %
+  (6 and 12 mm, the note says 10 %; no note with draft elements).
 - Large elements (40 mm) on a T joint make it 10 % to 12 % too stiff, without a note.
 - Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. The screens branch has not

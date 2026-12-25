@@ -23,7 +23,7 @@
 //!   within [`GOES_ON`] thicknesses, its material goes on into the next sheet: two sheets of one
 //!   solid with a strip between them that no picked face covers, as below a wall.
 //!   If the other sheet has a free edge there too that runs the same way, the joint is edge on
-//!   edge.
+//!   edge. Of two ways to see one place the one that joins more of its edge counts ([`Search::joins_more`]).
 //!   An edge that goes **through** the other sheet, as the end of a wall does at the plate that the
 //!   wall stands on, touches it over that thickness only ([`CROSSES`]). That is no joint where the two
 //!   sheets are joined along another edge: the end of the wall would be held by whatever holds the
@@ -70,6 +70,9 @@ const PARALLEL: f64 = 0.9;
 /// An edge goes through a sheet, and does not run along it, if the sine of the angle between them is
 /// above this (30°): it is then not longer inside the sheet than twice the thickness.
 const CROSSES: f64 = 0.5;
+/// An edge meets the edge of another sheet if it does so along this share of the stretch that touches. Else it stands on the
+/// face, as the wall below a lid that is not centred: that ends at the wall here and goes on beyond it there.
+const CORNER: f64 = 0.9;
 /// Two edges run the same way if the cosine between them is above this (45°).
 const SAME_WAY: f64 = 0.7;
 /// A beam runs along a sheet if the sine of the angle between them is below this (30°).
@@ -573,7 +576,7 @@ impl<'a> Search<'a> {
     }
 
     /// The stretch of a free edge that touches a sheet, and the free edges of that sheet that it
-    /// runs along there (when it does so along most of the stretch). `through`: only the places where
+    /// runs along there (when it does so along nearly all of the stretch). `through`: only the places where
     /// the edge goes through the sheet or only those where it runs along it; all if `None`.
     fn seam(
         &self,
@@ -627,7 +630,7 @@ impl<'a> Search<'a> {
             return None;
         }
         let met: f64 = at_edge.values().sum();
-        let edges = if met >= 0.5 * out.amount {
+        let edges = if met >= CORNER * out.amount {
             let least = 0.05 * out.amount;
             (at_edge.into_iter().filter(|(_, l)| *l > least))
                 .map(|(e, _)| e)
@@ -959,11 +962,14 @@ impl<'a> Search<'a> {
                     && s.edges.contains(&k.edge)
                     && k.edges.contains(&s.edge)
             };
-            if !kept.iter().any(twin) {
-                kept.push(s);
+            match kept.iter_mut().find(|k| twin(k)) {
+                Some(k) if self.joins_more(&s, k) => *k = s,
+                Some(_) => {}
+                None => kept.push(s),
             }
         }
-        // A corner where each sheet ends on the face of the other is one joint: the closer one.
+        // A corner where each sheet ends on the face of the other is one joint: the one that joins more, or the
+        // closer one.
         let across = |a: &Seam, b: &Seam| {
             a.part == b.other
                 && a.other == b.part
@@ -971,11 +977,17 @@ impl<'a> Search<'a> {
                 && b.faces.contains(&a.owner)
                 && self.same_place(a, b)
         };
+        kept.retain(|t| {
+            !(on_faces.iter()).any(|s| {
+                t.part == s.other && s.part == t.other && across(s, t) && self.joins_more(s, t)
+            })
+        });
         let drop: Vec<bool> = (on_faces.iter().enumerate())
             .map(|(i, s)| {
                 (on_faces.iter().enumerate()).any(|(j, t)| {
                     let closer = (t.seen.distance, j) < (s.seen.distance, i);
-                    i != j && closer && across(s, t)
+                    let better = self.joins_more(t, s) || closer && !self.joins_more(s, t);
+                    i != j && better && across(s, t)
                 }) || kept
                     .iter()
                     .any(|t| t.part == s.other && s.part == t.other && across(s, t))
@@ -1060,6 +1072,21 @@ impl<'a> Search<'a> {
             }
         }
         out
+    }
+
+    /// Whether the edge of `a` is joined on clearly more than that of `b`, for two ways to see the same place: by more than
+    /// a tenth in length, or about the same length but a larger share of the edge, if that of `b` is not nearly all of it:
+    /// the rim of a square lid goes on a little beyond the ends of the walls.
+    fn joins_more(&self, a: &Seam, b: &Seam) -> bool {
+        let (x, y) = (a.seen.amount, b.seen.amount);
+        if x > 1.1 * y || y > 1.1 * x {
+            return x > y;
+        }
+        let share = |s: &Seam| {
+            let edge = self.body(s.part).and_then(|body| body.edge(s.edge));
+            s.seen.amount / edge.map_or(f64::INFINITY, |e| e.length)
+        };
+        share(b) < CORNER && share(a) > share(b) + 0.01
     }
 
     /// Whether two edges run beside each other, not farther apart than their sheets are thick.

@@ -671,6 +671,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    others connect the two sheets (`simplesim-mesh`, `sheet_joints.rs`). (2) Without that joint two parts moved 19 % **more** than
    one (0.561 with 20 mm), as the last node of the wall could leave the plate: the last elements of a joined edge now have
    a hat for their middle node too. One part itself is 7 % too stiff with 20 mm (0.509 with 4 mm).
+   *Limit:* against 8 mm (0.502) the T is 12 % too stiff as one part with elements of 40 mm (0.441) and 10 % as two (0.451), 6 and 5 %
+   with 20 mm, and 8 and 7 % with the automatic mesh (0.461 and 0.464). No note at the joint says so. The plate is held at one end and the wall
+   hangs on it there, so the stress is high in a small place that large elements do not show.
 
    *A lid that goes on beyond its wall* (`corner_joints::a_lid_that_goes_on_beyond_its_wall`). Tube, middle at 100 from the axis,
    200 long, and a flat lid, both 10 thick, 1 MPa on the inside of the lid. How far its middle moves (mm), for a lid of this
@@ -694,6 +697,24 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    is not a side of its elements.
    *The pressure:* it counts where the lid is open, inside the wall and beside it, the same as one part or as two
    (28 353 N up to a lid of 105, 29 016 N for 106; section 19, "Lids that go on beyond their wall").
+
+   *A lid that is not centred* (`corner_joints::a_lid_that_is_not_centred`). Its rim lies on the wall in one place and goes beyond it in
+   another. The search took such a place for a corner of two edges, with the length where both ends touch. The wall was held all round
+   all the same, so the movement was right within 1 %; but the length shown was too short, and the pressure was that of a
+   corner. Now the way to see it that joins more counts, here the wall standing on the lid. Load against one part:
+
+   | Lid | Length before | Now | Load before | Now | Movement now |
+   |---|---|---|---|---|---|
+   | Round, 104, moved by 3 | 388 mm | 628 of 628 | +7.0 % | 0.0 % | +0.1 % |
+   | Round, 105, by 0.5 | 350 mm | 628 | −0.4 % | 0.0 % | +0.7 % |
+   | Square, 104, by 3 | 798 mm | 798 of 800 | −0.1 % | −0.1 % | +0.1 % |
+   | Square, 104, turned by 2° | 503 mm | 800 | +5.6 % | 0.0 % | +0.2 % |
+   | Square, 106, by 3° | 300 mm | 800 | +12.2 % | 0.0 % | 0.0 % |
+   | Square, 108, by 4 and 3° | 398 mm | 800 | +9.1 % | −0.2 % | −0.1 % |
+
+   Where the edge of the lid goes from inside the wall to beyond it (102, by 1 and 3°) 784 of 800 mm are joined: the lid ends
+   there almost at the inner side of the wall. An edge that is joined on clearly less than it touches, by more than a tenth, has a note
+   with both lengths (`a_wall_that_is_joined_in_part`), whatever the reason.
 
    *Corners of two thicknesses* (`corner_joints::a_corner_of_two_thicknesses`). The same pots with walls and lids of other
    thicknesses, largest movement (mm) and the difference from one solid (Tet10, `table_unequal_solids`). "One part" has the middles joined;
@@ -1458,40 +1479,67 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Sheets of 4 mm | 3 | 5 | 7 | 9 | 12 |
    |---|---|---|---|---|---|
-   | T, 30 mm to each side, middles | +27.2 (26) | +19.5 (19) | +15.2 (15) | +12.4 (13) | +9.7 (–) |
-   | The same picked on the solid | +2.4 (–) | +0.6 (–) | +0.1 (–) | −0.1 (–) | −0.3 (–) |
-   | Angle, foot 30 mm, middles or picked on either side | +6.7 (–) | +5.9 (–) | +5.4 (–) | +5.1 (–) | +4.5 (–) |
-   | Channel 60 mm wide on its base, middles or picked | +7.7 (–) | +4.6 (–) | +3.5 (–) | +2.5 (–) | +2.0 (–) |
-   | Square tube 32 mm wide inside on its base, middles | +15.6 (17) | +13.3 (15) | +11.4 (13) | +10.1 (11) | +8.4 (–) |
-   | The same picked outside | +16.7 (16) | +14.1 (14) | +11.9 (12) | +10.5 (11) | +8.7 (–) |
+   | T, 30 mm to each side, middles | +27.2 (24) | +19.5 (19) | +15.2 (15) | +12.4 (12) | +9.7 (–) |
+   | The same picked on the solid | +2.3 (–) | +0.5 (–) | −0.0 (–) | −0.2 (–) | −0.3 (–) |
+   | Angle, foot 30 mm, middles or picked on either side | +6.6 (–) | +5.9 (–) | +5.4 (–) | +5.1 (–) | +4.5 (–) |
+   | Channel 60 mm wide on its base, middles or picked | +7.7 (–) | +4.6 (–) | +3.4 (–) | +2.5 (–) | +2.0 (–) |
+   | Square tube 32 mm wide inside on its base, middles | +15.6 (16) | +13.3 (14) | +11.4 (12) | +10.1 (11) | +8.4 (–) |
+   | The same picked outside | +16.7 (15) | +14.1 (14) | +11.9 (12) | +10.5 (11) | +8.7 (–) |
 
    Other sizes, sheets in the middles, 20 and 32 mm high (thickness of the upright on that of the flat sheets):
 
    | | 20 high | 32 high |
    |---|---|---|
-   | T, 20 and 60 mm to each side | +22.8 (22), +13.8 (14) | +15.4 (15), +10.6 (11) |
+   | T, 20 and 60 mm to each side | +22.8 (21), +13.8 (13) | +15.4 (14), +10.6 (11) |
    | Angle, foot 20 and 60 mm | +8.1 (–), +3.1 (–) | +6.8 (–), +2.9 (–) |
    | Z, 20 and 60 mm to each side | +7.8 (–), +3.1 (–) | +6.7 (–), +2.8 (–) |
-   | Tube, 20 and 60 mm wide | +15.8 (18), +9.5 (10) | +12.2 (14), +8.0 (–) |
-   | T 2 on 4, 3 on 4, 4 on 3, 4 on 2, 6 on 6 | +22.8 (23), +19.8 (20), +14.8 (17), +17.2 (20), +30.2 (29) | +14.4 (14), +13.4 (13), +11.8 (14), +15.1 (18), +20.6 (21) |
-   | Angle, the same | +12.4 (13), +7.2 (–), +4.7 (–), +4.7 (–), +9.0 (–) | +9.0 (–), +6.0 (–), +4.3 (–), +4.6 (–), +7.8 (–) |
-   | Channel, the same | +15.5 (19), +9.3 (11), −0.2 (–), −3.3 (–), +5.8 (–) | +9.7 (11), +5.8 (–), −0.3 (–), −2.3 (–), +3.8 (–) |
-   | Tube, the same | +30.6 (38), +19.7 (23), +7.1 (–), +1.5 (–), +17.5 (19) | +20.1 (23), +13.9 (16), +7.1 (–), +3.8 (–), +14.8 (16) |
-   | T, angle, Z pushed down along the upright | +11.1 (13), +1.3 (–), +4.2 (–) | +11.0 (13), +1.3 (–), +3.8 (–) |
+   | Tube, 20 and 60 mm wide | +15.8 (17), +9.5 (–) | +12.2 (13), +8.0 (–) |
+   | T 2 on 4, 3 on 4, 4 on 3, 4 on 2, 6 on 6 | +22.8 (21), +19.8 (19), +14.8 (17), +17.2 (19), +30.2 (27) | +14.4 (14), +13.4 (13), +11.8 (13), +15.1 (17), +20.6 (19) |
+   | Angle, the same | +12.4 (12), +7.2 (–), +4.7 (–), +4.7 (–), +9.0 (–) | +9.0 (–), +6.0 (–), +4.3 (–), +4.6 (–), +7.8 (–) |
+   | Channel, the same | +15.5 (18), +9.3 (11), −0.2 (–), −3.3 (–), +5.8 (–) | +9.7 (11), +5.8 (–), −0.3 (–), −2.3 (–), +3.8 (–) |
+   | Tube, the same | +30.6 (33), +19.7 (21), +7.1 (–), +1.5 (–), +17.5 (18) | +20.1 (22), +13.9 (16), +7.1 (–), +3.8 (–), +14.8 (16) |
+   | T, angle, Z pushed down along the upright | +11.1 (12), +1.3 (–), +4.2 (–) | +11.0 (12), +1.3 (–), +3.8 (–) |
 
    The T of 20 mm as two parts in a joint, 120 mm long: −1.0 (–) if the upright is drawn to the side of the flat
    sheet, as the real one is, and +12.7 (15) if it goes on to 0.5 mm from its middle. 30 mm long: +15.5 (15) at 0.5 mm and
    +20.7 (21) up to the middle.
 
-   *One and two parts* (`corner_joints::the_corner_of_one_and_of_two_parts`). The round pot of section 17: solid +13.5 %, one part
-   says 12.5 %, two parts 12.1 to 13.2 % for lids up to its outside and any mesh. Before, two parts said 40 to 100 %, as
-   the work was counted on both edges. One part whose lid goes on beyond the wall says 16 %, as three sheets meet there.
+   *One and two parts* (`corner_joints::the_corner_of_one_and_of_two_parts`). The round pot of section 17: solid +13.5 %, one part and
+   two parts say 12 % for lids up to the outside of the wall and any mesh. Before, two parts said 40 to 100 %, as
+   the work was counted on both edges.
+
+   *Two thicknesses, one part.* The pots of section 17 (`corner_joints::the_note_on_corners_of_two_thicknesses`), and other profiles, 30 mm high,
+   that no number of the estimate was fitted to (`sheet_corners::table_two_thicknesses`). The solid, what the note says, and what it said before:
+
+   | Wall on lid | Solid | Now | Before |
+   |---|---|---|---|
+   | Round 20/10; lid to 105 | +28; +28 | 30; 33 | 39; 49 |
+   | Round 16/10, lid to 105 | +20 | 24 | 31 |
+   | Round 10/6 | +12 | 16 | 17 |
+   | Round 4/12 | +12 | **no note** | no note |
+   | Square 20/10 | +27 | 26 | 36 |
+   | Square 20/4 | +40 | 43 | 68 |
+   | Square 10/4; lid to 105 | +14; +14 | 18; 20 | 20; 24 |
+
+   | Upright on flat | 8 on 3 | 3 on 8 | 3 on 6 |
+   |---|---|---|---|
+   | T; pushed down | +42 (46); +33 (31) | +35 (31) | |
+   | Angle; pushed down | +10.6 (–); +1 (–) | +24 (23) | |
+   | Channel on its base | −5 (–) | +26 (31) | |
+   | Tube on its base | 0 (–) | +51 (56) | +31 (34) |
+
+   The moment was taken as even all the way through the block. In a lid under pressure it falls quickly: in the 20/10 pot from 1 197 N·mm/mm at
+   the middle of the wall to 698 at its side. Now it changes by the shear force, and what turns the block is the moment at its
+   side. *Still missing:* the round pot 4/12. The estimate gives 6 to 7 %, below the 10 % from which it is told. It takes the
+   moments as they were calculated, but a stiff block also moves much of the moment to other places if the sheet is a thin
+   round wall, which bends only within a few cm of the edge. Calculated again with the wall held at the block (two parts), the pot
+   moves 8 % less, and the solid 11 %. A second solution of the equations would be needed.
 
    The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
    much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that
    are joined. How much the block gives way was fitted with three numbers to the solids of the first table and those with other
    thicknesses; the other widths, 6 mm and the loads along the upright were not used for it. It is told from 10 % on, and was
-   within a quarter of the difference (and 2 %) in all cases. It is an estimate of the movement at the load, for one
+   within a quarter of the difference (and 2 %) in all cases of these tables but the round pot 4/12. It is an estimate of the movement at the load, for one
    load; with several loads it is a mean of them. **Without a note though a little above 10 %:** a T picked on a solid and pushed
    down along its upright, +10.4 and +10.3 %.
 

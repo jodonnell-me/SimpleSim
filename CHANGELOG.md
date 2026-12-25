@@ -16,8 +16,10 @@ All notable user-visible changes. Newest first.
   "Keep the beams you are drawing?".
 - **Together (#366, #368).** Beams with shells and shells with solids work in one study, bolts and
   pins go through holes in shells, and beams with solids are refused.
-- **Pressure on a curved sheet.** The pressure acts on the side of the real sheet that it pushes
-  on, wherever the drawn surface is.
+- **Pressure on a curved or folded sheet (#365).** The pressure acts on the side of the real sheet
+  that it pushes on, wherever the drawn surface is. Parts that are joined edge to edge count as one
+  closed shape. A force per area with a direction keeps exactly that direction. Advanced mode shows
+  a note when the load differs by more than 1 % from the pressure times the drawn area.
 - **Limits (#367).** Below about 10 times (size against thickness, or length against section height)
   a run warns; below about 3 times it stops. Warnings also tell where the stress can be higher than
   shown (twisted open beam sections held at an end) and where thin-walled tube corners give way.
@@ -38,11 +40,14 @@ All notable user-visible changes. Newest first.
   saved by 0.9.6 do not open in 0.9.5.
 - **Not in this version.** Beams joined to solids, buckling, the automatic middle surface of a thin
   solid, standard steel profiles, and iso or clip plots for shells and beams. No shear and moment
-  diagram in a study with shells or beams, no values at points or along lines in a study with only
-  shells and beams, and no fine models. The extra stress of a twisted open beam section at a held
+  diagram in a study with shells or beams, and no fine models. In a study with only shells and
+  beams you can keep points on the plot, but the tool for values along a line does not work. The extra stress of a twisted open beam section at a held
   end is only estimated.
-- **Known limit.** Some bracket shapes on a solid block (foot thicker than the upright, or less
-  than 90 degrees between the legs) move about 10 % too much; the results have a note.
+- **Known limits.** Some bracket shapes on a solid block move too much: a foot thicker than the
+  upright, or less than 90 degrees between the legs. Two shapes are about 10 % too high (foot 5 mm
+  and upright 3 mm; 60 degrees). Others are 14 % (6 and 3 mm), 24 % (8 and 3 mm), 21 % (45 degrees)
+  and 47 % (30 degrees) too high. The results have a note. Adaptive meshing of a solid can stop just
+  above the target error (#381).
 - **Help** pages now show numbered steps as a list.
 
 ## v0.9.5 — fine models (2026-12-23)

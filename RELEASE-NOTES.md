@@ -122,7 +122,8 @@ textbook formulas and against solid models (details in `docs/BENCHMARKS.md`):
 - **Plates, tanks and a bent bracket** as shells: mostly within 2 % of theory or of the solid
   model. At the held edge of a tube the stress can read up to about 8 % low.
 - **Folded sheets:** the movement is mostly within 5 % of solid models when the legs are 10 times
-  as long as thick, and about 10 % off for sharp angles or a thick foot with a thin upright.
+  as long as thick. It is 10 % to 47 % too large for sharp angles or a thick foot with a thin
+  upright, see "Known limits".
 - **Joints** of sheets and beams: mostly within 6 % of solid models. A thick bar standing on a
   thin plate can move 12 % too much. With draft elements a post on a sheet can move up to 14 %
   too little.
@@ -130,8 +131,10 @@ textbook formulas and against solid models (details in `docs/BENCHMARKS.md`):
   way. At a corner of two short, thin-walled tubes the real movement can be twice the calculated
   one. Where one tube stands on the side of another it can be more than 3 times. SimpleSim warns
   about such places; it has a number only for some simple corners.
-- **Pressure on a curved sheet** acts on the side of the real sheet that it pushes on, wherever
-  the drawn surface is.
+- **Pressure on a curved or folded sheet** acts on the side of the real sheet that it pushes on,
+  wherever the drawn surface is. Parts that are joined edge to edge count as one closed shape. A
+  force per area with a direction keeps exactly that direction. Advanced mode shows a note when
+  the load differs by more than 1 % from the pressure times the drawn area.
 
 ## What is new in 0.9.5
 
@@ -403,11 +406,18 @@ The plan after 0.9.6 is below. The order can change after your comments.
   thin part that is pushed on can fold long before its stress is high. No iso or clip plots. No
   standard steel profiles, and no middle surface made from a thin solid by itself.
 - **Shells and beams:** no shear and moment diagram (for drawn beams use **Graphs along a
-  beam**). With only shells and beams there are no values at points or along lines. No fine
-  models.
+  beam**). With only shells and beams you can keep points on the plot, but the tool for values
+  along a line does not work. No fine models.
 - **Adaptive meshing** refuses draft shells. Set the shells to High quality.
-- **Some bracket shapes on a solid block** (foot thicker than the upright, or less than 90
-  degrees between the legs) move about 10 % too much. The results have a note.
+- **Adaptive meshing of solids** can stop just above the target error, with the message that no
+  area is left that a finer mesh would improve. Look at the error that it shows.
+- **Pressure on a lid that is a little wider than its wall** (shells): the total force can be wrong,
+  by up to about 22 % in our test of two parts, and by 2 to 7 % in one part. Check the reactions.
+- **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.
+- **Some bracket shapes on a solid block** move too much: a foot thicker than the upright, or less
+  than 90 degrees between the legs. Our tests with a 3 mm upright gave 10 % for a 5 mm foot, 14 %
+  for 6 mm and 24 % for 8 mm. An angle of 60 degrees gave 11 %, 45 degrees 21 % and 30 degrees
+  47 %. The results have a note. Use a solid for such a bracket if the movement is important.
 - **Twisted open beam sections** (I, channel) held at an end: the extra stress there is only
   estimated, and warned about.
 - **Fine models:** 3D studies with one part and no connectors only. They do not work in 2D
@@ -416,7 +426,7 @@ The plan after 0.9.6 is below. The order can change after your comments.
 - **Fine models:** a passed cut check is no proof that the answer is right. The PDF report has
   no section on fine models. A design study does not run them.
 - **Assemblies:** 3D studies only. There is no contact and no friction. A study with several
-  parts or a connector cannot use split lines or a design study, and has no welds.
+  parts or a connector cannot use split lines, and has no welds.
 - **Measure** reads one part at a time. It cannot measure from one part to another.
 - **Very big models** may not fit in the memory of your computer. SimpleSim then says
   "too big for the memory on this computer" and suggests a larger element size.

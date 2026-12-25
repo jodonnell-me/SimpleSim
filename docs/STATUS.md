@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-25_
 
 Short on purpose: read this first. Per-PR detail with the exact public API names of earlier
 work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you need it).
@@ -71,43 +71,41 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 
 The owner tries 0.9.4 and 0.9.5 (the rolling "latest" build).
 
-**0.9.6 — shells and beams: started** on `feat/0.9.6-engine` (0.9.4 and 0.9.5 are merged in). Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
-GitHub milestone "0.9.6". File format 12.
-- #361 done (engine branch): solver `beam` (stiffness, uniform line load and end forces of a straight
-  beam with shear; axes and signs in its module comment). Not used by a study yet (#365). Channels and
-  angles need more than it has.
-- #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
-  `docs/DATA_MODEL.md` "Shells and beams". Fine models (0.9.5) refuse studies with shells or beams.
-- #363 done (engine branch, accepted after four reviews): `simplesim_mesh` reads solids, surfaces and
-  lines of a CAD file (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames
-  (`mesh_study`); `FeMesh.shells` and `FeMesh.beams`.
-- #364 and #365 done (engine branch), reviewed: shells and frames run in a study (solver `thin`), results
-  in `RunResults::thin` (`simplesim_core::thin_results`). NAFEMS LE3 and LE5 are gated as shells: fine
-  mesh -0.93 % and +2.83 % (limits 1 % and 3 %). `docs/BENCHMARKS.md` has the other cases.
-- #366 (joints between sheets, beams and solids) done: beams that stand on a sheet are within about 6 to
-  8 % of solids (before up to 54 %), a thick solid bar on a thin sheet up to 12 %.
-- #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
-- #369 (adaptive meshing on shells) built, corrected after its review: draft shell elements are refused with
-  adaptive meshing, and without a second look at coarse curved sheets the target does not count as reached. Known
-  low estimates are in `docs/BENCHMARKS.md` section 18. Open: a study with solids only can stop with "no area is
-  left that a finer mesh would improve" just above the target.
-- #368 (bolts and pins in sheets) built and reviewed, corrected: folded sheets of picked faces end where their
-  middles meet (`thin/middles.rs`), the joint of an angle on another part holds its corner (pads in
-  `thin/joints.rs`). An angle on a block moves about 5 % more than solids at 10 thicknesses (before up to
-  30 %), about 10 % with a foot thicker than the upright or below 90°.
-  Open: angles below 90° cannot be picked from a solid (`pick_shell` takes the faces for two sides of a
-  sheet); no pad where two separate sheets meet at a corner.
-- In work: the pressure on a sheet as part of its stress (tubes under
-  pressure now show 12 % too little at diameter/thickness 10); #370 design study.
-- #372 done (screens branch): result screens (`simplesim-app/src/results/thin_draw.rs`, `beam_graphs.rs`,
-  `layout/results_thin.rs`), graphs along beams (core `beam_runs`), report (`thin_graphs.rs`,
-  `report_thin.rs`); pictures `SIMPLESIM_THIN=results-…|graphs…`.
-- Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
-  solid's mesh; then the final engine review and PR, then the screens.
-- To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
-  automatic size does not know this (#367). Three-node elements are not fit for thin curved sheets.
-- Solver: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
-  rotations (module comment of `thin`). Studies of solids do not change.
+**0.9.6 — shells and beams: built, last checks in progress** on `feat/0.9.6-engine` (draft #380) and
+`feat/0.9.6-screens` (all of the engine and the screens). Not merged: the owner is told first. Owner decisions
+2026-12-23 and 2026-12-24 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23"). GitHub milestone "0.9.6",
+issues #361 to #374. File format 12.
+
+What 0.9.6 added (where to look):
+- #361 done: solver `beam` (axes and signs in its module comment).
+- #362 done: core `shell`, `beams`, `cross_section`; file format 12; `docs/DATA_MODEL.md` "Shells and
+  beams"; the search for joints of sheets and beams (mesh `sheet_joints`). Raise `SHEET_SEARCH` in core
+  `assembly` when that search finds other joints than before.
+- #363 done: mesh `read_cad`, `pick_shell`, `mesh_study`; `FeMesh.shells` and `FeMesh.beams`.
+- #364, #365 done: solver `thin`, results in `RunResults::thin` (core `thin_results`). NAFEMS LE3 and LE5 are
+  gated as shells (limits 1 % and 3 %).
+- Pressure on a sheet acts on its real side and counts in the stress (`thin/sides.rs`, `thin/push.rs`). Parts
+  joined edge to edge count as one closed shape.
+- #366 done: joints between sheets, beams and solids (`thin/joints.rs`, `thin/hats.rs`).
+- #367 done: limits 10 and 3 (`thin/limits.rs`, `docs/BENCHMARKS.md` section 19).
+- #368 done: bolts and pins in sheets. #369 done: adaptive meshing on shells (section 18). #370 done: design
+  studies of sheet thickness and beam sizes.
+- #371 to #374 done (screens branch): editors, result screens (`results/thin_draw.rs`, `beam_graphs.rs`,
+  `layout/results_thin.rs`), report, command line and MCP, two examples with tours, help.
+
+Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
+- Bracket shapes on a solid block with a foot thicker than the upright, or below 90°, move too far: about 10 %
+  (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (note shown, owner asked).
+- Adaptive meshing of solids can stop just above the target: #381, later (owner).
+- A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
+- The total force of a pressure on a lid a little wider than its wall can be up to about 22 % off; a note is shown
+  for two parts, not for one part (2 to 7 % too low).
+- Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
+- Not tried yet: CAD files from other programs, and the window with a real mouse. The screens branch has not
+  been tested on Windows.
+
+To keep in mind: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
+rotations (module comment of `thin`). Studies of solids do not change.
 
 ## Open points (small follow-ups)
 - Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a

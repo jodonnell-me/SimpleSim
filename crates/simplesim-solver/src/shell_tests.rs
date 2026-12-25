@@ -967,6 +967,63 @@ fn pressure_acts_on_the_area_of_its_side() {
     }
 }
 
+/// A load on the real side: the same to the last bit as on the picked surface where that is the pushed side, for
+/// any force per area. Else a pressure has the area of the other side (2πrl with its own r), and a force along d
+/// grows by 1 + (that area/the picked one − 1) |n·d| and keeps its direction.
+#[test]
+fn a_load_on_the_real_side() {
+    let (r, t, l) = (50.0, 10.0, 30.0);
+    let m = Model::one((6, 1), true, 0.0, t, |p| {
+        round_z(r, FRAC_PI_2 * p[0], l * p[1])
+    });
+    let shells = m.elements(&iso(1000.0, 0.3));
+    let rule = tri_rule_degree4();
+    let real = |v: f64, w: Result<f64, ShellError>| w.unwrap_or(v);
+    let loads: [&dyn Fn(Point, Point) -> Point; 2] =
+        [&|x, n| n.map(|c| (1.0 + 0.01 * x[0]) * c), &|_, n| {
+            [n[0] + 0.3 * n[1], n[1] - 0.3 * n[0], 0.7]
+        }];
+    for s in &shells {
+        for (sign, side) in [(-1.0, Side::Top), (1.0, Side::Bottom)] {
+            for load in loads {
+                let load = |x: Point, n: Point| Ok(load(x, n).map(|c| sign * c));
+                let (got, areas) = s.pushed_load(side, rule, None, load, real).unwrap();
+                assert_eq!(got, s.side_load(side, rule, load).unwrap());
+                assert!(areas.iter().all(|[drawn, real]| drawn == real));
+            }
+        }
+    }
+    // Outwards 2 MPa, so on the bottom.
+    let load = |_: Point, n: Point| Ok(n.map(|c| 2.0 * c));
+    let on = |s: &Shell| s.pushed_load(Side::Middle, rule, None, load, real).unwrap();
+    let f = sum(&m.nodes, &m.load(&shells, |s| on(s).0));
+    for c in 0..2 {
+        assert!((f[c] / (2.0 * 45.0 * l) - 1.0).abs() < 1e-6, "{f:?}");
+    }
+    let areas = shells.iter().map(|s| on(s).1[1]);
+    let [drawn, below] = areas.fold([0.0; 2], |a, b| [a[0] + b[0], a[1] + b[1]]);
+    assert!((below / drawn - 0.9).abs() < 1e-6);
+    // Along X, over the quarter ∫ |n·d| dφ = 1; along Z it is along the sheet.
+    let quarter = FRAC_PI_2;
+    for (d, want) in [
+        ([1.0, 0.0, 0.0], 2.0 * l * r * (quarter - 0.1)),
+        ([0.0, 0.0, 1.0], 2.0 * l * r * quarter),
+    ] {
+        let load = |_: Point, _: Point| Ok(d.map(|c| 2.0 * c));
+        let on = |s: &Shell| {
+            let own = s.pushed_load(Side::Middle, rule, Some(d), load, real);
+            own.unwrap().0
+        };
+        let f = sum(&m.nodes, &m.load(&shells, on));
+        for c in 0..3 {
+            assert!(
+                (f[c] - want * d[c]).abs() < 1e-6 * want,
+                "{f:?}, not {want}"
+            );
+        }
+    }
+}
+
 // ------------------------------------------------------------------------ flat plates
 
 /// A quarter of a disc about z: a block near the centre and two round it.

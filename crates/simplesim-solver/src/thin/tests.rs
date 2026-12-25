@@ -2,7 +2,11 @@
 //! `crates/simplesim-bench/tests/thin`.
 
 use super::frames::not_resisted;
-use super::shells::middle_point;
+use super::shells::NEARLY_FLAT;
+
+fn middle_point(x: [f64; 3], sheets: &[([f64; 3], f64)]) -> [f64; 3] {
+    super::shells::middle_point(x, sheets, NEARLY_FLAT)
+}
 
 fn near(got: [f64; 3], want: [f64; 3]) {
     for i in 0..3 {
@@ -52,6 +56,24 @@ fn the_middles_of_folded_sheets_meet_in_one_point() {
     near(
         p,
         [10.0 + d * 0.5, 20.0, 30.0 + d * 30.0_f64.to_radians().cos()],
+    );
+}
+
+/// Two sheets of different thickness that turn by 10°: in one point far away, or beside the fold.
+#[test]
+fn the_middles_at_a_gentle_fold() {
+    let x = [10.0, 20.0, 30.0];
+    let (s, c) = 10.0_f64.to_radians().sin_cos();
+    let sheets = [([0.0, 0.0, 1.0], -3.0), ([s, 0.0, c], -1.5)];
+    // On the first middle, z = −3, and on the other one: s x + c z = −1.5.
+    let at = [10.0 + (3.0 * c - 1.5) / s, 20.0, 27.0];
+    near(super::shells::middle_point(x, &sheets, 1e-9), at);
+    // Without the way along the sheets: the mean of both offsets, on the line that halves the angle.
+    let (half_s, half_c) = 5.0_f64.to_radians().sin_cos();
+    let far = 2.25 / half_c;
+    near(
+        middle_point(x, &sheets),
+        [10.0 - far * half_s, 20.0, 30.0 - far * half_c],
     );
 }
 

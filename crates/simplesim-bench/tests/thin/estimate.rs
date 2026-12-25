@@ -277,7 +277,7 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
     );
     let part = m.surface("Tube", &script, t);
     m.fix(m.edges(part, |x| x[2].abs() < 1e-6), FixtureKind::Fixed);
-    m.pressure(m.faces(part, |_| true), 1.0);
+    m.pressure_on_the_middle(m.faces(part, |_| true), 1.0);
     m.size(6.0);
     let first = m.run();
     let v = &shell_of(&first).values[0];

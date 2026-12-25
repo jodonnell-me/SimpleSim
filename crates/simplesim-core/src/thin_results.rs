@@ -83,8 +83,8 @@ pub struct ThinResults {
     pub soft_corners: Vec<SoftCorners>,
     /// Folded and joined sheets that are calculated much softer than the real part.
     pub sheet_corners: Vec<SheetCorners>,
-    /// Curved sheets with a pressure on the side that is not the drawn surface.
-    pub drawn_surfaces: Vec<DrawnSurface>,
+    /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
+    pub pushed_sides: Vec<PushedSide>,
     /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
     /// are larger than the narrow band in which it bends. A note says where.
     pub coarse_edges: bool,
@@ -631,6 +631,9 @@ pub struct SoftCorners {
     /// The same from the places where a beam goes on as a much thicker one, which gives way there; 0 if that
     /// matters little.
     pub steps: f64,
+    /// An estimate of how much too large the calculated movement is, because the joints of solid bars are stiffer
+    /// than calculated; 0 below [`WORTH_TELLING`].
+    pub blocks: f64,
     /// The points with joints that can matter and have no estimate.
     pub without_number: Vec<BeamPointId>,
     /// The warning in plain English.
@@ -641,7 +644,9 @@ impl SoftCorners {
     /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown, and
     /// always when there is no number that says how little it is.
     pub fn in_simple_mode(&self) -> bool {
-        self.share + self.steps > WORTH_TELLING || !self.without_number.is_empty()
+        self.share + self.steps > WORTH_TELLING
+            || self.blocks > 0.0
+            || !self.without_number.is_empty()
     }
 }
 
@@ -658,24 +663,18 @@ pub struct SheetCorners {
     pub text: String,
 }
 
-/// A pressure acts on curved sheets of a part, and the drawn surface is not the side that it pushes on. The
-/// force is the pressure times the area of the **drawn** surface (owner decision 2026-12-24).
+/// A pressure on a part acts on the real side of its sheets, with their thickness (owner decision 2026-12-24),
+/// and that side has another area than the drawn surface, by more than 1 %. The results are right, so
+/// Simple mode does not show it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DrawnSurface {
+pub struct PushedSide {
     /// The part.
     pub part: PartId,
-    /// How much more force that is than on the real surface (0.1 = 10 % more, −0.1 = 10 % less). The
-    /// stress of a round sheet is off by about the same share.
+    /// How much more area the pushed side has than the drawn surface (0.1 = 10 % more, −0.1 = 10 % less), and
+    /// so how much more the load is than the pressure times the drawn area.
     pub share: f64,
     /// The note in plain English.
     pub text: String,
-}
-
-impl DrawnSurface {
-    /// Whether Simple mode shows it too: when the stress is too low by more than [`WORTH_TELLING`].
-    pub fn in_simple_mode(&self) -> bool {
-        self.share < -WORTH_TELLING
-    }
 }
 
 /// What a [`Slenderness`] is about.
@@ -711,12 +710,10 @@ impl ThinResults {
         let limits = self.slenderness.iter().filter_map(|s| s.warning.as_deref());
         let stress = self.warnings.iter().filter(|w| w.in_simple_mode());
         let corners = self.soft_corners.iter().filter(|c| c.in_simple_mode());
-        let surfaces = self.drawn_surfaces.iter().filter(|d| d.in_simple_mode());
         limits
             .chain(stress.map(|w| w.text.as_str()))
             .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
-            .chain(surfaces.map(|d| d.text.as_str()))
             .collect()
     }
 

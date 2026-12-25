@@ -1193,6 +1193,80 @@ impl Shell {
         Ok(out)
     }
 
+    /// The nodal loads of a force per area that pushes on the real sides of the sheet, by a rule of the caller's.
+    /// `force` gives it (MPa, global axes) from the point and the unit normal; the picked surface is `drawn`.
+    ///
+    /// Its part along the normal there says which side is pushed: the top when it is below zero, else the
+    /// bottom. `real(v, w)` makes the value on that side of the value v on the picked surface and the value
+    /// w at the place on the side; both are along the normal.
+    ///
+    /// Without a `way` it is a pressure and acts on that side, along the normal of the side. With one, its unit
+    /// direction d, the whole force keeps that direction: the share |n·d| of it acts on the area of the side and at
+    /// its place, the rest on the picked surface. So it grows by 1 + (area of the side/picked area − 1) |n·d|.
+    /// Where the picked surface is the pushed side, all is the same as with [`Shell::side_load`], to the last bit.
+    ///
+    /// The area on the side is the vector ∂x/∂r × ∂x/∂s, with its sign. In a bend that is tighter than the
+    /// sheet is thick the side would be folded over (the program refuses such sheets); what is folded back then
+    /// takes off what the sheets beside it have too much.
+    ///
+    /// Also returns, for the top and the bottom, the sizes of the force per area summed over the picked surface
+    /// only and as they act.
+    pub fn pushed_load<E>(
+        &self,
+        drawn: Side,
+        rule: &[([f64; 3], f64)],
+        way: Option<Point>,
+        force: impl Fn(Point, Point) -> Result<Point, E>,
+        real: impl Fn(f64, Result<f64, E>) -> f64,
+    ) -> Result<(Vec<f64>, [[f64; 2]; 2]), E> {
+        let mut out = vec![0.0; self.unknowns()];
+        let mut areas = [[0.0; 2]; 2];
+        self.each_on_side(drawn, rule, |p, zeta, x, normal, area| {
+            let whole = force(x, normal)?;
+            let along = dot(whole, normal);
+            let below = along > 0.0;
+            let side = if below { Side::Bottom } else { Side::Top };
+            let sums = &mut areas[usize::from(below)];
+            let size = way.map_or(along.abs(), |_| norm(whole));
+            sums[0] += size * area;
+            if side == drawn || along == 0.0 {
+                sums[1] += size * area;
+                self.add_force(&mut out, p, zeta, whole.map(|c| c * area));
+                return Ok(());
+            }
+            // From the picked surface to the side the area grows by the same share for every weight.
+            let (here, there) = (self.base(p, zeta), self.base(p, side.zeta()));
+            let weight = area / norm(cross(here[0], here[1]));
+            let pushed = cross(there[0], there[1]).map(|c| weight * c);
+            let on_side = dot(pushed, normal);
+            sums[1] += along.abs() * on_side;
+            let at = self.position(p, side.zeta());
+            let value = real(along, force(at, normal).map(|t| dot(t, normal)));
+            let Some(way) = way else {
+                self.add_force(&mut out, p, side.zeta(), pushed.map(|c| value * c));
+                return Ok(());
+            };
+            // The value is q (n·d), so its size times d with the sign of n·d is q |n·d| d.
+            let square = dot(way, normal);
+            let there = value * square.signum() * on_side;
+            self.add_force(&mut out, p, side.zeta(), way.map(|c| there * c));
+            let rest = 1.0 - square.abs();
+            sums[1] += size * rest * area;
+            self.add_force(&mut out, p, zeta, whole.map(|c| rest * area * c));
+            Ok(())
+        })?;
+        self.loads_to_nodes(&mut out);
+        Ok((out, areas))
+    }
+
+    /// Where the nodes are on one side.
+    pub fn nodes_on(&self, side: Side) -> Vec<Point> {
+        let up = side.zeta() * self.t / 2.0;
+        (0..self.n)
+            .map(|i| add_scaled(self.x[i], up, self.v[i]))
+            .collect()
+    }
+
     /// ∫ f dA over one side.
     pub fn over_area(&self, side: Side, f: impl Fn(Point) -> f64) -> f64 {
         let mut out = 0.0;

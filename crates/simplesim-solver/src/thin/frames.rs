@@ -4,7 +4,9 @@
 //! # Elements
 //! One element is exact between two points, but a beam gets [`PIECES`] of them: the movements,
 //! forces and stress are then known along it, and the mesh has them at its nodes. The mesher asks
-//! [`beam_elements`]. Results do not depend on the number, but for a spinning frame.
+//! [`beam_elements`]. Results do not depend on the number, but for a spinning frame and for a beam that a joint
+//! holds along its length: the joint acts on its nodes, so the forces inside go in steps there, which are
+//! smaller with more elements ([`TIED_PIECES`]).
 //!
 //! # Loads
 //! A force along a beam and gravity are even line loads on the line through the centre of the
@@ -48,6 +50,9 @@ use std::ops::Range;
 
 /// Elements of a beam.
 const PIECES: usize = 12;
+/// Elements of a beam along a sheet that it is joined to: the pull and the bending moment on both sides of a node
+/// are then within about 1 % of the highest (docs/BENCHMARKS.md, section 17).
+const TIED_PIECES: usize = 96;
 /// Elements of all beams together, about: with very many beams each gets fewer.
 const MOST_PIECES: usize = 24_000;
 /// Turns whose pivot is below this share of the largest diagonal term of their point are
@@ -70,12 +75,28 @@ pub(crate) fn beam_elements(
     let frames = || study.frames().iter().filter_map(|id| project.frame(*id));
     let all: usize = frames().map(|f| f.beams.len()).sum();
     let each = (MOST_PIECES / all.max(1)).clamp(2, PIECES);
+    let tied: BTreeSet<(FrameId, BeamId)> = (study.active_joints())
+        .filter(|j| j.holds())
+        .flat_map(|j| [&j.a, &j.b])
+        .filter_map(|t| match t {
+            Target::Beams { frame, beams } => Some(beams.iter().map(|b| (*frame, *b))),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let each_tied = (MOST_PIECES / tied.len().max(1)).clamp(each, TIED_PIECES);
     let mut out = BTreeMap::new();
     for f in frames() {
         for b in &f.beams {
             // A curve is cut into many beams already.
             let chain = b.line.map_or(1, |l| f.beams_of_line(l).len().max(1));
-            out.insert((f.id, b.id), each.min((2 * PIECES).div_ceil(chain)).max(2));
+            let least = each.min((2 * PIECES).div_ceil(chain)).max(2);
+            let n = if tied.contains(&(f.id, b.id)) {
+                each_tied.min(TIED_PIECES.div_ceil(chain)).max(least)
+            } else {
+                least
+            };
+            out.insert((f.id, b.id), n);
         }
     }
     out
@@ -127,6 +148,18 @@ impl Frame<'_> {
                 + mean(p.moment_z, q.moment_z) / (e * values.second_moment_z)
                 + mean(p.torque, q.torque) / (g * values.torsion_constant)
                 + mean(p.axial, q.axial) / (e * values.area))
+    }
+
+    /// The work of its shear forces (N·mm).
+    pub fn shear_work(&self, r: &Rod, ends: &[Forces; 2]) -> f64 {
+        let [y, both, z] = self.sections[r.section].values.for_beam().shear_flexibility;
+        let mean = |a: [f64; 2], b: [f64; 2]| {
+            (a[0] * b[0] + 0.5 * (a[0] * b[1] + a[1] * b[0]) + a[1] * b[1]) / 3.0
+        };
+        let [p, q] = ends;
+        let (v, w) = ([p.shear_y, q.shear_y], [p.shear_z, q.shear_z]);
+        0.5 * r.beam.length / self.elastic.shear_modulus
+            * (y * mean(v, v) + 2.0 * both * mean(v, w) + z * mean(w, w))
     }
 }
 

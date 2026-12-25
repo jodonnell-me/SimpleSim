@@ -649,7 +649,18 @@ fn notes(
             ConnectorKind::Pin(_) => {
                 fasteners = true;
                 let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
-                for (hole, share) in solved.iter().flat_map(|o| &o.short_walls) {
+                for w in solved.iter().flat_map(|o| &o.short_walls) {
+                    let (hole, share) = (w.hole, w.share);
+                    if w.goes_on {
+                        out.push(format!(
+                            "Pin '{name}': only {:.0} % of the wall of hole {} is picked. The pin is joined to \
+                             that part of the wall, pushing and pulling, and not to the rest. Pick the \
+                             other faces or edges of the hole too.",
+                            100.0 * share,
+                            hole + 1
+                        ));
+                        continue;
+                    }
                     out.push(format!(
                         "Pin '{name}': hole {} is only {:.0} % of a full circle. The pin is joined to \
                          that part of the wall, pushing and pulling, so it also holds where a real \

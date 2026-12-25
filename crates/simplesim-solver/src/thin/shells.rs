@@ -1,6 +1,7 @@
 //! Shells in a study: their elements from the mesh, fixtures and loads.
 
 use super::push::{Push, Takes};
+use super::sides::Areas;
 use super::{ShellPart, Thin, density, isotropic};
 use crate::checks::jacobi_eigen;
 use crate::constraints::{self, Constraints};
@@ -541,13 +542,19 @@ impl<'a> Thin<'a> {
         let per_area = matches!(kind, FaceLoad::Pressure(_) | FaceLoad::Field { .. });
         for (e, side) in on {
             let shell = self.below_face(part, *e)?;
+            let force = |x: Point, normal: Point| traction(kind, whole, x, normal);
+            if per_area && !self.is_flat(*e) {
+                let areas = self
+                    .real_side_load(*e, &shell, *side, rule, &force, f)
+                    .map_err(field_loads::named(&load.name))?;
+                pushes.push(self.push(*e, areas, true, &force));
+                continue;
+            }
             let own = shell
-                .side_load(*side, rule, |x, normal| traction(kind, whole, x, normal))
+                .side_load(*side, rule, force)
                 .map_err(field_loads::named(&load.name))?;
             self.put(f, &self.mesh.shells.nodes_of(*e), &own);
-            pushes.push(self.push(*e, per_area, |x, normal| {
-                traction(kind, whole, x, normal).map(|t| dot(t, normal))
-            }));
+            pushes.push(self.push(*e, Areas::default(), false, &force));
         }
         Ok(())
     }

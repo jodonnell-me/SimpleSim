@@ -112,7 +112,7 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
     let part = m.surface("Tube", &script, t);
     m.fix(m.edges(part, |x| x[2].abs() < 1e-6), FixtureKind::Fixed);
     let out = m.project().part(part).unwrap().faces[0].clone();
-    m.pressure(m.faces(part, |_| true), -p);
+    m.pressure_on_the_middle(m.faces(part, |_| true), -p);
     // 1/β is 11 mm, so elements of 5 mm at the edge and larger ones above it.
     let near_edge = MeshControl {
         region: MeshRegion::Box {
@@ -188,7 +188,7 @@ fn tank(script: &str, t: f64, p: f64, size: f64) -> (Model, RunResults) {
         },
     });
     // A closed skin has the outside on top.
-    m.pressure(m.faces(part, |_| true), -p);
+    m.pressure_on_the_middle(m.faces(part, |_| true), -p);
     m.size(size);
     let r = m.run();
     println!("{} nodes", r.mesh.nodes.len());
@@ -514,8 +514,9 @@ Coherence;",
     }
 }
 
-/// The same tube as the middle, the top and the bottom of its sheet, with the same pressure on it. The
-/// hoop force p × 50 follows from the face, the movement N R/(E t) from the radius of the middle.
+/// The same tube as the middle, the top and the bottom of its sheet, with the same pressure on its top. The
+/// hoop force p × r follows from the radius of the top, where the pressure acts (owner decision 2026-12-24), the
+/// movement N R/(E t) from the radius of the middle.
 #[test]
 fn a_surface_in_the_middle_on_top_and_at_the_bottom() {
     if !gmsh() {
@@ -555,11 +556,13 @@ Extrude {{0,0,{l}}} {{ Curve{{1}}; }}"
         let res = m.run();
         let v = at(&res, [r, 0.0, l / 2.0])[0];
         let sign = -v.normal[0].signum();
-        near("hoop force", v.membrane[1] * sign, p * r, 0.2);
+        let to_top = position.middle_offset(t) - SurfacePosition::Top.middle_offset(t);
+        let force = p * (r + v.normal[0].signum() * to_top);
+        near("hoop force", v.membrane[1] * sign, force, 0.2);
         let middle = r + v.normal[0].signum() * position.middle_offset(t);
         // Thick rings are a little stiffer: ln(b/a) for t/R.
         let ring = ((middle + t / 2.0) / (middle - t / 2.0)).ln() * middle / t;
-        let w = p * r * middle / (E * t) / ring;
+        let w = force * middle / (E * t) / ring;
         let n = v.node;
         near("movement", res.displacement[n][0] * sign, w, 0.5);
     }

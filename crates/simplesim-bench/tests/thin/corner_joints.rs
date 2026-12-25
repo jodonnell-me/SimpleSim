@@ -997,3 +997,186 @@ BooleanFragments{ Surface{:}; Delete; }{}",
     near("touches", numbers[0], 600.0, 5.0);
     near("joined", numbers[1], 200.0, 5.0);
 }
+
+/// How a wall is held by a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cast {
+    /// Drawn down to the far side of the block.
+    Through,
+    /// Standing on it.
+    OnTop,
+    /// One solid.
+    Fused,
+}
+
+/// A wall of thickness `t`, 80 long and 60 high, over a block `h` deep that is held at one side, pushed across at its upper
+/// edge: how far that moves (mm), the length joined, and the notes.
+fn cast_wall(how: Cast, h: f64, t: f64, size: f64) -> (f64, f64, Vec<String>) {
+    cast_wall_from(how, h, if how == Cast::Through { h } else { 0.0 }, t, size)
+}
+
+/// The same with the edge of the wall this `deep` in the block.
+fn cast_wall_from(how: Cast, h: f64, deep: f64, t: f64, size: f64) -> (f64, f64, Vec<String>) {
+    let m = Model::new();
+    m.mesh(|s| {
+        s.size = MeshSize::Value { size };
+        s.element = ElementOrder::Quadratic;
+    });
+    let block = format!("Box(1) = {{-50,0,{}, 100,100,{h}}};", -h);
+    let top = |x: Point| x[2] > 59.999;
+    let (block, wall) = if how == Cast::Fused {
+        let wall = format!("Box(2) = {{{},10,0, {t},80,60}};", -t / 2.0);
+        let all = format!(
+            "{block}\n{wall}\nBooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}"
+        );
+        let p = m.solid("Block", &all);
+        (p, None)
+    } else {
+        let from = -deep;
+        let p = m.solid("Block", &block);
+        let wall = format!(
+            "Point(1) = {{0,10,{from}}}; Point(2) = {{0,90,{from}}}; Line(1) = {{1,2}};\nExtrude {{0,0,{}}} {{ Curve{{1}}; }}",
+            60.0 - from
+        );
+        (p, Some(m.surface("Wall", &wall, t)))
+    };
+    m.fix(
+        m.faces(block, |f| f.centroid.x < -49.99),
+        FixtureKind::Fixed,
+    );
+    match wall {
+        Some(w) => m.force(m.edges(w, top), [100.0, 0.0, 0.0]),
+        None => m.force(m.faces(block, |f| f.centroid.z > 59.99), [100.0, 0.0, 0.0]),
+    };
+    let r = match m.try_run() {
+        Ok(r) => r,
+        Err(e) => {
+            println!("CAST {how:?} {h}/{t} deep {deep} size {size}: refused, {e}");
+            return (f64::NAN, 0.0, Vec::new());
+        }
+    };
+    let on: Vec<usize> = (0..r.mesh.nodes.len())
+        .filter(|n| top(r.mesh.nodes[*n]))
+        .collect();
+    let moved = on.iter().map(|n| r.displacement[*n][0]).sum::<f64>() / on.len() as f64;
+    let joined = m.joints().iter().filter_map(|j| j.facts?.length).sum();
+    let notes: Vec<String> = r
+        .mesh
+        .notes
+        .iter()
+        .filter(|n| n.contains("oint"))
+        .cloned()
+        .collect();
+    println!(
+        "CAST {how:?} {h}/{t} deep {deep} size {size}: {:.3}e-2, joined {joined:.0}, {:?} {notes:?}",
+        100.0 * moved,
+        m.joints().iter().map(|j| &j.name).collect::<Vec<_>>()
+    );
+    (moved, joined, notes)
+}
+
+/// Block and wall thickness, and how far the fused solid moves (mm, Tet10 of 4 mm; 6 mm gives 1 % less): `table_cast_walls`.
+const CAST: [(f64, f64, f64); 5] = [
+    (10.0, 5.0, 5.250e-2),
+    (20.0, 5.0, 4.296e-2),
+    (40.0, 5.0, 4.155e-2),
+    (12.0, 3.0, 19.10e-2),
+    (30.0, 10.0, 0.631e-2),
+];
+
+#[test]
+#[ignore = "the solids of `CAST`"]
+fn table_cast_walls() {
+    if !gmsh() {
+        return;
+    }
+    for (h, t, _) in CAST {
+        for size in [6.0, 4.0] {
+            cast_wall(Cast::Fused, h, t, size);
+        }
+    }
+}
+
+/// A wall that is drawn through a block to its far side is held where it comes out, as if it stood on it. Nothing is said to
+/// be loose, although the strip inside touches the block all over.
+#[test]
+fn a_wall_that_is_cast_into_a_block() {
+    if !gmsh() {
+        return;
+    }
+    for (h, t, solid) in CAST {
+        let (on_top, _, _) = cast_wall(Cast::OnTop, h, t, 8.0);
+        let (got, joined, notes) = cast_wall(Cast::Through, h, t, 8.0);
+        near("joined", joined, 80.0, 1.0);
+        near("as standing on it", got, on_top, 2.0);
+        near("against the solid", got, solid, 5.0);
+        assert!(!notes.iter().any(|n| n.contains("touch")), "{notes:?}");
+    }
+}
+
+/// From a wall that stands on the block to one that is cast in, by its depth: the place where it is held moves without a
+/// step, and it stays near the solid.
+#[test]
+fn walls_that_go_a_little_into_a_block() {
+    if !gmsh() {
+        return;
+    }
+    let (_, t, solid) = CAST[2];
+    let run = |part: f64| {
+        let (got, joined, _) = cast_wall_from(Cast::Through, 40.0, part * t, t, 8.0);
+        near("joined", joined, 80.0, 1.0);
+        near("against the solid", got, solid, 15.0);
+        got
+    };
+    for part in [0.0, 0.25, 0.75, 1.0, 1.25, 2.0] {
+        run(part);
+    }
+    // Where the place begins to move, and where it is at the surface.
+    for part in [0.5, 1.5] {
+        near("no step", run(part + 0.01), run(part - 0.01), 1.0);
+    }
+}
+
+/// Two united boxes whose upper sides are 0.5 mm apart, and a wall over both.
+fn stepped(size: Option<f64>) -> Vec<String> {
+    let m = Model::new();
+    if let Some(size) = size {
+        m.size(size);
+    }
+    let block = m.solid(
+        "Block",
+        "Box(1) = {-50,0,-20,100,100,20};\nBox(2) = {-50,100,-20,100,100,19.5};\nBooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }",
+    );
+    let w = m.surface(
+        "Wall",
+        "Point(1) = {0,0,0}; Point(2) = {0,200,0}; Line(1) = {1,2};\nExtrude {0,0,60} { Curve{1}; }",
+        5.0,
+    );
+    m.fix(
+        m.faces(block, |f| f.centroid.z < -19.99),
+        FixtureKind::Fixed,
+    );
+    m.force(m.edges(w, |x| x[2] > 59.99), [10.0, 0.0, 0.0]);
+    let r = m.try_run().unwrap();
+    let notes = r.mesh.notes.iter().filter(|n| n.contains("along about"));
+    notes.cloned().collect()
+}
+
+/// Both numbers of the note, for all sizes of the elements; and none where the wall is joined all along.
+#[test]
+fn how_long_an_edge_touches() {
+    if !gmsh() {
+        return;
+    }
+    for size in [Some(40.0), None, Some(8.0)] {
+        let notes = stepped(size);
+        println!("{size:?}: {notes:?}");
+        assert_eq!(notes.len(), 1);
+        let numbers: Vec<f64> = (notes[0].split_whitespace())
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        near("touches", numbers[0], 200.0, 5.0);
+        assert!(numbers[0] <= 200.0);
+        near("joined", numbers[1], 100.0, 5.0);
+    }
+}

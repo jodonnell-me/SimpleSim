@@ -69,6 +69,11 @@
 //!   mean, as a sheet cannot get thicker or thinner. The solid gets forces that are linear over
 //!   the thickness. The real ones are higher at both sides of the sheet, so within about one
 //!   thickness the stress in the solid is not right.
+//!   If the edge is **inside** the solid, as that of a wall that is cast into a block, the sheet is held where it comes out,
+//!   and not at its edge: otherwise it would bend all the way down as if there were no block. The strip inside hangs on it
+//!   and carries nothing. That is so from 1.5 thicknesses on. Up to half a thickness, as for a wall that is drawn from the middle of
+//!   a plate, it is held at its edge with a stiff arm: there it bends hardly more, and with large elements in the plate
+//!   a hold at its surface was 17 % too stiff. In between the place moves evenly from one to the other.
 //! * **Face on face:** ⟦u⟧ over the common area, at the place where the two layers touch. The offset of
 //!   the middles, and the bending that comes from it, are in it. For two sheets also ⟦θ⟧ in the
 //!   sheets, which matters only where the area is narrower than the elements. Sliding holds ⟦u⟧
@@ -172,6 +177,8 @@ const LEAST_ON: f64 = 0.1;
 const MOSTLY_ON: f64 = 0.9;
 /// A web this many times as thick as its base holds the base over its own width.
 const THICKER: f64 = 1.2;
+/// Places that are looked at on the way from an edge inside a solid to its surface.
+const BURIED: usize = 32;
 /// Two edges are as near to each other's sheet if the difference is less than this share of the thickness.
 const AS_NEAR: f64 = 0.01;
 /// How far from the middle of the thicker of two sheets the thinner one begins to bend at their corner (mm): to the
@@ -247,6 +254,8 @@ pub(crate) struct SheetTie {
     pub edges: Vec<(usize, usize)>,
     /// Those of them that end on another sheet: of two edges on each other only one side.
     pub ending: Vec<(usize, usize)>,
+    /// Elements of a sheet inside the solid that it is joined to.
+    pub buried: BTreeSet<usize>,
     /// Whether both sides are edges, as at a corner.
     pub corner: bool,
     /// The elements at those edges that hold the other sheet over their own thickness.
@@ -1644,6 +1653,7 @@ impl Maker<'_> {
             spread: 0.0,
             edges: Vec::new(),
             ending: Vec::new(),
+            buried: BTreeSet::new(),
             corner: false,
             wide: BTreeSet::new(),
             notes: Vec::new(),
@@ -1999,6 +2009,86 @@ impl Maker<'_> {
             .ok_or_else(|| SolveError::Numerical("a shell element is on no face.".into()))
     }
 
+    /// All elements of the faces that these edges are of.
+    fn faces_of(&self, list: &[(usize, usize)]) -> Ground {
+        let faces = &self.mesh().shells.faces;
+        let on = |f: &&ShellFaceMesh| list.iter().any(|x| f.elements.contains(&x.0));
+        let all = faces.iter().filter(on).flat_map(|f| f.elements.clone());
+        self.thin.sheets_as_ground(all.collect())
+    }
+
+    /// The place of a sheet that is joined to a solid, for the share `t` of the edge `k` of element `e`: the middle of the
+    /// sheet, its normal, and where on the sheet that is if it is not the edge. An edge inside the solid hangs below the
+    /// place where the sheet comes out; see "Edge on a solid" in the module notes.
+    fn comes_out(
+        &self,
+        (e, k): (usize, usize),
+        t: f64,
+        (own, normals): (&Patch, &Patch),
+        whole: &Ground,
+        ground: &Ground,
+    ) -> (Point, Point, Option<Foot>) {
+        let (rs, way) = on_edge(k, t);
+        let (x, [dr, ds]) = own.point(rs);
+        let n = unit(normals.point(rs).0).unwrap_or_default();
+        let at_edge = (x, n, None);
+        let run: Point = std::array::from_fn(|c| way[0] * dr[c] + way[1] * ds[c]);
+        let Some(into) = unit(cross(n, run)) else {
+            return at_edge;
+        };
+        let inside = dot(into, sub(own.at[(k + 2) % 3], x)) > 0.0;
+        let into = if inside { into } else { into.map(|v| -v) };
+        // Down along the sheet to the face, twice for a face that is not flat.
+        let mut depth = 0.0;
+        for _ in 0..2 {
+            let from = add_scaled(x, depth, into);
+            let Some(foot) = ground
+                .patches
+                .nearest(from, self.far + largest(&ground.room))
+            else {
+                return at_edge;
+            };
+            let (_, [a, b]) = ground.patches.list[foot.patch].point(foot.rs);
+            let normal = unit(cross(a, b)).unwrap_or_default();
+            let slope = dot(normal, into);
+            if slope < 0.5 {
+                return at_edge;
+            }
+            depth += dot(sub(foot.at, from), normal) / slope;
+        }
+        // See "inside" at "Edge on a solid" in the module notes.
+        depth *= (depth / self.thin.sheet_of(e).0 - 0.5).clamp(0.0, 1.0);
+        if depth <= 0.0 {
+            return at_edge;
+        }
+        let near = whole.patches.nearest(add_scaled(x, depth, into), self.far);
+        let Some(foot) = near else {
+            return at_edge;
+        };
+        let normal = (self.thin.middle_of(whole.elements[foot.patch]))
+            .and_then(|m| Patch::new(&m.1))
+            .and_then(|p| unit(p.point(foot.rs).0));
+        (foot.at, normal.unwrap_or(n), Some(foot))
+    }
+
+    /// Notes the elements of a sheet between its edge and the place where it comes out of a solid.
+    fn buried(
+        &self,
+        own: &Patch,
+        (k, t): (usize, f64),
+        to: Point,
+        whole: &Ground,
+        list: &mut BTreeSet<usize>,
+    ) {
+        let from = own.point(on_edge(k, t).0).0;
+        for i in 0..=BURIED {
+            let x = add_scaled(from, i as f64 / BURIED as f64, sub(to, from));
+            if let Some(foot) = whole.patches.nearest(x, self.far) {
+                list.insert(whole.elements[foot.patch]);
+            }
+        }
+    }
+
     /// Edges of sheets on faces of a solid.
     fn edges_on_solid(
         &self,
@@ -2013,6 +2103,7 @@ impl Maker<'_> {
         let mut out = self.tie(Vec::new(), &middle);
         let (mut e_min, mut t_min) = (self.e_solid.unwrap_or(f64::INFINITY), f64::INFINITY);
         let mut h_min = f64::INFINITY;
+        let whole = self.faces_of(edges);
         for &(e, k) in edges {
             let nodes = self.mesh().shells.nodes_of(e);
             let corners = [nodes[k], nodes[(k + 1) % 3]];
@@ -2022,12 +2113,12 @@ impl Maker<'_> {
             let normals: Patch = (normals.and_then(|m| Patch::new(&m.1)))
                 .ok_or_else(|| SolveError::Numerical("a shell element has no normals.".into()))?;
             let reach = self.far + self.thin.room(e);
+            let out_at = |t: f64| self.comes_out((e, k), t, (&own, &normals), &whole, &ground);
             for (z, wz) in GAUSS {
                 let z = 0.5 * thick * z;
                 let place = |t: f64| {
-                    let rs = on_edge(k, t).0;
-                    let n = unit(normals.point(rs).0).unwrap_or_default();
-                    add_scaled(own.point(rs).0, z, n)
+                    let (x, n, _) = out_at(t);
+                    add_scaled(x, z, n)
                 };
                 let find = |t: f64| {
                     // The strip can lean against the face.
@@ -2041,7 +2132,16 @@ impl Maker<'_> {
                 for (from, to, patch) in there {
                     for (t, w) in points((from, to)) {
                         let (rs, way) = on_edge(k, t);
-                        let (first, m) = self.thin.shell_motion(&mut shells, e, rs)?;
+                        // Where the sheet comes out of the solid, if the edge is inside it.
+                        let (first, m) = match out_at(t).2 {
+                            None => self.thin.shell_motion(&mut shells, e, rs)?,
+                            Some(foot) => {
+                                self.buried(&own, (k, t), foot.at, &whole, &mut out.buried);
+                                out.shells.insert(whole.elements[foot.patch]);
+                                let at = whole.elements[foot.patch];
+                                self.thin.shell_motion(&mut shells, at, foot.rs)?
+                            }
+                        };
                         let (_, [dr, ds]) = own.point(rs);
                         let run: Point = std::array::from_fn(|c| way[0] * dr[c] + way[1] * ds[c]);
                         let Some(tangent) = unit(run) else { continue };

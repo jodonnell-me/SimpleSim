@@ -698,6 +698,21 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *The pressure:* it counts where the lid is open, inside the wall and beside it, the same as one part or as two
    (28 353 N up to a lid of 105, 29 016 N for 106; section 19, "Lids that go on beyond their wall").
 
+   *A wall that is cast into a block* (`corner_joints::a_wall_that_is_cast_into_a_block`). Block 100 × 100, held at one side; wall 80 long and 60
+   high above it, 100 N across its upper edge; the wall as a sheet drawn down to the far side of the block. Movement in 0.01 mm:
+
+   | Block/wall | Joined at its lower edge (before) | At its upright ends only (one version between) | Now, where it comes out | Standing on the block | One solid |
+   |---|---|---|---|---|---|
+   | 10/5 | 7.17 | 7.72 | 5.13 | 5.12 | 5.25 |
+   | 20/5 | 9.70 | 6.08 | 4.18 | 4.18 | 4.30 |
+   | 40/5 | 18.4 | 6.24 | 4.00 | 4.05 | 4.16 |
+   | 12/3 | 31.9 | 32.8 | 18.5 | 18.6 | 19.1 |
+   | 30/10 | 0.95 | refused | 0.63 | 0.64 | 0.63 |
+
+   The first two columns are from a review, with a slightly smaller movement in all cases (4.81 for 10/5 standing on the block). An edge less than
+   1.5 thicknesses deep is held between its own place and the surface, and up to half a thickness at its own place
+   (`walls_that_go_a_little_into_a_block`): there the wall moves up to 11 % too much, most at one thickness.
+
    *A lid that is not centred* (`corner_joints::a_lid_that_is_not_centred`). Its rim lies on the wall in one place and goes beyond it in
    another. The search took such a place for a corner of two edges, with the length where both ends touch. The wall was held all round
    all the same, so the movement was right within 1 %; but the length shown was too short, and the pressure was that of a
@@ -714,7 +729,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    Where the edge of the lid goes from inside the wall to beyond it (102, by 1 and 3°) 784 of 800 mm are joined: the lid ends
    there almost at the inner side of the wall. An edge that is joined on clearly less than it touches, by more than a tenth, has a note
-   with both lengths (`a_wall_that_is_joined_in_part`), whatever the reason.
+   with both lengths (`a_wall_that_is_joined_in_part`), whatever the reason. Both numbers are within 5 % for elements of 8 to 40 mm
+   (`how_long_an_edge_touches`).
 
    *Corners of two thicknesses* (`corner_joints::a_corner_of_two_thicknesses`). The same pots with walls and lids of other
    thicknesses, largest movement (mm) and the difference from one solid (Tet10, `table_unequal_solids`). "One part" has the middles joined;
@@ -1534,6 +1550,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    moments as they were calculated, but a stiff block also moves much of the moment to other places if the sheet is a thin
    round wall, which bends only within a few cm of the edge. Calculated again with the wall held at the block (two parts), the pot
    moves 8 % less, and the solid 11 %. A second solution of the equations would be needed.
+   *The same with two parts*, a thin wall and a thick lid that goes beyond it, lid to 106, against solids (0.1482 and 0.1147 mm): 4/12 +13 %
+   without a note, 6/12 +15 % with a note of 10 % (none with draft elements). From a review.
 
    The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
    much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that

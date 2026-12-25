@@ -79,6 +79,8 @@ pub struct ThinResults {
     pub slenderness: Vec<Slenderness>,
     /// Frames whose corners are softer than calculated.
     pub soft_corners: Vec<SoftCorners>,
+    /// Folded and joined sheets that are calculated much softer than the real part.
+    pub sheet_corners: Vec<SheetCorners>,
     /// Curved sheets with a pressure on the side that is not the drawn surface.
     pub drawn_surfaces: Vec<DrawnSurface>,
     /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
@@ -615,8 +617,8 @@ pub struct Slenderness {
     pub warning: Option<String>,
 }
 
-/// The corners of a frame of thin-walled beams give way, which the calculation does not know. For some
-/// joints there is an estimate, for the others only the points.
+/// The corners of a frame of thin-walled beams give way, and so does a thick beam where a thin one goes on. The
+/// calculation does not know that. For some joints there is an estimate, for the others only the points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoftCorners {
     /// The frame.
@@ -624,6 +626,9 @@ pub struct SoftCorners {
     /// An estimate of how much larger the movement is (0.1 = 10 %), from the corners that there is an
     /// estimate for; 0 if they matter little.
     pub share: f64,
+    /// The same from the places where a beam goes on as a much thicker one, which gives way there; 0 if that
+    /// matters little.
+    pub steps: f64,
     /// The points with joints that can matter and have no estimate.
     pub without_number: Vec<BeamPointId>,
     /// The warning in plain English.
@@ -634,8 +639,21 @@ impl SoftCorners {
     /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on, as for stress that is not shown, and
     /// always when there is no number that says how little it is.
     pub fn in_simple_mode(&self) -> bool {
-        self.share > WORTH_TELLING || !self.without_number.is_empty()
+        self.share + self.steps > WORTH_TELLING || !self.without_number.is_empty()
     }
+}
+
+/// Folded or joined sheets with short sides: each is calculated up to the middle of the other one, but the real
+/// corner is a block that hardly bends. Only there if it matters more than [`WORTH_TELLING`]; Simple mode
+/// shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetCorners {
+    /// The part, or the parts that joints connect.
+    pub parts: Vec<PartId>,
+    /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
 }
 
 /// A pressure acts on curved sheets of a part, and the drawn surface is not the side that it pushes on. The
@@ -694,6 +712,7 @@ impl ThinResults {
         let surfaces = self.drawn_surfaces.iter().filter(|d| d.in_simple_mode());
         limits
             .chain(stress.map(|w| w.text.as_str()))
+            .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
             .chain(surfaces.map(|d| d.text.as_str()))
             .collect()

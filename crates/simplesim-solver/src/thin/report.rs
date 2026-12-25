@@ -4,7 +4,7 @@
 use super::frames::{Frame, Rod};
 use super::limits::Limits;
 use super::push::add_across;
-use super::{Groups, Thin};
+use super::{Groups, SheetTie, Thin};
 use crate::assembly_report::{highest, volume_of};
 use crate::beam::Forces;
 use crate::element2d::TRI_EDGES;
@@ -41,15 +41,17 @@ const NOTHING: f64 = 1e-6;
 
 /// The averaged values of the sheets, and what else is summed up over the elements.
 pub(crate) struct Sheets {
-    nodes: usize,
+    pub(super) nodes: usize,
     /// For every node of every element the place of its value.
-    value_of: Vec<u32>,
+    pub(super) value_of: Vec<u32>,
     sums: Vec<(SheetValue, f64)>,
     /// For every value the push on its top and bottom, summed up like the value itself; see
     /// [`super::push`].
     pushes: Vec<[f64; 2]>,
     /// Area in the middle and volume of every element.
     sizes: Vec<(f64, f64)>,
+    /// The work of bending, pulling and shearing every element (N·mm).
+    pub(super) work: Vec<f64>,
     /// For every element the first one of its smooth sheet.
     pub(super) region: Vec<usize>,
 }
@@ -142,12 +144,15 @@ impl Sheets {
             pushes: vec![[0.0; 2]; sums.len()],
             sums,
             sizes: vec![(0.0, 0.0); count],
+            work: vec![0.0; count],
             region,
         }
     }
 
     /// Adds the results of element `e`.
-    pub fn add(&mut self, e: usize, shell: &Shell, results: &[NodeResult]) {
+    pub fn add(&mut self, e: usize, shell: &Shell, state: &[f64], results: &[NodeResult]) {
+        let forces = shell.end_forces(state);
+        self.work[e] = 0.5 * forces.iter().zip(state).map(|(f, u)| f * u).sum::<f64>();
         self.sizes[e] = (
             shell.over_area(Side::Middle, |_| 1.0),
             shell.over_volume(|_| 1.0),
@@ -178,7 +183,7 @@ impl Sheets {
         }
     }
 
-    fn values(&self) -> Vec<SheetValue> {
+    pub(super) fn values(&self) -> Vec<SheetValue> {
         let mean = |((v, count), push): (&(SheetValue, f64), &[f64; 2])| {
             let c = count.max(1.0);
             let mut out = SheetValue {
@@ -234,16 +239,24 @@ fn beam_forces(f: &Forces) -> BeamForces {
     BeamForces::from_list(f.list())
 }
 
+/// What the solution of the equations gives for the report.
+pub(crate) struct Solution<'a> {
+    /// The movements and turns of all nodes.
+    pub u: &'a [f64],
+    /// What the joints along beams need at the nodes.
+    pub along: &'a [f64],
+    pub ties: &'a [&'a SheetTie],
+}
+
 /// Everything about the shells and beams of a solved study; also fills in the stress and strain of
-/// their nodes in `fields`. `u`: the movements and turns of all nodes, and `along`: what the joints along
-/// beams need there.
+/// their nodes in `fields`.
 pub(crate) fn report(
     project: &Project,
     study: &Study,
     thin: &Thin,
     sheets: &Sheets,
     limits: &Limits,
-    [u, along]: [&[f64]; 2],
+    Solution { u, along, ties }: Solution,
     fields: &mut SolvedFields,
 ) -> ThinResults {
     let mesh = thin.mesh;
@@ -384,13 +397,22 @@ pub(crate) fn report(
     // A frame that carries next to nothing against the rest has only the rounding of the solution in it.
     let highest = |i: &ItemResult| i.highest_stress.map_or(0.0, |s| s.value);
     let most = out.items.iter().map(highest).fold(0.0, f64::max);
-    out.warnings.retain(|w| w.extra > NOT_WORTH * most);
+    out.warnings.retain(|w| {
+        // Against its own frame and material, not the study: a weak part beside a highly stressed one still
+        // needs the warning.
+        let own = (out.items.iter()).find(|i| i.item == StudyItem::Frame(w.frame));
+        let shown = own.map_or(0.0, highest);
+        let strength = own.and_then(|i| i.strengths.yield_strength);
+        let share = |of: f64| w.extra > NOT_WORTH * of;
+        shown > NOTHING * most && (share(shown) || strength.is_some_and(share))
+    });
     for f in &thin.frames {
         let own = (out.items.iter()).find(|i| i.item == StudyItem::Frame(f.frame.id));
         if own.is_some_and(|i| highest(i) > NOTHING * most) {
             out.soft_corners.extend(thin.soft_corners(f, u));
         }
     }
+    out.sheet_corners = thin.sheet_corners(sheets, ties, u);
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
     out.coarse_edges = limits.coarse_edges;
@@ -404,6 +426,8 @@ pub(crate) fn report(
     out.notes
         .extend(out.drawn_surfaces.iter().map(|d| d.text.clone()));
     out.notes.extend(limits.notes.iter().cloned());
+    out.notes
+        .extend(out.sheet_corners.iter().map(|c| c.text.clone()));
     out.notes
         .extend(out.soft_corners.iter().map(|c| c.text.clone()));
     out.notes

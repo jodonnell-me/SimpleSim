@@ -643,6 +643,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Lap joint of two strips, pulled: how far it bends, four pairs of meshes | beam theory (known forces) | −0.7 to +0.6 % | 3 % |
    | Square tube of four plates, twisted, elements of 20 and 8 mm | Bredt's formula; the exact section (−0.7 %) | −3.5; −2.3 % | 5 % |
    | Two strips on each other, bent: bonded; sliding | beam of twice the height; two beams | 0.07; 0.006 % | 0.2 % |
+   | Two sheets on each other, bonded or sliding, one end **moved** by 1 mm: the work of a load along these movements; the sum of two runs | the force that holds the end still under that load (Betti); one run with both | below 0.0001 %; round-off | 1e-3 %; 1e-8 |
    | The same with a solid as the lower strip | the same | 0.05; 0.03 % | 0.2 % |
    | Plate with a flat bar along it, the bar as a beam; as a second sheet | theory of composite sections, without shear | +1.3; +0.6 % | 1.5; 1 % |
    | Sheet on a thick block, bent; sheared along itself; pulled; elements of 20, 10 and 5 mm | one solid, Tet10 of 3 mm | −4.2 to −1.7; ±1; ±0.6 % | 5 % |
@@ -1076,9 +1077,73 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    with 4 beams −2.1 %; with four times as many beams all within 1 %. So beams that go on in a line or a
    smooth curve (up to 30° from one to the next) count as one member with the length of all, whatever their
    cross-sections. A piece shorter than its own height between others does not (the last row).
-   *Supports do not end a member:* a bar of 20 mm on supports every 40, 60, 100 and 200 mm moves up to 80 % more
-   or 30 % less than the solid on supports 4 mm wide, at long spans as at short ones, because of how the
-   supports hold it.
+   *A length between two supports counts by itself* (`limits_solids::table_spans`). A rectangle 20 mm high and 10
+   wide, both ends fixed, 100 N in the middle; the solid (Tet10 of 2.5 mm) is the span alone, pushed on a strip of
+   5 mm on its top and measured on its axis. How much more the beams move:
+
+   | Span (mm) | 30 | 40 | 50 | 100 | 200 |
+   |---|---|---|---|---|---|
+   | Span/height | 1.5 | 2 | 2.5 | 5 | 10 |
+   | Movement | +31.5 | +21.7 | +15.7 | +5.6 | +1.9 |
+   | The program | stops | stops | stops | warns | nothing |
+
+   With a free end of 400 mm behind the second support the program used to rate the span by the length of
+   both and said nothing. Now it says the same as for the span alone. The rest of the member still has the length
+   of all, so a pipe with supports a usual distance apart has no note. A span with less than 10 % of the
+   length **and** of the work of its frame is a detail with one note, as two clamps side by side on a long pipe. (An earlier
+   text here said that short spans were no worse than long ones. That came from supports 4 mm wide in the solid
+   against points in the beams, where the kind of support hid the rest: up to 80 % more or 30 % less, at every
+   span. How a real support holds a beam is still not in any note.) Only fixtures count as supports, not
+   other beams or joints.
+
+   *A step to a much thicker beam* (`limits_solids::table_steps`). The beams have the whole thicker section right from the
+   step; the material of the thick one gives way round the end of the thin one. In a line, held at one end, 100 N down,
+   sideways or along or 1 N·m at the other, sizes in mm. How much more the solid moves (Tet10, 1.5 or 2 mm
+   at the thin piece), and what the note says before it is rounded to 5:
+
+   | Pieces, load | Solid | Note |
+   |---|---|---|
+   | Ø60×300, Ø10×10, Ø60×300, down | +42.1 | 42 % |
+   | Ø60×300, Ø10×20, Ø60×300, down | +21.6 | 22 % |
+   | Ø60×300, Ø10×30, Ø60×300, down | +14.6 | 15 % |
+   | Ø30×200, Ø10×10, Ø30×200, down | +24.9 | 24 % |
+   | Ø30×200, Ø10×20, Ø30×200, down | +15.6 | 15 % |
+   | Ø30×200, Ø10×30, Ø30×200, down | +11.3 | 11 % |
+   | Ø20×100, Ø10×10, Ø20×100, down | +12.4 | 12 % |
+   | Ø20×100, Ø10×20, Ø20×100, down | +9.0 | – |
+   | Ø20×100, Ø10×30, Ø20×100, down | +7.1 | – |
+   | Ø15×100, Ø10×10, Ø15×100, down | +3.1 | – |
+   | Ø15×100, Ø10×20, Ø15×100, down | +2.6 | – |
+   | Ø15×100, Ø10×30, Ø15×100, down | +2.3 | – |
+   | Ø10×10, Ø60×600, down | +19.2 | 22 % |
+   | Ø10×10, Ø30×300, down | +16.0 | 17 % |
+   | Ø10×10, Ø20×200, down | +10.0 | 11 % |
+   | Ø40×200, Ø10×30, down | +7.0 | – |
+   | Ø40×200, Ø10×60, down | +8.0 | – |
+   | Ø40×200, Ø10×100, down | +5.8 | – |
+   | Ø40×100, Ø10×10, Ø40×100, pulled | +38.5 | 38 % |
+   | Ø40×100, Ø10×30, Ø40×100, pulled | +20.4 | 20 % |
+   | Ø20×100, Ø10×10, Ø20×100, pulled | +7.5 | – |
+   | Ø20×100, Ø10×30, Ø20×100, pulled | +5.6 | – |
+   | Ø40×100, Ø10×10, Ø40×100, twisted | +27.2 | 27 % |
+   | Ø40×100, Ø10×30, Ø40×100, twisted | +9.5 | – |
+   | Ø20×100, Ø10×10, Ø20×100, twisted | +10.4 | – |
+   | Ø20×100, Ø10×30, Ø20×100, twisted | +5.5 | – |
+   | 40 high × 40, 15 of 20 × 10, 40 × 40, down | +27.1 | 28 % |
+   | 40 high × 10, 15 of 10 × 10, 40 × 10, down | +31.7 | 31 % |
+   | 40 high × 40, 15 of 20 × 10, 40 × 40, sideways | +28.3 | 30 % |
+   | 40 high × 10, 15 of 10 × 10, 40 × 10, sideways | +5.9 | – |
+   | 30 × 10 high and wide, 15 of 20 × 10, 30 × 10, down | +3.9 | – |
+   | 40 × 15 high and wide, 15 of 10 × 10, 40 × 15, down | +26.7 | 23 % |
+   | Ø40×150, tube Ø20×2, 20 long, Ø40×150, down | +12.1 | 11 % |
+   | Ø40×150, tube Ø20×5, 20 long, Ø40×150, down | +15.4 | 14 % |
+
+   The estimate takes the end of the thin beam as a stiff round stamp on a large block (formulas in `thin/limits.rs`,
+   from K. L. Johnson, *Contact Mechanics*, to be checked). The numbers for how much less a block gives way that is not
+   much larger were fitted to these solids, so they agree partly by construction; the last four rows were
+   not used for it. The note comes from 10 % on, so a little more can be without one (10.4 % in the table).
+   Not measured: steps of other shapes than round bars, rectangles and tubes on them; those have no word. Where the thick beam is a tube there is the note
+   without a number, if a solid one would matter.
 
    *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
    long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,
@@ -1100,9 +1165,47 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Square tube 40 × 5 | 8 | +1.9, +1.9 |
 
    So a sheet with a fold or a joint along it gets the warning below 5 times as **wide** as thick, but never
-   stops the run. Between 5 and 10 a T pushed sideways moves up to 20 % too much without a warning; ribs that carry
-   along their length are within 1 %, and a warning would be wrong for them. These are sheets in the middle of
-   the walls; for sheets from picked faces the fold lies elsewhere, which can change the numbers.
+   stops the run. The width goes to where the middles meet, whichever side of a solid was picked. Ribs that carry
+   along their length are within 1 % and must have no more notes.
+
+   *Short sides that are pushed sideways* (`sheet_corners::table`). The calculation bends each sheet up to the middle of the
+   other one; the real corner is a block. Profiles 20 mm long, 100 N across the upper end, solids of Tet10 with 0.8 times the thinnest
+   sheet. How much more the sheets move than the solid, and in brackets what the note says before it is
+   rounded to 5. "–": no note. Free height by 4 mm thickness:
+
+   | Sheets of 4 mm | 3 | 5 | 7 | 9 | 12 |
+   |---|---|---|---|---|---|
+   | T, 30 mm to each side, middles | +27.2 (26) | +19.5 (19) | +15.2 (15) | +12.4 (13) | +9.7 (–) |
+   | The same picked on the solid | +2.4 (–) | +0.6 (–) | +0.1 (–) | −0.1 (–) | −0.3 (–) |
+   | Angle, foot 30 mm, middles or picked on either side | +6.7 (–) | +5.9 (–) | +5.4 (–) | +5.1 (–) | +4.5 (–) |
+   | Channel 60 mm wide on its base, middles or picked | +7.7 (–) | +4.6 (–) | +3.5 (–) | +2.5 (–) | +2.0 (–) |
+   | Square tube 32 mm wide inside on its base, middles | +15.6 (17) | +13.3 (15) | +11.4 (13) | +10.1 (11) | +8.4 (–) |
+   | The same picked outside | +16.7 (16) | +14.1 (14) | +11.9 (12) | +10.5 (11) | +8.7 (–) |
+
+   Other sizes, sheets in the middles, 20 and 32 mm high (thickness of the upright on that of the flat sheets):
+
+   | | 20 high | 32 high |
+   |---|---|---|
+   | T, 20 and 60 mm to each side | +22.8 (22), +13.8 (14) | +15.4 (15), +10.6 (11) |
+   | Angle, foot 20 and 60 mm | +8.1 (–), +3.1 (–) | +6.8 (–), +2.9 (–) |
+   | Z, 20 and 60 mm to each side | +7.8 (–), +3.1 (–) | +6.7 (–), +2.8 (–) |
+   | Tube, 20 and 60 mm wide | +15.8 (18), +9.5 (10) | +12.2 (14), +8.0 (–) |
+   | T 2 on 4, 3 on 4, 4 on 3, 4 on 2, 6 on 6 | +22.8 (23), +19.8 (20), +14.8 (17), +17.2 (20), +30.2 (29) | +14.4 (14), +13.4 (13), +11.8 (14), +15.1 (18), +20.6 (21) |
+   | Angle, the same | +12.4 (13), +7.2 (–), +4.7 (–), +4.7 (–), +9.0 (–) | +9.0 (–), +6.0 (–), +4.3 (–), +4.6 (–), +7.8 (–) |
+   | Channel, the same | +15.5 (19), +9.3 (11), −0.2 (–), −3.3 (–), +5.8 (–) | +9.7 (11), +5.8 (–), −0.3 (–), −2.3 (–), +3.8 (–) |
+   | Tube, the same | +30.6 (38), +19.7 (23), +7.1 (–), +1.5 (–), +17.5 (19) | +20.1 (23), +13.9 (16), +7.1 (–), +3.8 (–), +14.8 (16) |
+   | T, angle, Z pushed down along the upright | +11.1 (13), +1.3 (–), +4.2 (–) | +11.0 (13), +1.3 (–), +3.8 (–) |
+
+   The T of 20 mm as two parts in a joint, 120 mm long: −1.0 (–) if the upright is drawn to the side of the flat
+   sheet, as the real one is, and +12.5 (16) if it goes on to 0.5 mm from its middle.
+
+   The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
+   much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that
+   are joined. How much the block gives way was fitted with three numbers to the solids of the first table and those with other
+   thicknesses; the other widths, 6 mm and the loads along the upright were not used for it. It is told from 10 % on, and was
+   within a quarter of the difference (and 2 %) in all cases. It is an estimate of the movement at the load, for one
+   load; with several loads it is a mean of them. **Without a note though a little above 10 %:** a T picked on a solid and pushed
+   down along its upright, +10.4 and +10.3 %.
 
    *Held warping of solid bars.* Bars of 120 mm, held at one end and twisted with 5 N·m: highest von Mises stress
    (MPa) in solids with elements of 1 mm at the wall, in the middle and at some distances from the wall, and
@@ -1276,8 +1379,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 40 × 5, foot 3 | +3.7 | −2.5 | +2.5 % |
    | 40 × 3, foot 5 | +6.8 | +7.7 | +9.6 % |
    | 40 × 3, 60° | +8.6 | +9.8 | +10.8 % |
-   | 40 × 3, 120° | +0.9 | −3.1 | @A120 % |
-   | 40 × 3, 150° | +0.4 | −5.7 | @A150 % |
+   | 40 × 3, 120° | +0.9 | −3.1 | +1.8 % |
+   | 40 × 3, 150° | +0.4 | −5.7 | +1.6 % |
    | 20, 40, 80 × 3 with a Sliding joint | | | +6.8, +3.2, +1.5 % |
    | 40 × 3 on the block, pulled along the upright | | | −1.9 % |
 
@@ -1316,9 +1419,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 6 and 3 mm | end of the foot | 5.4 / 5.4 / 5.4 | 5.6 / 5.6 / 5.6 | 5.9 / 0.8 / 0.9 | 6.5 / −0.5 / −0.7 | 7.7 / −0.2 / −0.3 | 8.7 / 0.1 / 0.0 | 5.3 / 0.3 / 0.3 % |
    | 3 and 6 mm | end of the foot | 2.2 / 2.2 / 2.2 | 2.3 / 2.3 / 2.3 | 2.6 / 0.3 / 0.7 | 3.1 / −0.1 / −0.2 | 4.7 / 0.0 / −0.1 | 7.5 / 0.0 / −0.1 | 31.8 / 0.1 / 0.1 % |
    | 6 and 3 mm | on a block | 7.8 / 7.8 / 7.7 | 7.5 / 7.1 / 7.4 | 7.7 / −1.0 / 1.8 | 8.0 / −1.6 / −1.2 | 8.5 / −0.8 / −0.3 | 7.3 / −0.2 / 0.2 | −26.2 / −1.7 / −1.4 % |
-   | 3 and 6 mm | on a block | @T140 | @T150 | @T155 | @T160 | @T166 | @T170 | @T175 % |
+   | 3 and 6 mm | on a block | 2.0 / 1.8 / 1.9 | 3.8 / 3.8 / 3.6 | −5.8 / 6.8 / −0.5 | −6.2 / 1.7 / 2.1 | −2.7 / 0.8 / 2.3 | −3.3 / 0.3 / 1.9 | −4.5 / 0.5 / 0.0 % |
 
-   With outside elements of 8 mm the last three columns are −3.1 to +1.4 %. The step between 150 and 155° is where the
+   With outside elements of 8 mm the last three columns are −3.1 to +3.1 %. The step between 150 and 155° is where the
    wedge takes over from the corner (20 to 30° between the normals, mixed): the sheet theory of the corner is that much too soft. Sheets
    made of **drawn middles** do not change, as a drawing of middles does not say how the thickness changes; they get a note.
 
@@ -1333,19 +1436,19 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Block to x = | 0.5 | 1 | 1.5 | 2 | 2.5 | 2.9 | 3 | 3.1 | 4 | 5 |
    |---|---|---|---|---|---|---|---|---|---|---|
-   | Now | @E |
-   | Commit ade813e | not calculated | | | | | | | −9.5 (Tet10 refined at the corner) | −1.3 (4.5) | −0.5 (6) % |
+   | Now | −10.8; −19.3 | −11.8; −23.6 | −4.2; −13.8 | 0.5; −6.0 | 2.8; −1.3 | 3.0; 0.7 | 2.8; 0.7 | 1.5; −0.8 | 2.9; 1.6 | 3.0; 1.8 % |
 
    | Block from x = | −1 | 1 | 2 | 2.5 | 2.9 | 3 | 3.1 | 5 |
    |---|---|---|---|---|---|---|---|---|
-   | Now | @B |
+   | Now | 3.4; 2.3 | 4.9; 4.1 | 4.9; 4.9 | 4.6; 5.0 | 4.1; 4.6 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
    | Before | 3.4; 2.3 | 3.8; 2.4 | 1.9; 0.6 | 1.3; 1.8 | 0.7; 0.8 | 7.4; 8.1 | 7.6; 8.0 | 6.4; 5.9 % |
 
+   Before, nothing up to x = 3 was calculated (commit ade813e: the part could move freely), and it was −9.5 % at 3.1.
    To 0.1 mm the search finds no joint, for solids and sheets alike, and the run says that the part can move freely; to 1.5 mm (2.9
    mm) it finds none for sheets made of drawn middles (of the inside), whose drawn surface begins there. Below three quarters of the corner a note says that the
    movement can be up to a quarter too small. About 3 % are left as a step where the block begins right at the inside of the corner
    (solids: +0.7 %): there the solid corner still keeps the foot from bending up to x = 3, and the sheet bends from its middle at 1.5 on.
-   Legs of one thickness on a block near 180°, where the pad below the fold becomes nothing: @Q (before: a step of 3.6 % between 174 and 174.3°).
+   Legs of one thickness on a block near 180°, where the pad below the fold becomes nothing: +0.8 to +1.5 % from 165 to 176° (before: a step of 3.6 % between 174 and 174.3°).
 
    *What is left* is the theory of sheets. It bends the legs up to the point where the middles meet, half a thickness
    inside the solid corner, and joins them stiffly there. The error in movement falls with the length of the leg: about

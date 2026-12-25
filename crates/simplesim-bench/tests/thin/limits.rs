@@ -1400,6 +1400,241 @@ fn a_row_of_short_beams_is_one_member() {
     );
 }
 
+/// A length between two supports counts by itself: a free end beyond one of them does not make it more slender.
+/// Against solids of the span alone, both ends fixed and pushed in the middle, a rectangle 20 mm high moves 32,
+/// 22, 16 and 6 % too much on spans of 30, 40, 50 and 100 mm (`limits_solids::table_spans`).
+#[test]
+fn a_length_between_two_supports_counts_by_itself() {
+    if !gmsh() {
+        return;
+    }
+    let bar = SectionShape::Rectangle {
+        height: 20.0,
+        width: 10.0,
+    };
+    // Points along x, those that are held and how.
+    let run = |shape: SectionShape, at: &[f64], held: &[u32], kind: FixtureKind, pushed: u32| {
+        let m = Model::new();
+        let s = m.section("Bar", shape);
+        let places: Vec<Point> = at.iter().map(|x| [*x, 0.0, 0.0]).collect();
+        let n = at.len() as u32;
+        let f = m.frame(
+            "Bar",
+            &places,
+            (1..n).map(|i| beam(i, i, i + 1, s)).collect(),
+        );
+        m.fix(points(f, held), kind);
+        m.force(points(f, &[pushed]), [0.0, 0.0, -100.0]);
+        m
+    };
+    let fixed = || FixtureKind::Fixed;
+    let across = || FixtureKind::Displacement {
+        x: Some(0.0),
+        y: Some(0.0),
+        z: Some(0.0),
+        system: None,
+    };
+    for span in [30.0, 40.0, 50.0] {
+        for over in [0.0, 400.0] {
+            let mut at = vec![0.0, span / 2.0, span];
+            at.extend((over > 0.0).then_some(span + over));
+            let m = run(bar, &at, &[1, 3], fixed(), 2);
+            let count = format!("only {} times", span / 20.0);
+            let why = m.refused();
+            println!("{why}");
+            assert!(
+                why.contains("'Bar', beams 1, 2:") && why.contains(&count),
+                "{why}"
+            );
+            assert_eq!(why.contains("Between two supports"), over > 0.0, "{why}");
+        }
+    }
+    // The same warning with a free end and without.
+    for at in [&[0.0, 50.0, 100.0][..], &[0.0, 50.0, 100.0, 500.0]] {
+        let (warned, _) = limits_of(&run(bar, at, &[1, 3], fixed(), 2).run());
+        assert_eq!(warned.len(), 1);
+        assert!(
+            warned[0].starts_with(
+                "'Bar', beams 1, 2: only 5 times as long as the cross-section is high (100 mm against 20 mm)."
+            ),
+            "{warned:?}"
+        );
+    }
+    // Quiet: a long pipe on many supports a usual distance apart, with a free end that is short.
+    let pipe = SectionShape::RoundTube {
+        diameter: 60.0,
+        wall: 3.0,
+    };
+    let at: Vec<f64> = (0..=8)
+        .map(|i| 1000.0 * f64::from(i))
+        .chain([8050.0])
+        .collect();
+    let on = |at: &[f64], held: u32, pushed: u32| {
+        let m = run(pipe, at, &(2..=held).collect::<Vec<_>>(), across(), pushed);
+        let frame = m.project().study(m.study).unwrap().frames()[0];
+        m.fix(points(frame, &[1]), fixed());
+        limits_of(&m.run())
+    };
+    assert_eq!(on(&at, 9, 10), (vec![], vec![]));
+    // Two clamps side by side on it, which carry little of the bending: one note.
+    let (warned, small) = on(&[0.0, 1000.0, 2000.0, 2060.0, 3500.0], 5, 2);
+    println!("{small:?}");
+    assert!(
+        warned.is_empty() && small.len() == 1,
+        "{warned:?} {small:?}"
+    );
+    assert!(small[0].contains("1 short beam is less than 10 times"));
+    // What does not hold the bar across it does not divide it.
+    let m = run(bar, &[0.0, 40.0, 500.0], &[1], fixed(), 3);
+    let along = FixtureKind::Displacement {
+        x: Some(0.0),
+        y: None,
+        z: None,
+        system: None,
+    };
+    m.fix(
+        points(m.project().study(m.study).unwrap().frames()[0], &[2]),
+        along,
+    );
+    assert_eq!(limits_of(&m.run()), (vec![], vec![]));
+}
+
+/// The sentence counts the beams, not the groups with one cross-section.
+#[test]
+fn the_sentence_counts_the_beams() {
+    if !gmsh() {
+        return;
+    }
+    // A corner of a member of four beams, 120 mm, and one of two, 100 mm.
+    let m = Model::new();
+    let s = m.section("Bar", SectionShape::RoundBar { diameter: 20.0 });
+    let at = [
+        [0.0; 3],
+        [30.0, 0.0, 0.0],
+        [60.0, 0.0, 0.0],
+        [90.0, 0.0, 0.0],
+        [120.0, 0.0, 0.0],
+        [120.0, 50.0, 0.0],
+        [120.0, 100.0, 0.0],
+    ];
+    let f = m.frame("Hook", &at, (1..7).map(|i| beam(i, i, i + 1, s)).collect());
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    m.force(points(f, &[7]), [0.0, 0.0, 10.0]);
+    let (warned, _) = limits_of(&m.run());
+    println!("{warned:?}");
+    assert_eq!(warned.len(), 1);
+    assert!(warned[0].starts_with(
+        "'Hook': 6 beams are less than 10 times as long as their cross-section is high. The worst is beams 5, 6: \
+         only 5 times"
+    ));
+}
+
+/// A thin beam between thicker ones, or behind one: the thick one is calculated as stiff right from the step, but
+/// it gives way there. The note tells about how much. The movements of the solids are from
+/// `limits_solids::table_steps`.
+#[test]
+fn a_step_to_a_much_thicker_beam() {
+    if !gmsh() {
+        return;
+    }
+    let run = |pieces: &[(f64, f64)]| {
+        let m = Model::new();
+        let mut at = vec![[0.0; 3]];
+        let mut x = 0.0;
+        let mut beams = Vec::new();
+        for ((long, d), i) in pieces.iter().zip(1..) {
+            x += long;
+            at.push([x, 0.0, 0.0]);
+            let s = m.section(
+                &format!("D{d} {i}"),
+                SectionShape::RoundBar { diameter: *d },
+            );
+            beams.push(beam(i, i, i + 1, s));
+        }
+        let end = at.len() as u32;
+        let f = m.frame("Shaft", &at, beams);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[end]), [0.0, 0.0, -100.0]);
+        let r = m.run();
+        let moved = -r.displacement[node_at(&r, end)][2];
+        (
+            moved,
+            thin(&r).soft_corners.first().cloned(),
+            r.mesh.notes.clone(),
+        )
+    };
+    let neck = |big: f64, long: f64, l: f64| run(&[(long, big), (l, 10.0), (long, big)]);
+    for ((moved, soft, notes), solid) in [
+        (neck(60.0, 300.0, 10.0), 1.3625),
+        (neck(60.0, 300.0, 30.0), 3.38315),
+        (neck(30.0, 200.0, 10.0), 0.84774),
+        (neck(30.0, 200.0, 20.0), 1.32038),
+        (neck(20.0, 100.0, 10.0), 0.324369),
+        (run(&[(10.0, 10.0), (600.0, 60.0)]), 4.2959),
+    ] {
+        let soft = soft.expect("a note");
+        let missing = solid / moved - 1.0;
+        println!("{missing:.3} {soft:?}");
+        assert!(missing > 0.1 && soft.in_simple_mode());
+        assert!((soft.steps - missing).abs() < 0.15 * missing + 0.01);
+        assert_eq!(soft.share, 0.0);
+        assert!(soft.without_number.is_empty() && notes.contains(&soft.text));
+    }
+    let (_, soft, _) = neck(60.0, 300.0, 10.0);
+    let text = soft.unwrap().text;
+    println!("{text}");
+    assert!(text.contains("at points 2, 3") && text.contains("about 40 % larger"));
+    // Less than about a tenth, by the solids too (0.2 to 8 %).
+    for pieces in [
+        &[(100.0, 20.0), (30.0, 10.0), (100.0, 20.0)][..],
+        &[(100.0, 12.0), (10.0, 10.0), (100.0, 12.0)],
+        &[(200.0, 40.0), (100.0, 20.0)],
+        &[(50.0, 20.0), (50.0, 25.0), (50.0, 20.0), (50.0, 25.0)],
+        &[(40.0, 20.0), (300.0, 30.0), (40.0, 20.0)],
+    ] {
+        let (_, soft, notes) = run(pieces);
+        assert!(soft.is_none(), "{soft:?}");
+        assert!(!notes.iter().any(|n| n.contains("thicker one")));
+    }
+}
+
+/// A bar that goes on as a tube: how it is joined to the wall is not known, so there is no number. A pole of tubes that
+/// get thinner has no note.
+#[test]
+fn a_step_to_a_tube() {
+    if !gmsh() {
+        return;
+    }
+    let tube = |diameter: f64| SectionShape::RoundTube {
+        diameter,
+        wall: 2.0,
+    };
+    let run = |pieces: [(f64, SectionShape); 3]| {
+        let m = Model::new();
+        let mut at = vec![[0.0; 3]];
+        let mut beams = Vec::new();
+        for ((long, shape), i) in pieces.into_iter().zip(1..) {
+            at.push([at[at.len() - 1][0] + long, 0.0, 0.0]);
+            beams.push(beam(i, i, i + 1, m.section(&format!("S{i}"), shape)));
+        }
+        let f = m.frame("Pole", &at, beams);
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        m.force(points(f, &[4]), [0.0, 0.0, -10.0]);
+        thin(&m.run()).soft_corners.clone()
+    };
+    let bar = SectionShape::RoundBar { diameter: 15.0 };
+    let soft = run([(300.0, tube(40.0)), (20.0, bar), (300.0, tube(40.0))]);
+    println!("{soft:?}");
+    assert_eq!(soft[0].without_number, [BeamPointId(2), BeamPointId(3)]);
+    assert_eq!(soft[0].steps, 0.0);
+    let poles = [
+        (1000.0, tube(40.0)),
+        (1000.0, tube(30.0)),
+        (1000.0, tube(20.0)),
+    ];
+    assert!(run(poles).is_empty());
+}
+
 /// Only a moment that one member hands to another one bends the walls: a cantilever of a thin tube with side
 /// arms that nothing loads moves as it does without them, and has no note.
 #[test]

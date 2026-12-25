@@ -46,7 +46,8 @@ All notable user-visible changes. Newest first.
 - **Known limits.** Some bracket shapes on a solid block move too much: a foot thicker than the
   upright, or less than 90 degrees between the legs. Two shapes are about 10 % too high (foot 5 mm
   and upright 3 mm; 60 degrees). Others are 14 % (6 and 3 mm), 24 % (8 and 3 mm), 21 % (45 degrees)
-  and 47 % (30 degrees) too high. The results have a note. Adaptive meshing of a solid can stop just
+  and 47 % (30 degrees) too high. The results have a note. One shell part with two thicknesses at a
+  corner moves 12 % to 40 % too much, with a note in nearly all tested shapes. Adaptive meshing of a solid can stop just
   above the target error (#381).
 - **Help** pages now show numbered steps as a list.
 

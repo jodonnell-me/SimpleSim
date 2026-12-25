@@ -411,8 +411,11 @@ The plan after 0.9.6 is below. The order can change after your comments.
 - **Adaptive meshing** refuses draft shells. Set the shells to High quality.
 - **Adaptive meshing of solids** can stop just above the target error, with the message that no
   area is left that a finer mesh would improve. Look at the error that it shows.
-- **Pressure on a lid that is a little wider than its wall** (shells): the total force can be wrong,
-  by up to about 22 % in our test of two parts, and by 2 to 7 % in one part. Check the reactions.
+- **One shell part with two thicknesses** moves too much where the two meet at a corner: 12 % to 40 %
+  in our tests. A note tells you the estimate. One tested shape has no note: a round pot with a
+  4 mm wall and a 12 mm lid (12 % too much). Two parts with a joint are more exact (up to 6 %).
+- **Large elements at a T joint** of shells (40 mm in our test) make it 10 % to 12 % too stiff. There
+  is no note. Use a smaller element size there.
 - **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.
 - **Some bracket shapes on a solid block** move too much: a foot thicker than the upright, or less
   than 90 degrees between the legs. Our tests with a 3 mm upright gave 10 % for a 5 mm foot, 14 %

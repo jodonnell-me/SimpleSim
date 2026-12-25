@@ -98,8 +98,9 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (owner: "Just show a note").
 - Adaptive meshing of solids can stop just above the target: #381, later (owner).
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
-- The total force of a pressure on a lid a little wider than its wall can be up to about 22 % off; a note is shown
-  for two parts, not for one part (2 to 7 % too low).
+- One part with two sheet thicknesses at a corner moves 12 % to 40 % too much. A note gives the estimate, within
+  6 points of the solids. One tested shape has no note: a round pot with a 4 mm wall and a 12 mm lid (+12 %).
+- Large elements (40 mm) on a T joint make it 10 % to 12 % too stiff, without a note.
 - Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. The screens branch has not
   been tested on Windows.

@@ -71,9 +71,10 @@ use crate::element2d::TRI_EDGES;
 use crate::shell::{Shell, Side};
 use crate::solve::SolveError;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
+use crate::ties::Grid;
 use simplesim_core::run::{Point, ShellFaceMesh, ShellMesh};
 use simplesim_core::shell::SurfacePosition;
-use simplesim_core::thin_results::PushedSide;
+use simplesim_core::thin_results::{CoveredLoad, PushedSide};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// By side (top, bottom): ∫ v dA on the drawn surface and on the real side, with the size v of the pressure.
@@ -208,6 +209,62 @@ fn nearest(line: &[Point], x: Point) -> (f64, Point) {
     (s, sum(&line_shape(s, line.len()).0))
 }
 
+/// A box round such a line. One with three nodes stays between its ends and the point that both its tangents there go
+/// through (its Bézier points).
+fn box_of_line(line: &[Point]) -> (Point, Point) {
+    let mut all = line[..2].to_vec();
+    if let Some(m) = line.get(2) {
+        all.push([0, 1, 2].map(|c| 2.0 * m[c] - 0.5 * (line[0][c] + line[1][c])));
+    }
+    let lo = [0, 1, 2].map(|c| all.iter().map(|x| x[c]).fold(f64::INFINITY, f64::min));
+    let hi = [0, 1, 2].map(|c| all.iter().map(|x| x[c]).fold(f64::NEG_INFINITY, f64::max));
+    (lo, hi)
+}
+
+/// The nearest place on many edges.
+#[derive(Debug, PartialEq)]
+struct Near<'l> {
+    /// How far it is (mm).
+    far: f64,
+    /// Where along the edge, 0 to 1.
+    along: f64,
+    place: Point,
+    edge: (usize, usize),
+    /// At the nodes of the edge.
+    normals: &'l [Point],
+}
+
+/// Many edges, to look for the nearest one.
+struct Lines<'l> {
+    list: &'l [Line],
+    grid: Grid,
+}
+
+impl<'l> Lines<'l> {
+    fn new(list: &'l [Line], far: f64) -> Self {
+        let boxes: Vec<(Point, Point)> = list.iter().map(|o| box_of_line(&o.1)).collect();
+        let grid = Grid::new(&boxes, far);
+        Self { list, grid }
+    }
+
+    /// The nearest one to `x`, if not farther away than `reach`; the first of several that are as near.
+    fn nearest(&self, x: Point, reach: f64) -> Option<Near<'l>> {
+        let near = (self.grid).near((x.map(|v| v - reach), x.map(|v| v + reach)));
+        let all = near.into_iter().map(|i| {
+            let (edge, line, normals) = &self.list[i];
+            let (along, place) = nearest(line, x);
+            Near {
+                far: norm(sub(place, x)),
+                along,
+                place,
+                edge: *edge,
+                normals,
+            }
+        });
+        (all.min_by(|a, b| a.far.total_cmp(&b.far))).filter(|x| x.far <= reach)
+    }
+}
+
 /// The edges of other parts beside those that joints hold, by the corners of the edge in the mesh. `flat`: whether the
 /// sheet of an element is flat. Not where both are, and in line.
 fn guests(
@@ -230,24 +287,18 @@ fn guests(
                     )
                 })
                 .collect();
-            let find = |x: Point| {
-                let all = others.iter().map(|(id, line, normals)| {
-                    let (s, place) = nearest(line, x);
-                    (norm(sub(place, x)), s, place, id, normals)
-                });
-                all.min_by(|a, b| a.0.total_cmp(&b.0))
-            };
+            let others = Lines::new(&others, meet.far);
+            let find = |x: Point, reach: f64| others.nearest(x, reach);
             for &(e, k) in &meet.edges[side] {
                 let t = shells.tris[e];
                 let [a, b] = TRI_EDGES[k].map(|i| t[i]);
                 let (x, y) = (nodes[a], nodes[b]);
                 let middle = std::array::from_fn(|c| 0.5 * (x[c] + y[c]));
-                let Some((far, _, _, &(other, edge), _)) = find(middle) else {
+                let length = norm(sub(x, y));
+                let Some(near) = find(middle, meet.far + 0.05 * length) else {
                     continue;
                 };
-                if far > meet.far + 0.05 * norm(sub(x, y)) {
-                    continue;
-                }
+                let (far, (other, edge)) = (near.far, near.edge);
                 let beside = Beside::new(shells, nodes, other, edge);
                 let own = shells.normals[e][0];
                 if flat(e) && flat(other) && norm(cross(own, beside.normal)) < SAME {
@@ -259,8 +310,14 @@ fn guests(
                 }
                 let ids = shells.nodes_of(e);
                 let at = of_edge(k, ids.len()).filter_map(|i| {
-                    let (_, s, place, _, normals) = find(nodes[ids[i]])?;
-                    let (h, _) = line_shape(s, normals.len());
+                    // That place is not farther from here than the one found from the middle, but for a bent edge.
+                    let Near {
+                        along,
+                        place,
+                        normals,
+                        ..
+                    } = find(nodes[ids[i]], far + 2.0 * length)?;
+                    let (h, _) = line_shape(along, normals.len());
                     let sum = (h.iter().zip(normals))
                         .fold([0.0; 3], |sum, (h, n)| add_scaled(sum, *h, *n));
                     Some((ids[i], place, unit(sum)?))
@@ -536,7 +593,7 @@ impl Thin<'_> {
 
     /// Where a sheet stands on a face with a pressure, which counts below its end too although nothing can push there:
     /// a note where that is more than 1 % of the load of the part.
-    pub(super) fn covered(&self, part: &ShellPart) -> Vec<String> {
+    pub(super) fn covered(&self, part: &ShellPart) -> Vec<CoveredLoad> {
         let (shells, nodes) = (&self.mesh.shells, &self.mesh.nodes);
         let mut load: BTreeMap<usize, [f64; 2]> = BTreeMap::new();
         for p in (self.pushes.iter()).filter(|p| part.elements.contains(&p.element)) {
@@ -574,14 +631,20 @@ impl Thin<'_> {
                 covered += load[on][side] * face.thickness * norm(sub(b, a));
             }
             if covered > TOLD * all {
-                out.push(format!(
+                let share = covered / all;
+                let text = format!(
                     "Part '{}': the pressure on it also counts below the edge of the sheet that stands on it \
                      (joint '{}'). That is about {:.0} % of its load. Split the face there and leave that strip out if it \
                      matters.",
                     part.name,
                     s.joint,
-                    100.0 * covered / all
-                ));
+                    100.0 * share
+                );
+                out.push(CoveredLoad {
+                    part: part.id,
+                    share,
+                    text,
+                });
             }
         }
         out
@@ -664,4 +727,59 @@ fn line_shape(s: f64, nodes: usize) -> (Vec<f64>, Vec<f64>) {
         ],
         vec![4.0 * s - 3.0, 4.0 * s - 1.0, 4.0 - 8.0 * s],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid finds the same edge as a look at all of them, to the last bit, also where several are as near.
+    #[test]
+    fn the_nearest_edge_by_the_grid() {
+        // Edges of a ring, bent, and of a straight line; neighbours share their ends.
+        let mut list: Vec<Line> = Vec::new();
+        for i in 0..300 {
+            let at = |t: f64| {
+                let a = (i as f64 + t) * 0.02;
+                if i < 200 {
+                    [50.0 * a.cos(), 50.0 * a.sin(), 3.0 * a]
+                } else {
+                    [a, 7.0, 1.0]
+                }
+            };
+            let line = if i % 3 == 0 {
+                vec![at(0.0), at(1.0)]
+            } else {
+                vec![at(0.0), at(1.0), at(0.5)]
+            };
+            let normals = vec![[0.0, 0.0, 1.0]; line.len()];
+            list.push(((i, i % 3), line, normals));
+        }
+        let lines = Lines::new(&list, 0.5);
+        let mut found = 0;
+        for i in 0..2000 {
+            // Places near the edges, and just on their ends.
+            let own = &list[(i * 7) % 300].1;
+            let by = if i % 4 == 0 {
+                0.0
+            } else {
+                0.01 * (i % 97) as f64
+            };
+            let x = [own[0][0] + by, own[0][1] - 0.7 * by, own[0][2] + 0.4 * by];
+            let reach = 0.3 + 0.001 * i as f64;
+            let all = list.iter().map(|(id, line, _)| {
+                let (s, place) = nearest(line, x);
+                (norm(sub(place, x)), s, place, *id)
+            });
+            let want = all
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .filter(|x| x.0 <= reach);
+            let got = lines
+                .nearest(x, reach)
+                .map(|g| (g.far, g.along, g.place, g.edge));
+            assert_eq!(got, want);
+            found += usize::from(got.is_some());
+        }
+        assert!(found > 1000 && found < 2000, "{found}");
+    }
 }

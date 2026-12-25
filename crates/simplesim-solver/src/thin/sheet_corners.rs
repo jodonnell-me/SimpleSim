@@ -122,7 +122,8 @@ impl Thin<'_> {
     ///
     /// The other sheet goes on below it, and bends in the calculation where the real one is held by the block. Its
     /// moment m changes there by the moment M that it takes over. With m̄ the mean of both sides the sum of their
-    /// squares is 2 m̄² + M²/2; if it goes on to one side only, it is M².
+    /// squares is 2 m̄² + M²/2; if it goes on to one side only, it is M². So it is at a corner of two edges, also if one
+    /// sheet goes on a little beyond the other: nothing is on that strip. Such a corner gives way as a fold of one part.
     fn at_joint(&self, sheets: &Sheets, values: &[SheetValue], tie: &SheetTie, own: &Meets) -> f64 {
         /// An element of the other sheet.
         struct Other {
@@ -134,6 +135,8 @@ impl Thin<'_> {
             beside: [bool; 2],
             /// Where its middle is.
             side: usize,
+            /// How far it ends beside the middle of this sheet, if it does not go on beyond it.
+            short: f64,
             moment: f64,
         }
         let shells = &self.mesh.shells;
@@ -158,6 +161,10 @@ impl Thin<'_> {
                     soft: self.softness(*e)?,
                     beside: [on(1.0), on(-1.0)],
                     side: usize::from(away(at) < 0.0),
+                    short: m[..3]
+                        .iter()
+                        .map(|c| away(*c).abs())
+                        .fold(f64::INFINITY, f64::min),
                     moment: moments.sum::<f64>() / 3.0,
                 })
             })
@@ -165,7 +172,8 @@ impl Thin<'_> {
         let Some(near) = others.iter().min_by(|a, b| a.far.total_cmp(&b.far)) else {
             return 0.0;
         };
-        let give = GIVES[1] * 0.5 * (own.thickness + near.thickness);
+        let gives = GIVES[usize::from(!tie.corner)];
+        let give = gives * 0.5 * (own.thickness + near.thickness);
         let ends = own.work() * (near.reach - give);
         // Those about as near as the nearest one.
         let here = || others.iter().filter(|o| o.far < 2.0 * near.far);
@@ -180,7 +188,7 @@ impl Thin<'_> {
         let moment = own.moment();
         let taken = dot(moment, moment);
         let both = (0..2).all(|k| here().any(|o| o.beside[k]));
-        let squares = if both {
+        let squares = if both && !tie.corner {
             2.0 * mean * mean + 0.5 * taken
         } else {
             taken
@@ -189,7 +197,9 @@ impl Thin<'_> {
         let over = if tie.wide.contains(&own.element) {
             0.0
         } else {
-            0.5 * own.thickness - give
+            let short = here().map(|o| o.short).fold(f64::INFINITY, f64::min);
+            let short = if tie.corner && !both { short } else { 0.0 };
+            0.5 * own.thickness - short - give
         };
         ends + over * own.length * near.soft * squares
     }
@@ -257,7 +267,7 @@ impl Thin<'_> {
             }
         }
         for tie in ties {
-            for (e, k) in &tie.edges {
+            for (e, k) in &tie.ending {
                 if let Some(own) = meets(*e, *k) {
                     extra.push((*e, self.at_joint(sheets, &values, tie, &own)));
                 }

@@ -22,7 +22,13 @@
 //!   ends in that direction, so that slanted ends are right. Where the solid does **not** end
 //!   within [`GOES_ON`] thicknesses, its material goes on into the next sheet: two sheets of one
 //!   solid with a strip between them that no picked face covers, as below a wall.
-//!   If the other sheet has a free edge there too, the joint is edge on edge.
+//!   If the other sheet has a free edge there too that runs the same way, the joint is edge on
+//!   edge.
+//!   An edge that goes **through** the other sheet, as the end of a wall does at the plate that the
+//!   wall stands on, touches it over that thickness only ([`CROSSES`]). That is no joint where the two
+//!   sheets are joined along another edge: the end of the wall would be held by whatever holds the
+//!   plate. Elsewhere it is one if at least half of the edge touches, as at the end of a narrow
+//!   lug on the end of a thick plate, or if no other joints connect the two sheets.
 //! * **A face on a face** (lap joint, sheet on a block): the two layers touch or lie in each
 //!   other. The area is measured on triangles that get smaller along its border.
 //! * **A beam along a sheet, or the end of a beam on one.** The beam's cross-section, turned
@@ -61,6 +67,11 @@ const GOES_ON: f64 = 3.0;
 /// Faces lie on each other if the cosine between their normals is above this (about 25°), as for
 /// solids.
 const PARALLEL: f64 = 0.9;
+/// An edge goes through a sheet, and does not run along it, if the sine of the angle between them is
+/// above this (30°): it is then not longer inside the sheet than twice the thickness.
+const CROSSES: f64 = 0.5;
+/// Two edges run the same way if the cosine between them is above this (45°).
+const SAME_WAY: f64 = 0.7;
 /// A beam runs along a sheet if the sine of the angle between them is below this (30°).
 const RUNS_ALONG: f64 = 0.5;
 /// Elements in a full circle of the meshes that are compared.
@@ -112,6 +123,8 @@ struct Rim {
     normal: V,
     /// Along the sheet, out of it.
     out: V,
+    /// Along the edge.
+    along: V,
     /// Length that it stands for (mm).
     length: f64,
 }
@@ -178,7 +191,8 @@ impl Edge {
                     distance: 0.0,
                 };
                 let normal = sheet.normal(&foot);
-                let Some(mut way_out) = unit(cross(along, normal)) else {
+                let (Some(mut way_out), Some(run)) = (unit(cross(along, normal)), unit(along))
+                else {
                     continue;
                 };
                 // Away from the corner opposite.
@@ -189,6 +203,7 @@ impl Edge {
                     at,
                     normal,
                     out: way_out,
+                    along: run,
                     length: norm(along) / each as f64,
                 });
             }
@@ -558,12 +573,14 @@ impl<'a> Search<'a> {
     }
 
     /// The stretch of a free edge that touches a sheet, and the free edges of that sheet that it
-    /// meets there (when it does so along most of the stretch).
+    /// runs along there (when it does so along most of the stretch). `through`: only the places where
+    /// the edge goes through the sheet or only those where it runs along it; all if `None`.
     fn seam(
         &self,
         (a, edge): (&Body, &Edge),
         (b, on): (&Body, usize),
         limit: f64,
+        through: Option<bool>,
     ) -> Option<(Seen, Vec<PartEdgeId>)> {
         let own = &a.sheets[edge.sheet];
         let other = &b.sheets[on];
@@ -573,11 +590,15 @@ impl<'a> Search<'a> {
             let Some(seen) = self.end_touches((a, own), &rim, (b, other), limit) else {
                 continue;
             };
-            out.add(seen);
             let middle = add(rim.at, scale(rim.normal, own.middle));
             let Some((_, foot)) = other.middle_near(middle) else {
                 continue;
             };
+            let crosses = dot(rim.along, other.normal(&foot)).abs() > CROSSES;
+            if through.is_some_and(|t| t != crosses) {
+                continue;
+            }
+            out.add(seen);
             // Beside which free edge of the other sheet, if any.
             for e in b.edges.iter().filter(|e| e.sheet == on) {
                 let near = e.pieces.iter().any(|(patch, k)| {
@@ -586,7 +607,9 @@ impl<'a> Search<'a> {
                     // An edge is not farther than twice its length from its own ends.
                     let [p, q] = [patch.at[*k], patch.at[(*k + 1) % 3]];
                     let size = norm(sub(p, q)) + limit;
+                    let way = unit(sub(q, p)).unwrap_or_default();
                     norm(sub(foot.at, p)) <= 2.0 * size
+                        && dot(way, rim.along).abs() > SAME_WAY
                         && nearest_on(patch, line, foot.at) <= limit + self.room()
                 });
                 if near {
@@ -813,6 +836,10 @@ impl<'a> Search<'a> {
         // Of every edge the faces of another part that it touches, or the edges it meets.
         let mut on_faces: Vec<Seam> = Vec::new();
         let mut on_edges: Vec<Seam> = Vec::new();
+        // Edges that go through a sheet, see the module notes.
+        let mut through: Vec<Seam> = Vec::new();
+        // Those of them that touch with less than half of their length.
+        let mut short: BTreeSet<(PartId, PartEdgeId)> = BTreeSet::new();
         for a in self.bodies.iter().filter(|b| !b.solid) {
             for edge in &a.edges {
                 let own = &a.sheets[edge.sheet];
@@ -837,14 +864,36 @@ impl<'a> Search<'a> {
                         if !near(ends, on.patches.bounds(), reach) {
                             continue;
                         }
-                        let Some((seen, met)) = self.seam((a, edge), (b, y), limit) else {
+                        let seam = |through| self.seam((a, edge), (b, y), limit, Some(through));
+                        let least = own.thickness.max(on.thickness).max(self.strip);
+                        // Else it is only the corner of a sheet beside another one.
+                        let enough = |s: &Seen| s.amount > least.min(0.9 * edge.length);
+                        let Some((seen, met)) = seam(false).filter(|s| enough(&s.0)) else {
+                            let half = |s: &Seen| s.amount > 0.5 * edge.length;
+                            let some = |s: &Seen| half(s) || enough(s);
+                            if let Some((seen, _)) = seam(true).filter(|s| some(&s.0)) {
+                                if !half(&seen) {
+                                    short.insert((a.part, edge.id));
+                                }
+                                let here = |s: &&mut Seam| {
+                                    (s.part, s.edge, s.other) == (a.part, edge.id, b.part)
+                                };
+                                match through.last_mut().filter(here) {
+                                    // Two faces side by side, at the same place.
+                                    Some(s) => s.faces.push(on.face),
+                                    None => through.push(Seam {
+                                        part: a.part,
+                                        edge: edge.id,
+                                        owner: own.face,
+                                        other: b.part,
+                                        faces: vec![on.face],
+                                        edges: Vec::new(),
+                                        seen,
+                                    }),
+                                }
+                            }
                             continue;
                         };
-                        // Only the corner of a sheet beside another one.
-                        let least = own.thickness.max(on.thickness).max(self.strip);
-                        if seen.amount <= least.min(0.9 * edge.length) {
-                            continue;
-                        }
                         if met.is_empty() {
                             faces.push((on.face, seen));
                         } else {
@@ -875,6 +924,26 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        // Not where the same two sheets, or this edge and the part, are joined along an edge.
+        let joined = |a: &Seam| {
+            (on_faces.iter().chain(&on_edges)).any(|s| {
+                let of = |s: &Seam, part, face| s.part == part && s.owner == face;
+                let on = |s: &Seam, part, face| s.other == part && s.faces.contains(&face);
+                let edge = (s.part, s.edge, s.other) == (a.part, a.edge, a.other);
+                edge || (a.faces.iter()).any(|f| {
+                    of(s, a.part, a.owner) && on(s, a.other, *f)
+                        || of(s, a.other, *f) && on(s, a.part, a.owner)
+                })
+            })
+        };
+        let groups = self.groups(laps, on_faces.iter().chain(&on_edges));
+        let group = |part: PartId, face: FaceId| groups.get(&(part, face));
+        through.retain(|s| {
+            let own = group(s.part, s.owner);
+            let held = || s.faces.iter().any(|f| group(s.other, *f) == own);
+            !joined(s) && !(short.contains(&(s.part, s.edge)) && held())
+        });
+        on_faces.extend(through);
         // Two edges find each other twice.
         let mut kept: Vec<Seam> = Vec::new();
         for s in on_edges {
@@ -949,6 +1018,42 @@ impl<'a> Search<'a> {
             },
             facts: s.seen.facts(true),
         }));
+    }
+
+    /// Which sheets and solids are connected, by their meshes and by these joints: for every face the number of its
+    /// group.
+    fn groups<'s>(
+        &self,
+        laps: &BTreeSet<(PartId, FaceId, PartId, FaceId)>,
+        seams: impl Iterator<Item = &'s Seam>,
+    ) -> BTreeMap<(PartId, FaceId), usize> {
+        let mut out = BTreeMap::new();
+        let mut links: Vec<[(PartId, FaceId); 2]> = Vec::new();
+        for b in &self.bodies {
+            for s in &b.sheets {
+                let number = out.len();
+                out.insert((b.part, s.face), number);
+            }
+            if b.solid {
+                let faces = b.sheets.windows(2);
+                links.extend(faces.map(|w| [0, 1].map(|k| (b.part, w[k].face))));
+            }
+            let pairs = b.connected.iter();
+            links.extend(pairs.map(|(x, y)| [*x, *y].map(|k| (b.part, b.sheets[k].face))));
+        }
+        links.extend(laps.iter().map(|(p, f, q, g)| [(*p, *f), (*q, *g)]));
+        for s in seams {
+            links.extend((s.faces.iter()).map(|f| [(s.part, s.owner), (s.other, *f)]));
+        }
+        for [a, b] in links {
+            let (Some(&x), Some(&y)) = (out.get(&a), out.get(&b)) else {
+                continue;
+            };
+            if x != y {
+                out.values_mut().filter(|v| **v == y).for_each(|v| *v = x);
+            }
+        }
+        out
     }
 
     /// Whether two edges run beside each other, not farther apart than their sheets are thick.
@@ -1034,8 +1139,8 @@ impl<'a> Search<'a> {
 
     fn beams_of(&self, frame: &BeamFrame, out: &mut Vec<FoundSheetJoint>) {
         for b in self.bodies.iter().filter(|b| !b.solid) {
-            // Every beam that lies on faces of this part.
-            let mut along: Vec<(Vec<BeamId>, Vec<FaceId>, Seen)> = Vec::new();
+            // Every beam that lies on faces of this part, in groups that are one joint each.
+            let mut along: Vec<Vec<Lying>> = Vec::new();
             let mut lying: BTreeSet<BeamPointId> = BTreeSet::new();
             for beam in &frame.beams {
                 let Some((ends, _, outline)) = self.outline_of(frame, beam.id) else {
@@ -1066,32 +1171,36 @@ impl<'a> Search<'a> {
                     continue;
                 }
                 lying.extend([beam.a, beam.b]);
-                let linked = |ids: &[BeamId]| {
-                    ids.iter()
-                        .filter_map(|i| frame.beam(*i))
-                        .any(|x| [x.a, x.b].contains(&beam.a) || [x.a, x.b].contains(&beam.b))
+                // All groups that it is connected to become one, so the order of the beams does not matter.
+                let new = Lying {
+                    beam: beam.id,
+                    ends: [beam.a, beam.b],
+                    on,
+                    seen,
                 };
-                let same = along.iter_mut().find(|(ids, faces, s)| {
-                    *faces == on
-                        && linked(ids)
-                        && (s.distance - seen.distance).abs() <= self.strip + 0.05 * s.distance
-                });
-                match same {
-                    Some((ids, _, s)) => {
-                        ids.push(beam.id);
-                        s.add(seen);
-                    }
-                    None => along.push((vec![beam.id], on, seen)),
-                }
+                let linked =
+                    |group: &mut Vec<Lying>| group.iter().any(|x| x.goes_on_in(&new, self.strip));
+                let mut group: Vec<Lying> = along.extract_if(.., linked).flatten().collect();
+                group.push(new);
+                along.push(group);
             }
-            out.extend(along.into_iter().map(|(beams, on, seen)| FoundSheetJoint {
-                a: Target::Beams {
-                    frame: frame.id,
-                    beams,
-                },
-                b: faces(b.part, on),
-                facts: seen.facts(true),
-            }));
+            for group in &mut along {
+                group.sort_by_key(|x| x.beam);
+            }
+            along.sort_by_key(|group| group.first().map(|x| x.beam));
+            for group in along {
+                let mut seen = Seen::default();
+                group.iter().for_each(|x| seen.add(x.seen));
+                let on = group.first().map(|x| x.on.clone()).unwrap_or_default();
+                out.push(FoundSheetJoint {
+                    a: Target::Beams {
+                        frame: frame.id,
+                        beams: group.into_iter().map(|x| x.beam).collect(),
+                    },
+                    b: faces(b.part, on),
+                    facts: seen.facts(true),
+                });
+            }
             // Ends of the others.
             for point in &frame.points {
                 if lying.contains(&point.id) {
@@ -1187,7 +1296,7 @@ impl<'a> Search<'a> {
                         Target::Faces { part, faces } => {
                             let q = self.body(*part)?;
                             for y in faces.iter().filter_map(|f| q.sheet(*f)) {
-                                add(self.seam((p, edge), (q, y), limit).map(|x| x.0));
+                                add(self.seam((p, edge), (q, y), limit, None).map(|x| x.0));
                             }
                         }
                         Target::PartEdges { part, edges } => {
@@ -1196,7 +1305,7 @@ impl<'a> Search<'a> {
                                 .filter_map(|e| Some(q.edge(*e)?.sheet))
                                 .collect();
                             for y in on {
-                                add(self.seam((p, edge), (q, y), limit).map(|x| x.0));
+                                add(self.seam((p, edge), (q, y), limit, None).map(|x| x.0));
                             }
                         }
                         _ => return None,
@@ -1233,6 +1342,24 @@ impl<'a> Search<'a> {
 
 /// The ends of a beam, its axes and the outline of its section.
 type Drawn = ([V; 2], [V; 3], Vec<[f64; 2]>);
+
+/// A beam that lies along faces of a part.
+struct Lying {
+    beam: BeamId,
+    ends: [BeamPointId; 2],
+    on: Vec<FaceId>,
+    seen: Seen,
+}
+
+impl Lying {
+    /// Whether they are one joint: they share a point and lie on the same faces at the same distance.
+    fn goes_on_in(&self, other: &Self, strip: f64) -> bool {
+        let (d, e) = (self.seen.distance, other.seen.distance);
+        self.on == other.on
+            && self.ends.iter().any(|p| other.ends.contains(p))
+            && (d - e).abs() <= strip + 0.05 * d.max(e)
+    }
+}
 
 /// An edge of a sheet that touches faces of another, or meets their edges.
 struct Seam {

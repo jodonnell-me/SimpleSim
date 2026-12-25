@@ -85,6 +85,8 @@ pub struct ThinResults {
     pub sheet_corners: Vec<SheetCorners>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
+    /// Pressures that also count below the edge of a sheet that stands on the face.
+    pub covered: Vec<CoveredLoad>,
     /// Somewhere a curved sheet is held, pushed at its edge or meets another one, and the elements there
     /// are larger than the narrow band in which it bends. A note says where.
     pub coarse_edges: bool,
@@ -636,6 +638,9 @@ pub struct SoftCorners {
     pub blocks: f64,
     /// The points with joints that can matter and have no estimate.
     pub without_number: Vec<BeamPointId>,
+    /// The points where a narrow beam presses on the thin wall of a wider tube, I or channel so much that the movement and the
+    /// stress are higher than shown.
+    pub pressed: Vec<BeamPointId>,
     /// The warning in plain English.
     pub text: String,
 }
@@ -647,6 +652,7 @@ impl SoftCorners {
         self.share + self.steps > WORTH_TELLING
             || self.blocks > 0.0
             || !self.without_number.is_empty()
+            || !self.pressed.is_empty()
     }
 }
 
@@ -675,6 +681,25 @@ pub struct PushedSide {
     pub share: f64,
     /// The note in plain English.
     pub text: String,
+}
+
+/// A sheet stands on a face with a pressure. The pressure also counts below its edge, where nothing can push. Only
+/// there if that is more than 1 % of the load of the part.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoveredLoad {
+    /// The part with the pressure.
+    pub part: PartId,
+    /// How much of its load that is (0.1 = 10 %).
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+impl CoveredLoad {
+    /// Whether Simple mode shows it too: from [`WORTH_TELLING`] on.
+    pub fn in_simple_mode(&self) -> bool {
+        self.share > WORTH_TELLING
+    }
 }
 
 /// What a [`Slenderness`] is about.
@@ -710,7 +735,9 @@ impl ThinResults {
         let limits = self.slenderness.iter().filter_map(|s| s.warning.as_deref());
         let stress = self.warnings.iter().filter(|w| w.in_simple_mode());
         let corners = self.soft_corners.iter().filter(|c| c.in_simple_mode());
+        let covered = self.covered.iter().filter(|c| c.in_simple_mode());
         limits
+            .chain(covered.map(|c| c.text.as_str()))
             .chain(stress.map(|w| w.text.as_str()))
             .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))

@@ -657,6 +657,45 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | The T without fixtures (inertia relief), pulled at the web: force of the joint | the plate's share of the volume | 1e-7 | 1e-6 |
    | Everything turned as one piece; the two sides swapped | no force; the same with the other sign | round-off | 1e-8 |
 
+   *A wall on a plate that is held at its end* (`corner_joints::a_wall_on_a_held_plate`). Plate 200 × 600, wall 100 high on
+   its middle, both 5 thick, only the end of the plate held, own weight: how far the free end goes down (mm).
+   "Three" and "two" are plates of three faces across and of two faces beside the wall.
+
+   | Elements | One part | Two parts before | Now | Three faces | Two faces |
+   |---|---|---|---|---|---|
+   | 20 mm | 0.472 | 0.310 | 0.477 | 0.478 | 0.474 |
+   | 8 mm | 0.502 | 0.428 | 0.502 | 0.503 | 0.502 |
+
+   Two causes. (1) The end of the wall goes through the end of the plate and touches it over 5 mm; that was found as a joint
+   of its own, so the fixture of the plate held the wall too. An edge that goes through a sheet is now no joint where
+   others connect the two sheets (`simplesim-mesh`, `sheet_joints.rs`). (2) Without that joint two parts moved 19 % **more** than
+   one (0.561 with 20 mm), as the last node of the wall could leave the plate: the last elements of a joined edge now have
+   a hat for their middle node too. One part itself is 7 % too stiff with 20 mm (0.509 with 4 mm).
+
+   *A lid that goes on beyond its wall* (`corner_joints::a_lid_that_goes_on_beyond_its_wall`). Tube, middle at 100 from the axis,
+   200 long, and a flat lid, both 10 thick, 1 MPa on the inside of the lid. How far its middle moves (mm), for a lid of this
+   radius as a second part, against the same thing as one part (%); wall and lid with elements of these sizes:
+
+   | Lid | 12, 12 | 12, 6 | 6, 12 | 24, 3 | draft 6, 6 |
+   |---|---|---|---|---|---|
+   | 100 | 0.1293 (0.0) | 0.1294 (0.0) | 0.1293 (0.0) | 0.1293 (0.0) | 0.1289 (0.0) |
+   | 102 | 0.1284 (−0.5) | 0.1297 (+0.4) | 0.1284 (−0.5) | 0.1291 (−0.1) | 0.1258 (−2.3) |
+   | 105 | 0.1300 (+0.8) | 0.1287 (−0.3) | 0.1300 (+0.8) | 0.1290 (−0.1) | 0.1277 (−0.7) |
+   | 106 | 0.1306 (+1.4) | 0.1300 (+0.8) | 0.1306 (+1.4) | 0.1301 (+0.9) | 0.1278 (−0.6) |
+   | 112 | 0.1283 (+0.6) | 0.1288 (+0.9) | 0.1283 (+0.6) | 0.1288 (+0.9) | 0.1263 (−0.7) |
+
+   One solid (Tet10 of 7 mm): 0.1138; one part of sheets is 13.5 % above it, as the corner of the solid is stiffer, and the note
+   says about that (section 19). A square pot with sides of 200: 0.186 to 0.188 up to a lid of 105, one solid 0.170.
+   Before, the side with the shorter elements was held. If that was the rim of the lid, it spanned from
+   outside to outside (0.143 for a lid of 105). If it was the wall, only the outermost ring of elements of the lid
+   could hold it (0.141 with 2.3 mm). Now the edge that is nearer to the other sheet is held, on the whole face. The order of the
+   parts changes nothing, and adaptive meshing from 30 mm stays within 1.1 % of one part.
+   *Less exact:* draft elements of 12 mm, down to −4.9 % for lids of 102 to 106, as the lid bends sharply at a line that
+   is not a side of its elements.
+   *The pressure:* up to the outside of the wall the load ends at the inside of the wall (28 353 N). A wider lid is a face that the
+   wall stands on, and the pressure counts below the wall and beyond it too (35 299 N for 106; the same as one part
+   29 016 N). A note tells the share below the wall. That hardly moves the middle of the lid, but it is in the reactions.
+
    *What sheets and beams cannot show.* Where two plates meet the material gives way a little, and
    where they overlap it is stiffer; neither is in a model of middles. That is the 3 % of the T, whose
    web is only 13 times as high as it is thick; it falls with longer plates. The corners of the frame
@@ -706,8 +745,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 12 (before) | 4.3, 9.6; 4.3, 9.7 | 2 241; 2 231 | 0.8093; 0.8087 |
    | 24 | 2.1, 4.6; 2.2, 4.9 | 2 270; 2 290 | 0.8053; 0.8052 |
    | 48 | 1.1, 2.3; 1.5, 3.6 | 2 288; 2 315 | 0.8045; 0.8053 |
-   | **96** | **0.6, 1.4; 1.0, 2.8** | **2 301; 2 319** | **0.8045; 0.8051** |
+   | **96** | **0.6, 1.3; 0.8, 2.1** | **2 302; 2 318** | **0.8038; 0.8038** |
    | 192 | 0.3, 0.6; 0.5, 1.0 | 2 303; 2 319 | 0.8043; 0.8043 |
+
+   (The rows but that of 96 were measured before the hats were laid out as below.)
 
    At the fixture itself the bending moment is up to 2 % above the theory with 96 elements (2.6 % with three nodes and
    40 mm). On six of the twelve meshes of the test every node is within 1.5 % for the moment; the worst is 3.1 %, with
@@ -730,6 +771,25 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    moment is up to 3.5 % off instead of 2.8. Bars of 100 mm on elements of 40 mm, beyond the edge of the sheet, on a
    curved sheet and over elements of 2 to 40 mm (`joints::a_bar_along_other_sheets`): drawn as one beam or as four they move
    the same within 0.2 % and have the same pull within 1 %, the same moment within 3 %.
+
+   *However it is drawn* (`thin/bars.rs`, `crates/simplesim-solver/src/thin/hats.rs`). The hats used to be put together from
+   the first end of each beam, in the order of the list, and a line was cut where the next beam was drawn the other way. The
+   turn about the beam was also summed with opposite signs there. Now their places follow from the
+   geometry alone: equal lengths along the whole line of beams that is on the sheet, seen the same from both
+   ends, and at corners and crossings one hat. The same bars with all, some or every second beam drawn from its other
+   end and another order of the list, largest difference in movement, force and moment, in shares of the largest:
+
+   | Bars (six and three nodes, 13 to 40 mm) | Before | Now |
+   |---|---|---|
+   | 600 mm on the sheet, twisted, as 1, 2, 4 beams | 5e-5, 1e-2, 2e-2 | below 1e-8 |
+   | beyond one or both ends of the sheet | 2e-2, 1e-1, 4e-1 | below 1e-8 |
+   | an arc of 16 beams, a ring of 48 | 3e-1, 4e-1, 8e-1 | below 1e-8 |
+   | a corner and a crossing | 1e-2, 5e-2, 1e-1 | below 1e-8 |
+
+   Drawn as one, two or four beams they move the same within 0.01 %, and the highest pull is the same within 1.2 %.
+   The highest moment is the same within 1.4 %, and within 4.3 % where the bar begins before the sheet does: it is
+   then a peak between two nodes. If the list has the beams so that one does not go on from any before it, the search
+   for joints makes two joints of one line; with those the moment differs by up to 1.2 %.
 
    *Cost:* a plate of 600 × 2000 mm with 50 bars along it, automatic mesh, highest use of memory of the whole run, one
    thread: 12 elements a bar 0.8 s and 104 MB (1 547 nodes), 48 1.6 s and 172 MB, 96 2.4 s and 297 MB (5 747 nodes). All
@@ -844,6 +904,19 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    recovery itself sees too little of the error of these elements in uneven meshes: the even meshes of the tables above are
    in the band. No factor would be right for all, so the number stays, and the text beside it says that the
    real error can be 2 times as large or more. **Adaptive meshing refuses draft elements for shells.**
+
+   *Highest stress at a fold with draft elements* (`corner_joints::table_draft_box`). A closed box of 200 × 150 × 100, 4 thick,
+   with 1 MPa inside. The highest stress is at the folds, 424 MPa:
+
+   | Elements | 24 mm | 12 mm | 6 mm | 4 mm | 3 mm |
+   |---|---|---|---|---|---|
+   | High quality | 419 | 423 | 425 | 425 | 424 |
+   | Draft | 283 (−33 %) | 333 (−22 %) | 377 (−11 %) | 395 (−7 %) | 400 (−6 %) |
+   | Estimated error, draft | 25 % | 14 % | 8 % | 6 % | 5 % |
+
+   The bending moment falls steeply towards a fold, and a draft element has only one value of it. The movement is within 5 %. The user is told:
+   the estimate says beside its number that the real error can be 2 times as large or more, which covers all of these, and
+   Simple mode says "Draft mesh – approximate".
 
    *The fold of 135°.* No single cause was found: the layer at edges, the ν of 0.45 and the coarse mesh all play a part.
    The estimate there is up to 1.32 times too low.
@@ -1010,7 +1083,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    That is for sheets joined edge to edge. Where an edge stands on the face of another sheet, a pressure on
    that face counts below the edge too, as nothing divides the face there. With a lid 5 % wider than the tube, 5 mm
    thick and loaded all over, the load is 16 % too high: 5 % below the wall and 11 % outside it. A note tells
-   how much is below the edge when it is more than 1 %.
+   how much is below the edge when it is more than 1 %, in Simple mode too from 10 % on.
 
    *Theories for thin sheets* put the pressure on the middle surface. Tests against them
    (`sheets::a_tube_with_a_fixed_edge`, the tanks, the tube of the error estimate) give the load as a force of p times the
@@ -1195,8 +1268,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    pushed between two joints also has the difference of the spans between fixtures above. It is rough: twice too much
    for the rail that is pushed at its end. Thinner tubes give way at their joints about as much as this, so
    they have at most the note without a number; the example "Small tube frame" and a stand of long solid bars
-   have none. **Without a note though far off:** a narrow stub that presses in the middle of a thin wall (tube 20 × 2, posts 40 mm
-   apart). Not looked at: a load spread along a short length between two posts.
+   have none.
 
    *A step to a much thicker beam* (`limits_solids::table_steps`). The beams have the whole thicker section right from the
    step; the material of the thick one gives way round the end of the thin one. In a line, held at one end, 100 N down,
@@ -1246,6 +1318,28 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    not used for it. The note comes from 10 % on, so a little more can be without one (10.4 % in the table).
    Where the thick beam is a tube there is the note without a number, if a solid one would matter.
 
+   *A narrow beam on a thin wall* (`limits_solids::table_pressed_walls`). A beam with both ends fixed, and a stub that presses on
+   its middle with 100 N; solids of Tet10, 1.6 to 3 mm. How much more the solid moves at the end of the stub (%), and whether there is
+   the note, which has no number:
+
+   | Beam (mm), length | Stub | Solid | Note |
+   |---|---|---|---|
+   | Tube 20 × 2, 100 | 5; 10; 15; tube 20 × 2 | +99; +38; −3.5; −13 | yes; yes; –; – |
+   | Tube 20 × 2, 240 | 10 | +3.4 | – |
+   | Tube 20 × 1; 20 × 4, 100 | 10 | +214; −7.0 | yes; – |
+   | Tube 40 × 2, 160 | 10; tube 20 × 2 | +801; +285 | yes; yes |
+   | Round tube Ø20 × 2; × 1, 100 | Ø10 | +17; +88 | yes; yes |
+   | I 40 × 4; × 2, 160, on the flange | 10 | −15; −9.6 | –; – |
+   | I 40 × 4; × 2, 160, on the web | 10 | +139; +689 | yes; yes |
+   | Channel 40 × 2, 160, on the web | 10 | +790 | yes |
+
+   The wall bends in below the stub by about 0.12 (1 − b/W)^2.7 W² N/(E t³) for a wall W wide and t thick and a beam b wide, half
+   as much on a round tube. That is fitted to the tubes, and agrees with the webs. It decides only
+   whether there is a note: where the wall does more than 10 % of the work of the frame. The movement and the stress of the
+   wall are higher than shown then, so Simple mode shows it too. A channel that is pushed along its web twists, which is another matter
+   (above). Not measured: legs of angles and webs of T sections, and force and moment together (a moment on a
+   thin wall has the note of the other joints).
+
    *Steps with open sections* (`limits_solids::table_open_steps`). 120 mm, a neck of 20 mm (the last two: 30 mm), 120 mm; height =
    width × walls in mm. How much more the solid moves (%), pushed down; sideways:
 
@@ -1264,6 +1358,11 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    The estimate for bars does not fit them (13 for 25 %, and far too little on a web), so all of these have the note
    without a number. There is none if the thin section is more than 0.9 times as large as the other one, or if a rough
    limit says that it matters little.
+
+   *Known limits of the notes on movement.* More than 10 % off without a note: a T picked on a solid and pushed down along its web
+   (+10 to +11 %); a bar of Ø20 with a neck Ø10 × 10 that is twisted (10.4 %). Not measured: a load spread along a
+   short rail between two posts; tubes with walls between a fifth and a tenth of their height at joints that are close to each
+   other; short beams between joints on sheets.
 
    *Long profiles with short sides.* Sheets in the middle of the walls against solids, movement in %. 120 mm
    long, sides of 30 mm, the flat ones held at their outer edge, the standing one pushed sideways at its top,
@@ -1317,8 +1416,12 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | T, angle, Z pushed down along the upright | +11.1 (13), +1.3 (–), +4.2 (–) | +11.0 (13), +1.3 (–), +3.8 (–) |
 
    The T of 20 mm as two parts in a joint, 120 mm long: −1.0 (–) if the upright is drawn to the side of the flat
-   sheet, as the real one is, and +12.5 (16) if it goes on to 0.5 mm from its middle. 30 mm long, where the program joins the edges at the ends
-   too, +14.5 (18) at 0.5 mm and +19.5 (25) up to the middle.
+   sheet, as the real one is, and +12.7 (15) if it goes on to 0.5 mm from its middle. 30 mm long: +15.5 (15) at 0.5 mm and
+   +20.7 (21) up to the middle.
+
+   *One and two parts* (`corner_joints::the_corner_of_one_and_of_two_parts`). The round pot of section 17: solid +13.5 %, one part
+   says 12.5 %, two parts 12.1 to 13.2 % for lids up to its outside and any mesh. Before, two parts said 40 to 100 %, as
+   the work was counted on both edges. One part whose lid goes on beyond the wall says 16 %, as three sheets meet there.
 
    The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
    much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that

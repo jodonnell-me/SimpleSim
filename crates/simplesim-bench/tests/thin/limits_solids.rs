@@ -1241,7 +1241,7 @@ fn the_note_on_joints_of_solid_bars() {
         println!("{:?}", r.mesh.notes);
         let soft = thin(&r).soft_corners.first();
         assert!(
-            soft.is_none_or(|s| s.blocks == 0.0 && s.steps == 0.0),
+            soft.is_none_or(|s| s.blocks == 0.0 && s.steps == 0.0 && s.pressed.is_empty()),
             "{soft:?}"
         );
         assert!(thin(&r).slenderness.iter().all(|s| s.warning.is_none()));
@@ -1406,5 +1406,164 @@ fn table_open_steps() {
             assert!(more.abs() > 5.0 && soft.steps == 0.0);
             assert_eq!(soft.without_number, [BeamPointId(2), BeamPointId(3)]);
         }
+    }
+}
+
+/// A stub that presses on the middle of a beam, `long` between its fixed ends; it ends `side` above the middle of
+/// that.
+fn pressed(rail: SectionShape, side: f64, stub: SectionShape, long: f64, sideways: bool) -> Built {
+    let way = if sideways {
+        [0.0, 1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    Built {
+        at: vec![
+            [0.0; 3],
+            [long / 2.0, 0.0, 0.0],
+            [long, 0.0, 0.0],
+            [long / 2.0, way[1] * side, way[2] * side],
+        ],
+        beams: vec![(1, 2, rail), (2, 3, rail), (2, 4, stub)],
+        held: vec![1, 3],
+        pushed: vec![4],
+        load: way.map(|v| -100.0 * v),
+    }
+}
+
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_pressed_walls() {
+    use SectionShape::*;
+    if !gmsh() {
+        return;
+    }
+    let tube = |s: f64, wall: f64| RectangularTube {
+        height: s,
+        width: s,
+        wall,
+    };
+    let round = |diameter: f64, wall: f64| RoundTube { diameter, wall };
+    let bar = |s: f64| Rectangle {
+        height: s,
+        width: s,
+    };
+    let i = |s: f64, t: f64| ISection {
+        height: s,
+        width: s,
+        web: t,
+        flange: t,
+    };
+    let u = |s: f64, t: f64| Channel {
+        height: s,
+        width: s,
+        web: t,
+        flange: t,
+    };
+    let mut wrong = Vec::new();
+    for (rail, side, stub, long, size) in [
+        (tube(20.0, 2.0), 32.0, bar(10.0), 100.0, 2.0),
+        (tube(20.0, 2.0), 32.0, bar(10.0), 240.0, 2.5),
+        (tube(20.0, 2.0), 20.0, bar(5.0), 100.0, 2.0),
+        (tube(20.0, 2.0), 48.0, bar(15.0), 100.0, 2.0),
+        (tube(20.0, 2.0), 64.0, tube(20.0, 2.0), 100.0, 2.0),
+        (tube(20.0, 1.0), 32.0, bar(10.0), 100.0, 1.6),
+        (tube(20.0, 4.0), 32.0, bar(10.0), 100.0, 2.5),
+        (tube(40.0, 2.0), 40.0, bar(10.0), 160.0, 2.8),
+        (tube(40.0, 2.0), 64.0, tube(20.0, 2.0), 160.0, 2.8),
+        (
+            round(20.0, 2.0),
+            32.0,
+            RoundBar { diameter: 10.0 },
+            100.0,
+            2.0,
+        ),
+        (
+            round(20.0, 1.0),
+            32.0,
+            RoundBar { diameter: 10.0 },
+            100.0,
+            1.6,
+        ),
+        (i(40.0, 4.0), 40.0, bar(10.0), 160.0, 3.0),
+        (i(40.0, 2.0), 40.0, bar(10.0), 160.0, 2.4),
+        (u(40.0, 2.0), 40.0, bar(10.0), 160.0, 2.4),
+    ] {
+        for sideways in [false, true] {
+            // Sideways only what is another case: the webs.
+            if sideways && matches!(rail, RectangularTube { .. } | RoundTube { .. }) {
+                continue;
+            }
+            let way = if sideways { ", on the web" } else { "" };
+            let what = format!("{rail:?} pressed by {stub:?}{way}, {long} long");
+            let (more, r) = pressed(rail, side, stub, long, sideways).run(&what, size);
+            let soft = thin(&r).soft_corners.first();
+            let said = soft.is_some_and(|s| !s.pressed.is_empty());
+            println!("DENT {what}: {more:+.1} %, {said}");
+            if more > 12.0 && !said || more < 8.0 && said {
+                wrong.push(format!("{what}: {more:+.1} %, {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A narrow beam on the thin wall of a tube: the wall bends in, which the beams do not know. The shares are from
+/// `table_pressed_walls`: how much more the solid moves.
+#[test]
+fn a_narrow_beam_on_a_thin_wall() {
+    if !gmsh() {
+        return;
+    }
+    let tube = |s: f64, wall: f64| SectionShape::RectangularTube {
+        height: s,
+        width: s,
+        wall,
+    };
+    let run = |rail: SectionShape, side: f64, long: f64, hinge: bool| {
+        let bar = SectionShape::Rectangle {
+            height: side,
+            width: side,
+        };
+        let b = pressed(rail, 64.0, bar, long, false);
+        let m = Model::new();
+        let [rail, bar] = [("Rail", b.beams[0].2), ("Bar", bar)].map(|(n, s)| m.section(n, s));
+        let beams = vec![
+            beam(1, 1, 2, rail),
+            beam(2, 2, 3, rail),
+            Beam {
+                hinge_a: hinge,
+                ..beam(3, 2, 4, bar)
+            },
+        ];
+        let f = m.frame("Frame", &b.at, beams);
+        m.fix(points(f, &[1, 3]), FixtureKind::Fixed);
+        if hinge {
+            // It stays upright.
+            m.hold(points(f, &[4]), [true, true, false]);
+        }
+        m.force(points(f, &[4]), b.load);
+        let r = m.run();
+        let soft = thin(&r).soft_corners.first().cloned();
+        if let Some(s) = &soft {
+            println!("{}", s.text);
+            assert!(r.mesh.notes.contains(&s.text));
+        }
+        soft
+    };
+    // 38 and 214 % more.
+    for (wall, hinge) in [(2.0, false), (1.0, false), (2.0, true)] {
+        let soft = run(tube(20.0, wall), 10.0, 100.0, hinge).expect("a note");
+        assert_eq!(soft.pressed, [BeamPointId(2)]);
+        assert!(soft.without_number.is_empty() && soft.in_simple_mode());
+        assert!(soft.text.contains("are higher than shown") && soft.text.contains("no number"));
+    }
+    // 3 % on a longer rail, and nothing below a beam as wide as the tube or on a thick wall.
+    for (rail, side, long) in [
+        (tube(20.0, 2.0), 10.0, 240.0),
+        (tube(20.0, 2.0), 20.0, 100.0),
+        (tube(20.0, 4.0), 10.0, 100.0),
+    ] {
+        assert!(run(rail, side, long, false).is_none_or(|s| s.pressed.is_empty()));
     }
 }

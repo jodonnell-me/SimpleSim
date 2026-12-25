@@ -269,7 +269,8 @@ struct Pair {
 }
 
 /// Which joints hold what: for every element of a sheet, element of a beam and node of a solid the
-/// joints there, with one ring of elements round them.
+/// joints there, with one ring of elements round them, and in sheets all as far as the thickest one there is
+/// thick. The two layers touch over about that width, and elements can be smaller.
 struct Joined {
     sheets: HashMap<usize, BTreeSet<usize>>,
     rods: HashMap<usize, BTreeSet<usize>>,
@@ -284,10 +285,23 @@ impl Joined {
             solids: HashMap::new(),
         };
         for (i, tie) in ties.iter().enumerate() {
-            for e in &tie.shells {
-                for n in thin.mesh.shells.nodes_of(*e) {
-                    for f in at_node.get(&n).into_iter().flatten() {
-                        out.sheets.entry(*f).or_default().insert(i);
+            let thickness = |e: &usize| thin.thickness_of(*e).unwrap_or(0.0);
+            let far = tie.shells.iter().map(thickness).fold(0.0, f64::max);
+            // Nodes to go on from, with the one at the joint that they were come to from.
+            let mut open: Vec<(usize, usize)> = (tie.shells.iter())
+                .flat_map(|e| thin.mesh.shells.nodes_of(*e))
+                .map(|n| (n, n))
+                .collect();
+            let mut seen: HashSet<usize> = open.iter().map(|x| x.0).collect();
+            let mut next = 0;
+            while let Some(&(n, from)) = open.get(next) {
+                next += 1;
+                for f in at_node.get(&n).into_iter().flatten() {
+                    out.sheets.entry(*f).or_default().insert(i);
+                    for m in thin.mesh.shells.nodes_of(*f) {
+                        if norm(sub(thin.points[m], thin.points[from])) <= far && seen.insert(m) {
+                            open.push((m, from));
+                        }
                     }
                 }
             }

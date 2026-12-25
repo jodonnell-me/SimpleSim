@@ -533,6 +533,183 @@ fn a_box_of_four_plates() {
     }
 }
 
+/// A flat sheet with four corners.
+fn sheet(corners: [P; 4]) -> String {
+    let mut s = String::new();
+    for (i, p) in corners.iter().enumerate() {
+        s += &format!("Point({}) = {{{},{},{}}};\n", i + 1, p[0], p[1], p[2]);
+    }
+    s + "Line(1) = {1,2}; Line(2) = {2,3}; Line(3) = {3,4}; Line(4) = {4,1};
+Curve Loop(1) = {1:4}; Plane Surface(1) = {1};"
+}
+
+/// An edge that goes through another sheet touches it over the thickness of that only. It is no joint beside the
+/// real one, but short edges that lie on a sheet are.
+#[test]
+fn edges_that_cross_and_short_edges() {
+    if !gmsh() {
+        return;
+    }
+    // A wall on a plate, from its middle or its side, whose ends are flush with those of the plate.
+    let plates = [
+        "Rectangle(1) = {-100,0,0, 200,600};",
+        "Rectangle(1) = {-100,0,0, 200,200}; Rectangle(2) = {-100,200,0, 200,200}; Rectangle(3) = {-100,400,0, 200,200};
+BooleanFragments{ Surface{:}; Delete; }{}",
+    ];
+    for (plate, faces) in plates.into_iter().zip([1, 3]) {
+        for from in [0.0, 2.5] {
+            for high in [100.0, 12.0] {
+                let mut w = Shop::new();
+                w.surface("Plate", plate, 5.0);
+                let wall = sheet([
+                    [0.0, 0.0, from],
+                    [0.0, 600.0, from],
+                    [0.0, 600.0, high],
+                    [0.0, 0.0, high],
+                ]);
+                w.surface("Wall", &wall, 5.0);
+                let j = w.joints();
+                assert_eq!(j.len(), 1, "{j:?}");
+                is(
+                    &j[0],
+                    ("edges", 1),
+                    ("faces", faces),
+                    Some(600.0),
+                    0.0,
+                    from,
+                );
+            }
+        }
+    }
+    // On a block it is on the top only, not on the ends.
+    let mut w = Shop::new();
+    w.solid("Block", "Box(1) = {-50,0,-40, 100,80,40};");
+    let wall = sheet([
+        [0.0, 0.0, 0.0],
+        [0.0, 80.0, 0.0],
+        [0.0, 80.0, 60.0],
+        [0.0, 0.0, 60.0],
+    ]);
+    w.surface("Wall", &wall, 5.0);
+    let j = w.joints();
+    assert_eq!(j.len(), 1, "{j:?}");
+    is(&j[0], ("edges", 1), ("faces", 1), Some(80.0), 0.0, 0.0);
+    // Three sides of a box: a joint at each of the edges that two of them share.
+    let mut w = Shop::new();
+    w.surface("Floor", "Rectangle(1) = {0,0,0, 60,40};", 4.0);
+    w.surface(
+        "Side",
+        &sheet([
+            [0.0, 0.0, 0.0],
+            [60.0, 0.0, 0.0],
+            [60.0, 0.0, 30.0],
+            [0.0, 0.0, 30.0],
+        ]),
+        4.0,
+    );
+    w.surface(
+        "End",
+        &sheet([
+            [0.0, 0.0, 0.0],
+            [0.0, 40.0, 0.0],
+            [0.0, 40.0, 30.0],
+            [0.0, 0.0, 30.0],
+        ]),
+        4.0,
+    );
+    let j = w.joints();
+    assert_eq!(j.len(), 3, "{j:?}");
+    for (j, long) in j.iter().zip([60.0, 40.0, 30.0]) {
+        is(j, ("edges", 1), ("edges", 1), Some(long), 0.0, 0.0);
+    }
+    // Tabs that are narrower than they are thick, on a face and at the end of a plate.
+    for wide in [3.0, 8.0] {
+        let mut w = Shop::new();
+        w.surface("Plate", "Rectangle(1) = {0,0,0, 100,80};", 5.0);
+        let (a, b) = (50.0, 50.0 + wide);
+        w.surface(
+            "Up",
+            &sheet([
+                [a, 40.0, 2.5],
+                [b, 40.0, 2.5],
+                [b, 40.0, 30.0],
+                [a, 40.0, 30.0],
+            ]),
+            5.0,
+        );
+        w.surface(
+            "Out",
+            &sheet([
+                [a, 80.0, 0.0],
+                [b, 80.0, 0.0],
+                [b, 99.0, 0.0],
+                [a, 99.0, 0.0],
+            ]),
+            5.0,
+        );
+        let j = w.joints();
+        assert_eq!(j.len(), 2, "{j:?}");
+        is(&j[0], ("edges", 1), ("faces", 1), Some(wide), 0.0, 2.5);
+        assert!(matches!(&j[1].a, Target::PartEdges { .. }));
+        assert!((j[1].facts.unwrap().length.unwrap() - wide).abs() < 1.0);
+    }
+    // An upright lug on the end of a thick plate: its edge goes through the plate, and that is all that holds it.
+    for (high, joined) in [(16.0, 16.0), (30.0, 20.0)] {
+        let mut w = Shop::new();
+        w.surface("Plate", "Rectangle(1) = {0,0,0, 100,80};", 20.0);
+        let h = high / 2.0;
+        w.surface(
+            "Lug",
+            &sheet([
+                [50.0, 80.0, -h],
+                [50.0, 110.0, -h],
+                [50.0, 110.0, h],
+                [50.0, 80.0, h],
+            ]),
+            5.0,
+        );
+        let j = w.joints();
+        assert_eq!(j.len(), 1, "{j:?}");
+        assert_eq!((kind(&j[0].a), kind(&j[0].b)), (("edges", 1), ("faces", 1)));
+        assert!((j[0].facts.unwrap().length.unwrap() - joined).abs() < 1.0);
+    }
+    // A floor of two plates with a wall on one of them: its end touches the edge of the other plate too.
+    let mut w = Shop::new();
+    w.surface("One", "Rectangle(1) = {-50,0,0, 100,80};", 5.0);
+    w.surface("Two", "Rectangle(1) = {-50,80,0, 100,80};", 5.0);
+    w.surface(
+        "Wall",
+        &sheet([
+            [0.0, 0.0, 2.5],
+            [0.0, 80.0, 2.5],
+            [0.0, 80.0, 60.0],
+            [0.0, 0.0, 60.0],
+        ]),
+        5.0,
+    );
+    let j = w.joints();
+    assert_eq!(j.len(), 2, "{j:?}");
+    for (j, (b, long, far)) in j.iter().zip([("edges", 100.0, 0.0), ("faces", 80.0, 2.5)]) {
+        is(j, ("edges", 1), (b, 1), Some(long), 0.0, far);
+    }
+    // A sheet that goes through another one: its ends are all that is joined.
+    let mut w = Shop::new();
+    w.surface("Base", "Rectangle(1) = {-50,0,0, 100,60};", 4.0);
+    w.surface(
+        "Web",
+        &sheet([
+            [0.0, 0.0, -10.0],
+            [0.0, 60.0, -10.0],
+            [0.0, 60.0, 42.0],
+            [0.0, 0.0, 42.0],
+        ]),
+        3.0,
+    );
+    let j = w.joints();
+    println!("{:?}", j.iter().map(|j| &j.name).collect::<Vec<_>>());
+    assert_eq!(j.len(), 1, "{j:?}");
+}
+
 /// Beams along a sheet, on its edge, and standing on it.
 #[test]
 fn beams_on_sheets() {
@@ -596,6 +773,75 @@ fn beams_on_sheets() {
         }
     }
     assert!(w.get(p).shell.is_some());
+}
+
+/// Four beams in one line on a plate are one joint, in every order of the list and whatever their numbers are.
+#[test]
+fn the_order_of_beams_on_a_line() {
+    if !gmsh() {
+        return;
+    }
+    let mut w = Shop::new();
+    w.surface("Plate", "Rectangle(1) = {0,0,0, 400,200};", 5.0);
+    let bar = w.section(SectionShape::Rectangle {
+        height: 30.0,
+        width: 10.0,
+    });
+    let points = [0.0, 100.0, 200.0, 300.0, 400.0].map(|x| [x, 100.0, 17.5]);
+    let line = [(1, 2), (2, 3), (3, 4), (4, 5)];
+    let mut orders: Vec<[usize; 4]> = Vec::new();
+    for i in 0..256 {
+        let order = [i / 64, i / 16 % 4, i / 4 % 4, i % 4];
+        if (0..4).all(|k| order.contains(&k)) {
+            orders.push(order);
+        }
+    }
+    assert_eq!(orders.len(), 24);
+    let frame = w.frame(&points, &line, bar);
+    let first = w.joints();
+    assert_eq!(first.len(), 1);
+    is(
+        &first[0],
+        ("beams", 4),
+        ("faces", 1),
+        Some(400.0),
+        0.0,
+        17.5,
+    );
+    let study = w.study;
+    for order in orders {
+        // The same beams, listed in another order.
+        let own = w.s.project().frame(frame).unwrap().clone();
+        let mut listed = own.clone();
+        listed.beams.sort_by_key(|x| x.id);
+        listed.beams = order.map(|k| listed.beams[k]).to_vec();
+        let mut project = w.s.project().clone();
+        *project.frames.iter_mut().find(|f| f.id == frame).unwrap() = listed;
+        let found = simplesim_mesh::find_joints(&project, study)
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.sheets.len(), 1, "{order:?}");
+        assert_eq!(
+            (
+                &found.sheets[0].a,
+                &found.sheets[0].b,
+                Some(found.sheets[0].facts)
+            ),
+            (&first[0].a, &first[0].b, first[0].facts),
+            "{order:?}"
+        );
+        // The numbers in that order.
+        let mut w = Shop::new();
+        w.surface("Plate", "Rectangle(1) = {0,0,0, 400,200};", 5.0);
+        let bar = w.section(SectionShape::Rectangle {
+            height: 30.0,
+            width: 10.0,
+        });
+        w.frame(&points, &order.map(|k| line[k]), bar);
+        let j = w.joints();
+        assert_eq!(j.len(), 1, "{order:?}");
+        is(&j[0], ("beams", 4), ("faces", 1), Some(400.0), 0.0, 17.5);
+    }
 }
 
 /// What the user changed stays after a new search, by the picks; a changed thickness makes the

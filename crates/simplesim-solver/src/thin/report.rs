@@ -419,6 +419,7 @@ pub(crate) fn report(
     out.coarse_edges = limits.coarse_edges;
     out.slenderness.clone_from(&limits.slenderness);
     out.pushed_sides.clone_from(&limits.pushed_sides);
+    out.covered.clone_from(&limits.covered);
     out.notes.extend(thin.side_by_side.iter().cloned());
     out.notes.extend(thin.folds_too_near(project));
     out.notes.extend(thin.unknown_folds(project));
@@ -426,6 +427,7 @@ pub(crate) fn report(
         .extend(out.slenderness.iter().filter_map(|s| s.warning.clone()));
     out.notes
         .extend(out.pushed_sides.iter().map(|d| d.text.clone()));
+    out.notes.extend(out.covered.iter().map(|c| c.text.clone()));
     out.notes.extend(limits.notes.iter().cloned());
     out.notes
         .extend(out.sheet_corners.iter().map(|c| c.text.clone()));

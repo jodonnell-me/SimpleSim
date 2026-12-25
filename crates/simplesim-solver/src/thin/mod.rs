@@ -34,6 +34,7 @@
 
 pub(crate) mod estimate;
 mod frames;
+mod hats;
 mod held;
 mod holes;
 mod joints;

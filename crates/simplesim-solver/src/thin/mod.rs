@@ -43,6 +43,7 @@ mod push;
 mod relief;
 mod report;
 mod rims;
+mod sheet_corners;
 mod shells;
 mod sides;
 #[cfg(test)]
@@ -58,8 +59,10 @@ use crate::solve::{CANCEL_STRIDE, SolveError, TakeMatrix, check_cancel, set_stag
 use crate::springs::Spring;
 use crate::surface::{norm, sub};
 use simplesim_core::run::{FeMesh, Point, RunControl, Stage};
-use simplesim_core::{Fixture, Load, Material, PartId, Project, Study, StudyItem, Target};
-use std::collections::BTreeMap;
+use simplesim_core::{
+    BeamId, Fixture, FrameId, Load, Material, PartId, Project, Study, StudyItem, Target,
+};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -67,7 +70,7 @@ pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
-pub(crate) use report::{Sheets, away_from_joints, report};
+pub(crate) use report::{Sheets, Solution, away_from_joints, report};
 
 /// No turning node.
 const NONE: usize = usize::MAX;
@@ -105,6 +108,10 @@ pub(crate) struct Thin<'a> {
     turns_tied: Vec<bool>,
     /// The nodes on edges of sheets that a fixture or joint holds or a force pushes, and the directions.
     edges_held: BTreeMap<usize, Vec<Point>>,
+    /// The directions in which fixtures stop the nodes of frames.
+    beams_held: BTreeMap<usize, Vec<Point>>,
+    /// The beams that a fixture holds along their length.
+    held_along: BTreeSet<(FrameId, BeamId)>,
     /// Turns held because nothing resists them, by turning node; see `frames::free_turns`.
     idle: Vec<(usize, Point)>,
     /// What moves as one if nothing else holds it, beyond the parts of the mesh.
@@ -187,6 +194,8 @@ impl<'a> Thin<'a> {
             turns_held: Vec::new(),
             turns_tied: Vec::new(),
             edges_held: BTreeMap::new(),
+            beams_held: BTreeMap::new(),
+            held_along: BTreeSet::new(),
             idle: Vec::new(),
             pieces: Pieces::default(),
             below: Vec::new(),

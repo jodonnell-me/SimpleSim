@@ -22,6 +22,7 @@ mod mixed;
 mod pressure;
 mod real_side;
 mod refused;
+mod sheet_corners;
 mod sheets;
 mod warping;
 

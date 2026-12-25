@@ -53,7 +53,7 @@ use crate::solve::{
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
 use crate::thin::estimate::Stresses;
-use crate::thin::{self, SheetTie, Sheets, Thin};
+use crate::thin::{self, SheetTie, Sheets, Solution, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
 use simplesim_core::run::{FeMesh, MomentBalance, Point, RunControl, Stage, bounds_of, von_mises};
@@ -738,7 +738,7 @@ pub(crate) fn solve<'a>(
         .iter()
         .flat_map(|j| j.tie.edges.iter().copied()))
     .collect();
-    let limits = thin.limits(project, &sheets, &joined)?;
+    let mut limits = thin.limits(project, &sheets, &joined)?;
 
     // The equations.
     let merged = |v: &[f64]| {
@@ -987,7 +987,7 @@ pub(crate) fn solve<'a>(
         &mut internal,
         control,
         |e, shell, state, part, results| {
-            sheets.add(e, shell, &results);
+            sheets.add(e, shell, state, &results);
             if let Ok(own) = &mut inside
                 && let Err(why) = own.add(shell, state, part)
             {
@@ -1336,14 +1336,21 @@ pub(crate) fn solve<'a>(
         support_own,
         checks,
     };
+    if !thin.is_empty() {
+        thin.add_members(project, &mut limits, &u)?;
+    }
     let thin = (!thin.is_empty()).then(|| {
+        let ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
         // What the joints along beams need at the nodes.
         let mut along = vec![0.0; u.len()];
-        let ties = sheet_joints.iter().map(|j| &j.tie);
-        for tie in ties.filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
+        for tie in (ties.iter()).filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
             tie.forces(&thin, &u, &thin.below, &mut along);
         }
-        let solved = [u.as_slice(), along.as_slice()];
+        let solved = Solution {
+            u: &u,
+            along: &along,
+            ties: &ties,
+        };
         thin::report(project, study, &thin, &sheets, &limits, solved, &mut fields)
     });
     Ok(Solved {

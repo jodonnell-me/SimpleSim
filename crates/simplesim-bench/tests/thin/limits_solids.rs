@@ -659,3 +659,322 @@ BooleanDifference{{ Volume{{50}}; Delete; }}{{ Volume{{{inside}}}; Delete; }}",
         }
     }
 }
+
+/// A piece of a straight bar along x.
+#[derive(Clone, Copy)]
+struct Piece {
+    long: f64,
+    shape: SectionShape,
+}
+
+fn bar(long: f64, diameter: f64) -> Piece {
+    let shape = SectionShape::RoundBar { diameter };
+    Piece { long, shape }
+}
+
+fn hollow(long: f64, diameter: f64, wall: f64) -> Piece {
+    let shape = SectionShape::RoundTube { diameter, wall };
+    Piece { long, shape }
+}
+
+fn flat(long: f64, height: f64, width: f64) -> Piece {
+    let shape = SectionShape::Rectangle { height, width };
+    Piece { long, shape }
+}
+
+impl Piece {
+    fn side(&self) -> f64 {
+        match self.shape {
+            SectionShape::RoundBar { diameter } | SectionShape::RoundTube { diameter, .. } => {
+                diameter
+            }
+            SectionShape::Rectangle { height, .. } => height,
+            _ => f64::NAN,
+        }
+    }
+
+    fn script(&self, x: f64, id: usize) -> String {
+        let l = self.long;
+        match self.shape {
+            SectionShape::RoundTube { diameter, wall } => {
+                let (a, b, r) = (100 + id, 200 + id, diameter / 2.0);
+                format!(
+                    "Cylinder({a}) = {{{x},0,0, {l},0,0, {r}}};
+Cylinder({b}) = {{{x},0,0, {l},0,0, {}}};
+BooleanDifference({id}) = {{ Volume{{{a}}}; Delete; }}{{ Volume{{{b}}}; Delete; }};\n",
+                    r - wall
+                )
+            }
+            SectionShape::Rectangle { height, width } => format!(
+                "Box({id}) = {{{x},{},{}, {l},{width},{height}}};\n",
+                -width / 2.0,
+                -height / 2.0
+            ),
+            _ => format!(
+                "Cylinder({id}) = {{{x},0,0, {l},0,0, {}}};\n",
+                self.side() / 2.0
+            ),
+        }
+    }
+}
+
+/// What acts on the free end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Push {
+    /// Along the height, along the width, and along the bar: 100 N.
+    Down,
+    Side,
+    Pull,
+    /// 1000 N·mm.
+    Twist,
+}
+
+/// Pieces of a straight bar held at one end: how much more the solid moves than the beams, and how much the
+/// note says (%). Elements of `fine` at the thinnest pieces.
+fn stepped(what: &str, pieces: &[Piece], push: Push, fine: f64) -> [f64; 2] {
+    let long: f64 = pieces.iter().map(|p| p.long).sum();
+    let put = |m: &Model, target: Target| match push {
+        Push::Twist => m.load(target, torque(1000.0, [0.0; 3], [1.0, 0.0, 0.0])),
+        Push::Down => m.force(target, [0.0, 0.0, -100.0]),
+        Push::Side => m.force(target, [0.0, 100.0, 0.0]),
+        Push::Pull => m.force(target, [100.0, 0.0, 0.0]),
+    };
+    let way = match push {
+        Push::Down => 2,
+        Push::Side => 1,
+        _ => 0,
+    };
+
+    let m = Model::new();
+    let mut at = vec![[0.0; 3]];
+    let mut beams = Vec::new();
+    for (p, i) in pieces.iter().zip(1..) {
+        at.push([at[at.len() - 1][0] + p.long, 0.0, 0.0]);
+        beams.push(beam(i, i, i + 1, m.section(&format!("S{i}"), p.shape)));
+    }
+    let end = at.len() as u32;
+    let f = m.frame("Shaft", &at, beams);
+    m.fix(points(f, &[1]), FixtureKind::Fixed);
+    put(&m, points(f, &[end]));
+    let r = m.run();
+    let node = node_at(&r, end);
+    let beams = match push {
+        Push::Twist => thin(&r).rotation[node][0],
+        _ => r.displacement[node][way],
+    };
+    let said = thin(&r).soft_corners.first().map_or(0.0, |s| s.steps);
+
+    let m = Model::new();
+    let mut script = String::new();
+    for (i, (p, x)) in pieces.iter().zip(&at).enumerate() {
+        script += &p.script(x[0], i + 1);
+    }
+    script += &format!(
+        "BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2:{}}}; Delete; }}",
+        pieces.len()
+    );
+    let p = m.solid("Solid", &script);
+    let on = |x: f64| m.faces(p, move |f| (f.centroid.x - x).abs() < 1e-6);
+    m.fix(on(0.0), FixtureKind::Fixed);
+    put(&m, on(long));
+    let least = pieces.iter().map(Piece::side).fold(f64::INFINITY, f64::min);
+    let most = pieces.iter().map(Piece::side).fold(0.0, f64::max);
+    tet10(&m, most / 4.0);
+    m.mesh(|s| {
+        for (p, x) in pieces.iter().zip(&at) {
+            if p.side() < least + 1e-9 {
+                let d = p.side();
+                s.controls.push(MeshControl {
+                    region: MeshRegion::Box {
+                        min: Vec3::new(x[0] - d, -d, -d),
+                        max: Vec3::new(x[0] + p.long + d, d, d),
+                    },
+                    size: fine,
+                    growth: 1.3,
+                });
+            }
+        }
+    });
+    let r = m.try_run().unwrap();
+    let list: Vec<usize> = (0..r.mesh.nodes.len())
+        .filter(|n| (r.mesh.nodes[*n][0] - long).abs() < 1e-6)
+        .collect();
+    let solid = match push {
+        Push::Twist => {
+            // The turn that fits the movements of the end best.
+            let (mut up, mut down) = (0.0, 0.0);
+            for n in &list {
+                let (x, u) = (r.mesh.nodes[*n], r.displacement[*n]);
+                up += x[1] * u[2] - x[2] * u[1];
+                down += x[1] * x[1] + x[2] * x[2];
+            }
+            up / down
+        }
+        _ => list.iter().map(|n| r.displacement[*n][way]).sum::<f64>() / list.len() as f64,
+    };
+    let more = 100.0 * (solid / beams - 1.0);
+    println!(
+        "| {what} | {more:+.1} | {} | ({} nodes, {solid:.6e})",
+        if said > 0.0 {
+            format!("{:.0} %", 100.0 * said)
+        } else {
+            "nothing".into()
+        },
+        r.mesh.nodes.len()
+    );
+    [more, 100.0 * said]
+}
+
+/// Steps from thin to thick beams. The note is within a quarter of what the solid says (and 2 %); what is more than
+/// 12 % off has one.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_steps() {
+    if !gmsh() {
+        return;
+    }
+    let mut all: Vec<(String, [f64; 2])> = Vec::new();
+    let mut go = |what: &str, pieces: &[Piece], push: Push, fine: f64| {
+        let what = format!("{what}, {push:?}");
+        let got = stepped(&what, pieces, push, fine);
+        all.push((what, got));
+    };
+    for (big, long) in [(60.0, 300.0), (30.0, 200.0), (20.0, 100.0), (15.0, 100.0)] {
+        for l in [10.0, 20.0, 30.0] {
+            let pieces = [bar(long, big), bar(l, 10.0), bar(long, big)];
+            go(
+                &format!("Ø{big}×{long}, Ø10×{l}, Ø{big}×{long}"),
+                &pieces,
+                Push::Down,
+                2.0,
+            );
+        }
+    }
+    for (big, long) in [(60.0, 600.0), (30.0, 300.0), (20.0, 200.0)] {
+        let pieces = [bar(10.0, 10.0), bar(long, big)];
+        go(&format!("Ø10×10, Ø{big}×{long}"), &pieces, Push::Down, 2.0);
+    }
+    for l in [30.0, 60.0, 100.0] {
+        let pieces = [bar(200.0, 40.0), bar(l, 10.0)];
+        go(&format!("Ø40×200, Ø10×{l}"), &pieces, Push::Down, 2.0);
+    }
+    for push in [Push::Pull, Push::Twist] {
+        for (big, l) in [(40.0, 10.0), (40.0, 30.0), (20.0, 10.0), (20.0, 30.0)] {
+            let pieces = [bar(100.0, big), bar(l, 10.0), bar(100.0, big)];
+            go(
+                &format!("Ø{big}×100, Ø10×{l}, Ø{big}×100"),
+                &pieces,
+                push,
+                1.5,
+            );
+        }
+    }
+    for push in [Push::Down, Push::Side] {
+        let pieces = [
+            flat(150.0, 40.0, 40.0),
+            flat(15.0, 20.0, 10.0),
+            flat(150.0, 40.0, 40.0),
+        ];
+        go("40 high × 40, 15 of 20 × 10, 40 × 40", &pieces, push, 2.0);
+        let pieces = [
+            flat(150.0, 40.0, 10.0),
+            flat(15.0, 10.0, 10.0),
+            flat(150.0, 40.0, 10.0),
+        ];
+        go("40 high × 10, 15 of 10 × 10, 40 × 10", &pieces, push, 2.0);
+    }
+    for [big, other] in [[[30.0, 10.0], [20.0, 10.0]], [[40.0, 15.0], [10.0, 10.0]]] {
+        let thick = flat(150.0, big[0], big[1]);
+        let pieces = [thick, flat(15.0, other[0], other[1]), thick];
+        let what = format!("{big:?} high and wide, 15 of {other:?}, {big:?}");
+        go(&what, &pieces, Push::Down, 2.0);
+    }
+    for wall in [2.0, 5.0] {
+        let pieces = [bar(150.0, 40.0), hollow(20.0, 20.0, wall), bar(150.0, 40.0)];
+        go(
+            &format!("Ø40×150, tube Ø20×{wall}, 20 long, Ø40×150"),
+            &pieces,
+            Push::Down,
+            1.5,
+        );
+    }
+    let mut wrong = Vec::new();
+    for (what, [solid, said]) in &all {
+        let near = (said - solid).abs() < 0.25 * solid.abs() + 2.0;
+        let quiet = *solid < 12.0 && *said == 0.0;
+        if !(near && *solid > 0.0 || quiet) {
+            wrong.push(format!("{what}: {solid:.1} and {said:.1}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A span between two fixed points, a rectangle 20 mm high and 10 wide, pushed in its middle: how much more the
+/// beams move than a solid of the span alone (%), pushed on a strip of 5 mm on its top and measured on its axis.
+#[test]
+#[ignore = "the table of docs/BENCHMARKS.md, minutes; nightly"]
+fn table_spans() {
+    if !gmsh() {
+        return;
+    }
+    let (h, w, load) = (20.0_f64, 10.0_f64, [0.0, 0.0, -100.0]);
+    let mut last = f64::INFINITY;
+    for span in [30.0_f64, 40.0, 50.0, 100.0, 200.0] {
+        // The beams of a span with a free end behind it. Below 3 the program refuses, so by hand: with both ends
+        // fixed F L³/(192 E I) + F L/(4 κ G A), κ = 5/6 for a rectangle (from the energy of the parabola of
+        // shear stress), which the program gives for the longer ones.
+        let kappa = 5.0 / 6.0;
+        let (area, i) = (w * h, w * h.powi(3) / 12.0);
+        let g = E / (2.0 * (1.0 + NU));
+        let beams = 100.0 * (span.powi(3) / (192.0 * E * i) + span / (4.0 * kappa * g * area));
+        if span > 60.0 {
+            let m = Model::new();
+            let shape = SectionShape::Rectangle {
+                height: h,
+                width: w,
+            };
+            let s = m.section("Bar", shape);
+            let at = [0.0, span / 2.0, span, span + 400.0].map(|x| [x, 0.0, 0.0]);
+            let f = m.frame("Bar", &at, (1..4).map(|i| beam(i, i, i + 1, s)).collect());
+            m.fix(points(f, &[1, 3]), FixtureKind::Fixed);
+            m.force(points(f, &[2]), load);
+            let r = m.run();
+            near(
+                "the formula",
+                -r.displacement[node_at(&r, 2)][2],
+                beams,
+                0.1,
+            );
+        }
+        let m = Model::new();
+        let strip = h / 4.0;
+        let p = m.solid(
+            "Solid",
+            &format!(
+                "Box(1) = {{0,{},{}, {span},{w},{h}}};
+Rectangle(100) = {{{},{},{}, {strip},{w}}};
+BooleanFragments{{ Volume{{1}}; Delete; }}{{ Surface{{100}}; Delete; }}",
+                -w / 2.0,
+                -h / 2.0,
+                (span - strip) / 2.0,
+                -w / 2.0,
+                h / 2.0
+            ),
+        );
+        let is = |f: &Face, x: f64| (f.centroid.x - x).abs() < 1e-6;
+        m.fix(
+            m.faces(p, |f| is(f, 0.0) || is(f, span)),
+            FixtureKind::Fixed,
+        );
+        let top = |f: &Face| (f.centroid.z - h / 2.0).abs() < 1e-6 && is(f, span / 2.0);
+        m.force(m.faces(p, top), load);
+        tet10(&m, h / 8.0);
+        let r = m.try_run().unwrap();
+        let solid = -mean(&r, |x| (x[0] - span / 2.0).abs() < 2.0 && x[2].abs() < 1.5)[2];
+        let more = 100.0 * (beams / solid - 1.0);
+        println!("| {span} | {} | {more:+.1} |", span / h);
+        assert!(more < last && more > -1.0);
+        last = more;
+    }
+    assert!(last < 3.0);
+}

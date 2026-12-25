@@ -374,7 +374,8 @@ BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}\nDelete {{ Volu
         )
     };
     let pi = std::f64::consts::PI;
-    let volumes: [(&str, &dyn Fn(f64) -> String, f64); 3] = [
+    type Script<'a> = &'a dyn Fn(f64) -> String;
+    let volumes: [(&str, Script, f64); 3] = [
         ("drum", &drum, pi * 54.0_f64.powi(2) * (l + 8.0)),
         (
             "tank",

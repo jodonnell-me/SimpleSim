@@ -333,9 +333,13 @@ fn a_whole_tour_in_full_window_frames_changes_nothing() {
         let mut app = example_app();
         app.request_start_action(crate::start::StartAction::OpenExample(id.into()));
         full_frame(&ctx, &mut app, vec![]);
-        // The parts are read in the background, and the view turns to them when they are
-        // there: "before" is after that, however long the reading takes.
-        while app.parts.is_loading() {
+        // The parts and the flat shape of a 2D study are made in the background, and the view
+        // turns to them when they are there: "before" is after that, however long it takes.
+        let start = std::time::Instant::now();
+        // (Without a graphics card the view of a 3D study does not turn at all.)
+        let flat = app.doc.active_study().is_some_and(|s| s.section.is_some());
+        while app.parts.is_loading() || flat && app.view.fit_requested() {
+            assert!(start.elapsed().as_secs() < 120, "{id}: nothing to show");
             std::thread::sleep(std::time::Duration::from_millis(20));
             full_frame(&ctx, &mut app, vec![]);
         }

@@ -24,6 +24,8 @@
 //!   solid with a strip between them that no picked face covers, as below a wall.
 //!   If the other sheet has a free edge there too that runs the same way, the joint is edge on
 //!   edge. Of two ways to see one place the one that joins more of its edge counts ([`Search::joins_more`]).
+//!   An edge that ends **inside a solid**, as that of a wall that is cast into a block, is joined to the face through which its
+//!   sheet comes out ([`Search::comes_out`]). The distance is how deep it goes.
 //!   An edge that goes **through** the other sheet, as the end of a wall does at the plate that the
 //!   wall stands on, touches it over that thickness only ([`CROSSES`]). That is no joint where the two
 //!   sheets are joined along another edge: the end of the wall would be held by whatever holds the
@@ -575,6 +577,41 @@ impl<'a> Search<'a> {
         })
     }
 
+    /// For every place of [`Edge::rim`] of an edge that ends inside a solid: the face through which its sheet comes out,
+    /// and how deep below that the edge is. Nothing where the edge is outside, or the sheet ends there too.
+    fn comes_out(&self, a: &Body, edge: &Edge, b: &Body) -> Vec<Option<(usize, f64)>> {
+        if !b.solid {
+            return Vec::new();
+        }
+        let own = &a.sheets[edge.sheet];
+        let far = own
+            .patches
+            .bounds()
+            .map_or(0.0, |(lo, hi)| norm(sub(hi, lo)));
+        let room = self.room();
+        let one = |rim: Rim| {
+            let into = scale(rim.out, -1.0);
+            let from = add(
+                add(rim.at, scale(rim.normal, own.middle)),
+                scale(into, -room),
+            );
+            let hits = b.sheets.iter().enumerate().filter_map(|(i, s)| {
+                let (depth, _) = s.patches.first_crossing(from, into, far)?;
+                let at = add(from, scale(into, depth));
+                let normal = s.normal(&s.patches.nearest(at, room)?);
+                // Not the side of the solid that the edge just lies on.
+                (depth > 2.0 * room || dot(normal, into) > 0.0).then_some((i, depth, at, normal))
+            });
+            let (face, depth, at, normal) = hits.min_by(|x, y| x.1.total_cmp(&y.1))?;
+            // From inside to outside, and the sheet goes on there.
+            let beyond = add(at, scale(into, own.thickness));
+            let beyond = add(beyond, scale(rim.normal, -own.middle));
+            let goes_on = || own.patches.nearest(beyond, 0.2 * own.thickness).is_some();
+            (dot(normal, into) > CROSSES && goes_on()).then_some((face, (depth - room).max(0.0)))
+        };
+        edge.rim(own).into_iter().map(one).collect()
+    }
+
     /// The stretch of a free edge that touches a sheet, and the free edges of that sheet that it
     /// runs along there (when it does so along nearly all of the stretch). `through`: only the places where
     /// the edge goes through the sheet or only those where it runs along it; all if `None`.
@@ -584,12 +621,24 @@ impl<'a> Search<'a> {
         (b, on): (&Body, usize),
         limit: f64,
         through: Option<bool>,
+        comes_out: &[Option<(usize, f64)>],
     ) -> Option<(Seen, Vec<PartEdgeId>)> {
         let own = &a.sheets[edge.sheet];
         let other = &b.sheets[on];
         let mut out = Seen::default();
         let mut at_edge: BTreeMap<PartEdgeId, f64> = BTreeMap::new();
-        for rim in edge.rim(own) {
+        for (i, rim) in edge.rim(own).into_iter().enumerate() {
+            if let Some((face, depth)) = comes_out.get(i).copied().flatten() {
+                // Inside the solid. It is joined where it comes out and nowhere else.
+                if face == on && through != Some(true) {
+                    out.add(Seen {
+                        amount: rim.length,
+                        gap: 0.0,
+                        distance: depth,
+                    });
+                }
+                continue;
+            }
             let Some(seen) = self.end_touches((a, own), &rim, (b, other), limit) else {
                 continue;
             };
@@ -598,8 +647,7 @@ impl<'a> Search<'a> {
                 continue;
             };
             let normal = other.normal(&foot);
-            // The end of a sheet that is inside a solid is joined to the side that the sheet comes out of, not to the
-            // one behind its end.
+            // Not to the side of a solid that is behind the end of the sheet.
             if b.solid && dot(rim.out, normal) > CROSSES {
                 continue;
             }
@@ -855,6 +903,7 @@ impl<'a> Search<'a> {
                 let ends = edge_box(edge, own);
                 for b in &self.bodies {
                     let same = a.part == b.part;
+                    let out_of = self.comes_out(a, edge, b);
                     let mut faces: Vec<(FaceId, Seen)> = Vec::new();
                     for (y, on) in b.sheets.iter().enumerate() {
                         if own.unknown
@@ -870,10 +919,12 @@ impl<'a> Search<'a> {
                             limit = limit.max(self.limit_for(me, Pick::Edge(b.part, e.id)));
                         }
                         let reach = (1.0 + GOES_ON) * own.thickness + on.thickness + limit;
-                        if !near(ends, on.patches.bounds(), reach) {
+                        let here = out_of.iter().flatten().any(|x| x.0 == y);
+                        if !here && !near(ends, on.patches.bounds(), reach) {
                             continue;
                         }
-                        let seam = |through| self.seam((a, edge), (b, y), limit, Some(through));
+                        let seam =
+                            |through| self.seam((a, edge), (b, y), limit, Some(through), &out_of);
                         let least = own.thickness.max(on.thickness).max(self.strip);
                         // Else it is only the corner of a sheet beside another one.
                         let enough = |s: &Seen| s.amount > least.min(0.9 * edge.length);
@@ -1329,7 +1380,15 @@ impl<'a> Search<'a> {
                         Target::Faces { part, faces } => {
                             let q = self.body(*part)?;
                             for y in faces.iter().filter_map(|f| q.sheet(*f)) {
-                                add(self.seam((p, edge), (q, y), limit, None).map(|x| x.0));
+                                add(self
+                                    .seam(
+                                        (p, edge),
+                                        (q, y),
+                                        limit,
+                                        None,
+                                        &self.comes_out(p, edge, q),
+                                    )
+                                    .map(|x| x.0));
                             }
                         }
                         Target::PartEdges { part, edges } => {
@@ -1338,7 +1397,15 @@ impl<'a> Search<'a> {
                                 .filter_map(|e| Some(q.edge(*e)?.sheet))
                                 .collect();
                             for y in on {
-                                add(self.seam((p, edge), (q, y), limit, None).map(|x| x.0));
+                                add(self
+                                    .seam(
+                                        (p, edge),
+                                        (q, y),
+                                        limit,
+                                        None,
+                                        &self.comes_out(p, edge, q),
+                                    )
+                                    .map(|x| x.0));
                             }
                         }
                         _ => return None,

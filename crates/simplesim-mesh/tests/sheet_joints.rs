@@ -603,6 +603,35 @@ BooleanFragments{ Surface{:}; Delete; }{}",
     is(&j[0], ("edges", 1), ("faces", 1), Some(80.0), 0.0, 2.5);
     let top = w.face(plate, [0.0, 0.0, 1.0], [0.0, 40.0, 2.5]);
     assert!(matches!(&j[0].b, Target::Faces { faces, .. } if faces == &[top]));
+    // Drawn through a block to its far side, with ends inside it or flush with it: also to the side it comes out of, once.
+    for (from, to) in [(10.0, 70.0), (0.0, 80.0)] {
+        for deep in [3.0, 40.0] {
+            let mut w = Shop::new();
+            let block = w.solid(
+                "Block",
+                &format!("Box(1) = {{-50,0,{}, 100,80,{deep}}};", -deep),
+            );
+            let wall = sheet([
+                [0.0, from, -deep],
+                [0.0, to, -deep],
+                [0.0, to, 60.0],
+                [0.0, from, 60.0],
+            ]);
+            w.surface("Wall", &wall, 5.0);
+            let j = w.joints();
+            assert_eq!(j.len(), 1, "{j:?}");
+            is(
+                &j[0],
+                ("edges", 1),
+                ("faces", 1),
+                Some(to - from),
+                0.0,
+                deep,
+            );
+            let top = w.face(block, [0.0, 0.0, 1.0], [0.0, 40.0, 0.0]);
+            assert!(matches!(&j[0].b, Target::Faces { faces, .. } if faces == &[top]));
+        }
+    }
     // Three sides of a box: a joint at each of the edges that two of them share.
     let mut w = Shop::new();
     w.surface("Floor", "Rectangle(1) = {0,0,0, 60,40};", 4.0);

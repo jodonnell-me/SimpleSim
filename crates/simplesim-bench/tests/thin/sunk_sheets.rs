@@ -528,7 +528,7 @@ fn profiles_that_are_cast_in() {
 }
 
 /// A quarter of a round wall, radius 60, 8 thick and 60 high, pushed at its upper edge.
-fn quarter(deep: Option<f64>, size: f64, push: Point) -> (f64, RunResults) {
+fn quarter(deep: Option<f64>, faces: usize, size: f64, push: Point) -> (f64, RunResults) {
     let m = Model::new();
     m.mesh(|s| {
         s.element = ElementOrder::Quadratic;
@@ -546,14 +546,17 @@ BooleanDifference(4) = {{ Volume{{2}}; Delete; }}{{ Volume{{3}}; Delete; }}; Boo
         Some(deep) => {
             let p = m.solid("Block", block);
             let z = -8.0 * deep;
-            let w = m.surface(
-                "Wall",
-                &format!(
-                    "Circle(1) = {{0,0,{z}, 60, 0, Pi/2}};\nExtrude {{0,0,{}}} {{ Curve{{1}}; }}",
-                    60.0 - z
-                ),
-                8.0,
+            let mut script = String::new();
+            for i in 1..=faces {
+                let at = |i: usize| i as f64 / faces as f64 * std::f64::consts::FRAC_PI_2;
+                script += &format!("Circle({i}) = {{0,0,{z}, 60, {}, {}}};\n", at(i - 1), at(i));
+            }
+            script += &format!(
+                "BooleanFragments{{ Curve{{:}}; Delete; }}{{}}\nExtrude {{0,0,{}}} {{ Curve{{:}}; }}",
+                60.0 - z
             );
+            let w = m.surface("Wall", &script, 8.0);
+            assert_eq!(m.project().part(w).unwrap().faces.len(), faces);
             (p, m.edges(w, |x| top(x[2])))
         }
     };
@@ -578,13 +581,17 @@ fn a_quarter_of_a_round_wall() {
         return;
     }
     for (push, solid) in [([70.0, 70.0, 0.0], 2.5455), ([70.0, -70.0, 0.0], 0.5409)] {
-        for deep in [0.0, 0.5, 1.0, 1.5] {
-            let (moved, r) = quarter(Some(deep), 8.0, push);
-            let (real, said) = (100.0 * (1e3 * moved / solid - 1.0), said(&r));
-            println!("QUARTER {push:?}, {deep} deep: {real:+.1} %, says {said:.1?}");
-            match said {
-                Some(said) => assert!((said - real).abs() < 0.25 * real),
-                None => assert!(real < 11.0),
+        for faces in [1, 3, 6] {
+            for deep in [0.0, 0.5, 1.0, 1.5] {
+                let (moved, r) = quarter(Some(deep), faces, 8.0, push);
+                let (real, said) = (100.0 * (1e3 * moved / solid - 1.0), said(&r));
+                println!(
+                    "QUARTER {push:?}, {faces} faces, {deep} deep: {real:+.1} %, says {said:.1?}"
+                );
+                match said {
+                    Some(said) => assert!((said - real).abs() < 0.25 * real),
+                    None => assert!(real < 11.0),
+                }
             }
         }
     }
@@ -597,7 +604,7 @@ fn table_of_quarters() {
         return;
     }
     for push in [[70.0, 70.0, 0.0], [70.0, -70.0, 0.0]] {
-        println!("{push:?}: {:.4}", 1e3 * quarter(None, 4.0, push).0);
+        println!("{push:?}: {:.4}", 1e3 * quarter(None, 1, 4.0, push).0);
     }
 }
 
@@ -753,4 +760,185 @@ fn a_wall_of_several_faces() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The wall of 60 × 10 in one block, or in two that touch at y = 50. `free`: without the joints of its upright ends. How far its upper edge
+/// moves, and the note.
+fn in_blocks(two: bool, free: bool, deep: f64, size: f64, draft: bool) -> (f64, Option<f64>) {
+    let m = Model::new();
+    m.size(size);
+    m.mesh(|s| s.draft_shells = draft);
+    let blocks = if two {
+        vec![
+            m.solid("Left", "Box(1) = {-50,0,-40, 100,50,40};"),
+            m.solid("Right", "Box(1) = {-50,50,-40, 100,50,40};"),
+        ]
+    } else {
+        vec![m.solid("Block", "Box(1) = {-50,0,-40, 100,100,40};")]
+    };
+    let z = -10.0 * deep;
+    let script = format!(
+        "Point(1) = {{0,10,{z}}}; Point(2) = {{0,90,{z}}}; Line(1) = {{1,2}};
+Extrude {{0,0,{}}} {{ Curve{{1}}; }}",
+        60.0 - z
+    );
+    let w = m.surface("Wall", &script, 10.0);
+    for b in blocks {
+        m.fix(m.faces(b, |f| f.centroid.z < -39.99), FixtureKind::Fixed);
+    }
+    m.force(m.edges(w, |x| x[2] > 59.99), [100.0, 0.0, 0.0]);
+    let mut r = m.run();
+    if free {
+        let ends = m.joints();
+        let ends = ends
+            .iter()
+            .filter(|j| ["edge 1 ", "edge 3 "].iter().any(|e| j.name.contains(e)));
+        for j in ends {
+            m.ok(Command::SetSuppressed {
+                id: j.id.0,
+                suppressed: true,
+            });
+        }
+        r = m.run();
+    }
+    let top = (r.mesh.nodes.iter().zip(&r.displacement)).filter(|(x, _)| x[2] > 59.99);
+    let on: Vec<f64> = top.map(|(_, u)| u[0]).collect();
+    (on.iter().sum::<f64>() / on.len() as f64, said(&r))
+}
+
+/// Half a thickness deep the note is as for one block. From one thickness on the two upright ends of the wall are joined to the faces
+/// where the blocks touch, so the wall moves far too little (a known limit), the strip does not bend, and there is no note. Without
+/// these joints all is as with one block.
+#[test]
+fn a_wall_in_two_blocks() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for size in [8.0, 25.0] {
+        for draft in [false, true] {
+            for (deep, free) in [
+                (0.5, false),
+                (1.0, false),
+                (1.0, true),
+                (1.5, false),
+                (2.0, false),
+            ] {
+                let one = in_blocks(false, false, deep, size, draft).0;
+                let at_surface = in_blocks(true, false, 0.0, size, draft).0;
+                let (moved, said) = in_blocks(true, free, deep, size, draft);
+                let strip = 100.0 * (moved / at_surface - 1.0);
+                let against_one = 100.0 * (moved / one - 1.0);
+                println!(
+                    "BLOCKS {size}, draft {draft}, {deep} deep, free ends {free}: the strip {strip:+.1} %, against one block {against_one:+.1} %, says {said:.1?}"
+                );
+                let fits = match said {
+                    Some(said) => strip > 9.0 && (said - strip).abs() < 0.3 * strip,
+                    // With 25 mm there are too few conditions in each block, and see the text of `super::sunk` on draft elements.
+                    None => strip < 11.0 || size > 20.0 || draft && deep > 0.5,
+                };
+                if !fits || free && !draft && against_one.abs() > 5.0 {
+                    wrong.push((size, draft, deep, free, strip, against_one, said));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A U with round corners of the middle radius `radius`, 80 wide and 60 high, cast into a block and pushed at its end.
+#[derive(Clone, Copy, Debug)]
+struct RoundU {
+    radius: f64,
+    thick: f64,
+    long: f64,
+}
+
+impl RoundU {
+    fn run(&self, deep: f64, size: f64, draft: bool, push: Point) -> (f64, Option<f64>) {
+        let RoundU {
+            radius: r,
+            thick,
+            long,
+        } = *self;
+        let m = Model::new();
+        m.size(size);
+        m.mesh(|s| s.draft_shells = draft);
+        let block = m.solid("Block", "Box(1) = {-130,-40,-60, 260,40,200};");
+        let (y, l) = (-deep * thick, 40.0);
+        let points = [
+            [-l, 60.0],
+            [-l, r],
+            [r - l, 0.0],
+            [l - r, 0.0],
+            [l, r],
+            [l, 60.0],
+            [r - l, r],
+            [l - r, r],
+        ];
+        let mut script = String::new();
+        for (i, [x, z]) in points.iter().enumerate() {
+            script += &format!("Point({}) = {{{x},{y},{z}}};\n", i + 1);
+        }
+        script += &format!(
+            "Line(1) = {{1,2}}; Circle(2) = {{2,7,3}}; Line(3) = {{3,4}}; Circle(4) = {{4,8,5}}; Line(5) = {{5,6}};
+Extrude {{0,{},0}} {{ Curve{{1:5}}; }}",
+            long - y
+        );
+        let w = m.surface("U", &script, thick);
+        m.fix(
+            m.faces(block, |f| f.centroid.y < -39.99),
+            FixtureKind::Fixed,
+        );
+        let end = |x: Point| x[1] > long - 1e-3;
+        m.force(m.edges(w, end), push);
+        let r = m.run();
+        let on: Vec<f64> = (r.mesh.nodes.iter().zip(&r.displacement))
+            .filter(|(x, _)| end(**x))
+            .map(|(_, u)| dot3(*u, push) / norm(push))
+            .collect();
+        (on.iter().sum::<f64>() / on.len() as f64, said(&r))
+    }
+}
+
+/// The moment round a U cannot be followed by one straight line, so every flat and every round piece counts by itself, also a small
+/// round one that has only two or three conditions.
+#[test]
+fn a_round_u_that_is_cast_in() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (radius, thick, long) in [
+        (10.0, 8.0, 25.0),
+        (10.0, 6.0, 30.0),
+        (25.0, 6.0, 30.0),
+        (39.0, 6.0, 30.0),
+    ] {
+        let u = RoundU {
+            radius,
+            thick,
+            long,
+        };
+        for push in [SIDEWAYS, DOWN] {
+            for (size, draft) in [(8.0, false), (8.0, true)] {
+                let at_surface = u.run(0.0, size, draft, push).0;
+                for deep in if draft { vec![0.5] } else { vec![0.5, 1.0] } {
+                    let (moved, said) = u.run(deep, size, draft, push);
+                    let strip = 100.0 * (moved / at_surface - 1.0);
+                    println!(
+                        "ROUND {u:?} {push:?}, draft {draft}, {deep} deep: the strip {strip:.1} %, says {said:.1?}"
+                    );
+                    let fits = match said {
+                        Some(said) => strip > 9.0 && (said - strip).abs() < 0.37 * strip,
+                        None => strip < 11.0,
+                    };
+                    if !fits {
+                        wrong.push((u, push, draft, deep, strip, said));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -426,9 +426,9 @@ fn run_with(
             crate::thin::add_coarse_tees(project, &mesh, &ties, linked, e, t);
             let mut sunk = std::collections::BTreeMap::new();
             for j in &solved.sheet_joints {
-                j.tie.add_strips(&j.loads, &solved.region, &mut sunk);
+                j.tie.add_strips(&mesh, &j.loads, &solved.region, &mut sunk);
             }
-            crate::thin::add_sunk_sheets(project, &sunk, linked, e.draft_shells, t);
+            crate::thin::add_sunk_sheets(project, &mesh, &sunk, linked, e.draft_shells, t);
             crate::thin::tell_together(linked.0, t);
         }
         if let (Some(t), Some(r)) = (&mut thin, &report) {

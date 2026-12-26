@@ -1649,6 +1649,24 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    *A wall of several faces* (`a_wall_of_several_faces`). The 60 × 10 wall drawn as 1, 2, 3, 4, 6, 8 and 12 faces side by side is one smooth sheet: the strip
    adds 23.1 to 24.5 %, and the note says 23 to 24 % at 0.5 and 1 (high quality), 22 at 0.5 (draft), for any number.
 
+   *A U with round corners* (`a_round_u_that_is_cast_in`), 80 wide, 60 high, cast in and pushed at its end, 8 mm elements, 0.5 and 1 deep. The edge
+   counts by pieces: what one solid holds and is flat, or turns alike all along. What the strip adds, and in brackets the note:
+
+   | R, thick, long | Pushed sideways | Down | Draft, 0.5: sideways; down |
+   |---|---|---|---|
+   | 10, 8, 25 | 32.4 (29), 33.2 (28) | 22.4 (19), 22.1 (18) | 31.3 (32); 19.7 (27) |
+   | 10, 6, 30 | 20.0 (18), 21.5 (18) | 13.0 (11), 13.6 (11) | 20.0 (19); 12.2 (14) |
+   | 25, 6, 30 | 18.2 (16), 19.3 (16) | 8.4 (–), 8.3 (–) | 18.3 (17); 7.8 (–) |
+   | 39, 6, 30 | 15.4 (14), 16.0 (14) | 6.5 (–), 5.8 (–) | 15.2 (16); 5.2 (–) |
+
+   *A wall in two blocks that touch* (`a_wall_in_two_blocks`), the 60 × 10 wall, half in each. At 0.5 the strip adds 24.9 % and the note says 23 (draft 25.4, 25);
+   with elements of 25 mm there is no note, as each block has too few conditions. **From one thickness on the wall moves 22 to 45 % too little** against
+   one block (8 and 25 mm; draft 35 to 74 %): the search takes the face where the blocks touch for the one through which the upright ends of the wall
+   come out, and joins them to it. Then the strip does not bend, and nothing is said. With these two joints switched off it is within 2 % of one block.
+
+   *Known limits of this note.* A short U with sharp corners, 6 thick and 30 long, pushed down: the strip adds 12 %, no note with elements of 6 mm (10 % with 12).
+   Ribs of 10 mm in a T or U pushed sideways along their free edge: it says 10 to 14 % where the strip adds −1 to 6 %.
+
    *Walls that lean* (`walls_that_lean`), the same block and load, as they lean from the upright; height along the wall. "Strip" is the difference to the same
    wall that ends at the surface:
 
@@ -1665,10 +1683,10 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    that of an upright one. From 20° on the note says that the difference can be larger. A leaning wall that ends at the surface has no note.
 
    *Round and crossing sheets.* A quarter of a round wall, R 60, 8 thick, 60 high, pushed at its upper edge along its axis of symmetry and across that
-   (`a_quarter_of_a_round_wall`): +13.8 and +9.6 % at 0.5, +13.3 and +10.2 % at 1, told 13 and – at both. With the bending alone it was 3 %. T, U, box, a floor
+   (`a_quarter_of_a_round_wall`): +13.8 and +9.6 % at 0.5, +13.3 and +10.2 % at 1, told 13 and – at both, drawn as 1, 3 or 6 faces. With the bending alone it was 3 %. T, U, box, a floor
    with three ribs and a plate, 6 thick, 100 long, cast into a block (`profiles_that_are_cast_in`), elements of 8, 12, 25 and 50 mm, draft of 12 and 50: the strip adds
    1 to 9 % and no note is there. (Before, with 50 mm, some said 17 to 100 %.) With draft elements of 50 mm it adds up to 19 %, without a note:
-   a smooth sheet with fewer than four conditions of the joint tells nothing. *Not of the strip:* the U and the ribbed floor move 17 to 27 % more than the
+   a sheet with fewer than four conditions of the joint tells nothing. *Not of the strip:* the U and the ribbed floor move 17 to 27 % more than the
    solid already at the surface with 12 mm, pushed down.
 
    *Draft elements at a fold* (`thin/draft_folds.rs`, `draft_folds::the_note_at_folds`). An element with three nodes has one value of the moment, that of

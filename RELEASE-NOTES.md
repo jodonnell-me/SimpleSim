@@ -420,6 +420,9 @@ The plan after 0.9.6 is below. The order can change after your comments.
   least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
   17 % too little, and there is no note. A sheet that leans by more than 30 degrees against a solid
   moves 9 % to 37 % too much, also if it ends at the surface; use a solid there.
+- **A sheet wall that goes one thickness or more into two solids that touch each other** moves 22 % to
+  45 % too little in our tests, and up to 74 % with draft elements. There is no note. The upright ends
+  of the wall inside the solids get joints of their own. Switch these joints off; then it moves as in one solid.
 - **A T joint of shells** (one sheet stands on another one). Large elements make the movement less
   exact. From about 10 % on there is a note, but some cases of 10 % to 14 % have none. With two parts
   and elements of 30 mm or more, the note often shows although the movement is right. Very small

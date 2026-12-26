@@ -223,9 +223,9 @@ struct Hold {
     at: Point,
     /// Its conditions have unknowns of their own in the equations, see [`SheetTie::divide`].
     apart: bool,
-    /// For the edge of a sheet in a solid, with the elements of the sheet there.
+    /// For the edge of a sheet in a solid; and the elements of the sheet there with how much each turns along the edge per length.
     sunk: Option<Sunk>,
-    sunk_on: BTreeSet<usize>,
+    sunk_on: BTreeMap<usize, f64>,
 }
 
 /// How far below the surface of a solid a sheet is held, see [`super::sunk`]: means under a hat.
@@ -484,9 +484,9 @@ struct Sum {
     thin: f64,
     /// How many conditions of a pad hold means; the others hold first moments.
     held: usize,
-    /// For the edge of a sheet in a solid: ∫ψ of the lengths and directions, and the elements.
+    /// For the edge of a sheet in a solid: ∫ψ of the lengths and directions, and [`Hold::sunk_on`].
     sunk: Option<Sunk>,
-    sunk_on: BTreeSet<usize>,
+    sunk_on: BTreeMap<usize, f64>,
 }
 
 impl Sum {
@@ -690,9 +690,9 @@ impl Gather {
     }
 
     /// What the edge of a sheet in a solid needs besides [`Gather::weigh`].
-    fn weigh_sunk(&mut self, hat: Hat, weight: f64, element: usize, s: &Sunk) {
+    fn weigh_sunk(&mut self, hat: Hat, weight: f64, (element, bend): (usize, f64), s: &Sunk) {
         let hat = self.hats.entry(hat).or_default();
-        hat.sunk_on.insert(element);
+        hat.sunk_on.insert(element, bend);
         let to = &mut hat.sunk;
         let old = to.unwrap_or_default();
         *to = Some(Sunk {
@@ -1140,16 +1140,19 @@ impl SheetTie {
     /// several of these is left out: they cross or fold there, and each stops the other one from bending.
     pub fn add_strips(
         &self,
+        mesh: &FeMesh,
         loads: &[Vec<f64>],
         region: &[usize],
         sheets: &mut BTreeMap<usize, SunkEdge>,
     ) {
+        let on = |p: &simplesim_core::run::MeshPart| {
+            (self.solids.first()).is_some_and(|n| p.nodes.contains(n))
+        };
+        let solid = mesh.parts.iter().position(on);
         for (h, l) in self.holds.iter().zip(loads) {
-            let (Some(s), &[x, y, z, turn, _]) = (h.sunk, &l[..]) else {
-                continue;
-            };
-            let mut on = h.sunk_on.iter().filter_map(|e| region.get(*e));
-            let Some(sheet) = on.next().filter(|first| on.all(|r| r == *first)) else {
+            let mut sheet = h.sunk_on.keys().filter_map(|e| region.get(*e));
+            let sheet = (sheet.next()).filter(|first| sheet.all(|r| r == *first));
+            let (Some(s), Some(sheet), &[x, y, z, turn, _]) = (h.sunk, sheet, &l[..]) else {
                 continue;
             };
             // Per length: the force on the sheet, and its moment about the place where that is held.
@@ -1159,12 +1162,15 @@ impl SheetTie {
             let edge = sheets.entry(*sheet).or_default();
             edge.strips.push(Strip {
                 at: h.at,
+                up: s.up,
                 long: h.size / s.thick,
                 short: s.short,
                 moment: -dot(about, add_scaled(cross(s.arm, force), 1.0, couple)),
                 shear: dot(about, cross(s.up, force)),
                 pull: dot(force, s.up),
                 slide: dot(force, about),
+                solid,
+                on: h.sunk_on.clone(),
             });
             // The arm is square to the surface.
             let upright = dot(s.arm, s.up) / norm(s.arm).max(f64::MIN_POSITIVE);
@@ -2237,6 +2243,16 @@ impl Maker<'_> {
             let normals: Patch = (normals.and_then(|m| Patch::new(&m.1)))
                 .ok_or_else(|| SolveError::Numerical("a shell element has no normals.".into()))?;
             let reach = self.far + self.thin.room(e);
+            // How much the sheet turns along the edge per length, with the sign of the side.
+            let ends = [0.0, 1.0].map(|t| {
+                let rs = on_edge(k, t).0;
+                (
+                    own.point(rs).0,
+                    unit(normals.point(rs).0).unwrap_or_default(),
+                )
+            });
+            let run = sub(ends[1].0, ends[0].0);
+            let bend = dot(sub(ends[1].1, ends[0].1), run) / dot(run, run).max(f64::MIN_POSITIVE);
             let soft = self.thin.softness_of(e);
             let draft = self.mesh().shells.tri_mid.is_empty();
             let out_at = |t: f64| self.comes_out((e, k), t, (&own, &normals), &whole, &ground);
@@ -2306,7 +2322,7 @@ impl Maker<'_> {
                         for (name, hat) in on_line(corners, 3 * e + k, parts, t) {
                             gather.weigh(name, w * hat, x);
                             if let Some(s) = &own_sunk {
-                                gather.weigh_sunk(name, w * hat, e, s);
+                                gather.weigh_sunk(name, w * hat, (e, bend), s);
                             }
                             for (i, ([p, q], by)) in rows.iter().enumerate() {
                                 Self::add(

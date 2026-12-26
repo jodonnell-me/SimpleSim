@@ -418,7 +418,8 @@ The plan after 0.9.6 is below. The order can change after your comments.
 - **A sheet that goes only a little way into a solid** (less than 1.5 sheet thicknesses) moves too
   much, up to 27 % in most of our tests. From about 10 % on there is a note for flat and evenly curved
   walls. There is no note if the edge has a step, if more than one edge of the sheet is inside the
-  solid (a rib in a corner: up to 38 %), or if the wall has an S shape. Draw it to the surface, or at
+  solid (a rib in a corner: up to 38 %), or if the wall has an S shape. The note can also come a little early: for one U shape it
+  said 10 % where 8 % is real. Draw it to the surface, or at
   least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
   17 % too little, and there is no note. A sheet that leans by more than 30 degrees against a solid
   moves 9 % to 37 % too much, also if it ends at the surface; use a solid there.

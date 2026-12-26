@@ -45,7 +45,8 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   surface, up to 0.75 thickness deep, and with one block under the whole wall.
 - The note on sheets in a solid (`thin/sunk.rs`) is silent where another edge of the sheet is held below the surface (an edge
   with a step 14 % to 31 %, a rib in a corner up to 38 %), for S-shaped walls (14 % to 21 %), and for a wall over two blocks
-  with 25 mm elements (21 % to 24 %).
+  with 25 mm elements (21 % to 24 %). One tested U shape has an early note (10 % said, 7.8 % real; accepted by the
+  owner, 2026-12-26).
 - A sheet wall that leans by more than 30° against a solid moves 9 % to 37 % too much also if it ends at the surface, without a note.
 - Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
   14 % have none). With two parts and very large elements it often warns although the movement is right by chance.

@@ -1669,7 +1669,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    one block (8 and 25 mm; draft 35 to 74 %): the search takes the face where the blocks touch for the one through which the upright ends of the wall
    come out, and joins them to it. Then the strip does not bend, and nothing is said. With these two joints switched off it is within 2 % of one block.
 
-   *Known limits of this note.* A short U with sharp corners, 6 thick and 30 long, pushed down: the strip adds 12 %, no note with elements of 6 mm (10 % with 12).
+   *Known limits of this note.* The U with R 25, 6 thick, draft elements, pushed down: the strip adds 7.8 %, and the estimate is 10.07 % on Windows (a
+   note) and 9.81 % on Linux (none); accepted by the owner, 2026-12-26. A short U with sharp corners, 6 thick and 30 long, pushed down: the strip adds 12 %, no note with elements of 6 mm (10 % with 12).
    Ribs of 10 mm in a T or U pushed sideways along their free edge: it says 10 to 14 % where the strip adds −1 to 6 %.
 
    *Walls that lean* (`walls_that_lean`), the same block and load, as they lean from the upright; height along the wall. "Strip" is the difference to the same

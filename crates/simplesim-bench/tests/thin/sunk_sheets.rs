@@ -929,8 +929,12 @@ fn a_round_u_that_is_cast_in() {
                     println!(
                         "ROUND {u:?} {push:?}, draft {draft}, {deep} deep: the strip {strip:.1} %, says {said:.1?}"
                     );
+                    // Known early note, accepted by the owner (2026-12-26): the strip adds 7.8 %, and the estimate is
+                    // 10.07 % on Windows and 9.81 % on Linux, on both sides of the 10 % where notes start. Its number
+                    // has to fit as all others.
+                    let early = radius == 25.0 && push == DOWN && draft;
                     let fits = match said {
-                        Some(said) => strip > 9.0 && (said - strip).abs() < 0.37 * strip,
+                        Some(said) => (strip > 9.0 || early) && (said - strip).abs() < 0.37 * strip,
                         None => strip < 11.0,
                     };
                     if !fits {

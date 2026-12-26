@@ -919,7 +919,8 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams whose corners give way, with an
     estimate (`share`), and the points of joints that have none (`without_number`). `sheet_corners[]`:
     folded and joined sheets that move too much because their real corner is a block. `coarse_tees[]`: elements too large for the
-    stress at the end of a line where one sheet stands on another one. Both with an estimate (`share`). `simple_mode_warnings()` has
+    stress at the end of a line where one sheet stands on another one. `sunk_sheets[]`: sheets that go only a little way into a solid.
+    `draft_folds[]`: parts whose draft elements show too little stress at a fold. All with an estimate (`share`). `simple_mode_warnings()` has
     all that Simple mode shows too. How it is worked out is in the module `limits` of the solver.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the

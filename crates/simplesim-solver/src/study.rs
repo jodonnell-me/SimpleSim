@@ -419,7 +419,12 @@ fn run_with(
         let mut thin = solved.thin.take();
         if let (Some(t), Some(e)) = (&mut thin, &estimate) {
             let ties: Vec<_> = solved.sheet_joints.iter().map(|j| &j.tie).collect();
-            crate::thin::add_coarse_tees(project, s, &mesh, &ties, &solved.frame_work, e, t);
+            let frames = &solved.frame_work;
+            let linked = crate::thin::Linked::of((project, s), &mesh, &ties, frames, e, t);
+            crate::thin::add_coarse_tees(project, &mesh, &ties, &linked, e, t);
+            let sunk = solved.sheet_joints.iter();
+            let sunk: Vec<_> = sunk.map(|j| (&j.tie, j.tie.sunk_work(&j.loads))).collect();
+            crate::thin::add_sunk_sheets(project, &sunk, &linked, e.draft_shells, t);
         }
         if let (Some(t), Some(r)) = (&mut thin, &report) {
             crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);

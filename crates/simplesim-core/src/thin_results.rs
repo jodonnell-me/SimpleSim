@@ -85,6 +85,10 @@ pub struct ThinResults {
     pub sheet_corners: Vec<SheetCorners>,
     /// Sheets that stand on others, with elements too large for the stress there: the movement is less exact.
     pub coarse_tees: Vec<CoarseTee>,
+    /// Sheets that go only a little way into a solid and so bend too much there.
+    pub sunk_sheets: Vec<SunkSheet>,
+    /// Parts with draft elements that show too little stress at their folds.
+    pub draft_folds: Vec<DraftFold>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
     /// How much of the pressures does not count, as sheets stand on the faces: one for each part.
@@ -686,6 +690,32 @@ pub struct CoarseTee {
     pub text: String,
 }
 
+/// A sheet goes less than 1.5 of its thicknesses into a solid. The calculation lets it bend from below the surface on. Only there if that
+/// matters more than [`WORTH_TELLING`] for the movement; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SunkSheet {
+    /// The part, or the parts that joints connect.
+    pub parts: Vec<PartId>,
+    /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+/// Draft elements show too little stress at the folds of a sheet. Only there if the highest stress of the part is probably more than
+/// [`WORTH_TELLING`] higher than shown; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftFold {
+    /// The part.
+    pub part: PartId,
+    /// How much higher the highest stress probably is than shown (0.1 = 10 %).
+    pub share: f64,
+    /// That stress (von Mises, MPa).
+    pub stress: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
 /// A pressure on a part acts on the real side of its sheets, with their thickness (owner decision 2026-12-24),
 /// and that side has another area than the drawn surface, by more than 1 %. The results are right, so
 /// Simple mode does not show it.
@@ -758,6 +788,8 @@ impl ThinResults {
             .chain(stress.map(|w| w.text.as_str()))
             .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
             .chain(self.coarse_tees.iter().map(|c| c.text.as_str()))
+            .chain(self.sunk_sheets.iter().map(|c| c.text.as_str()))
+            .chain(self.draft_folds.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
             .collect()
     }

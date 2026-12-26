@@ -36,14 +36,15 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
 - One part with two sheet thicknesses at a corner moves up to 40 % too much. From about 10 % on a note gives the
   estimate, within 7 points of the solids.
-- Two parts, a thin wall with a thick lid that goes beyond it: 13 % too much (4 and 12 mm, no note) and 15 %
-  (6 and 12 mm, the note says 10 %; no note with draft elements).
-- A sheet wall that goes about one thickness into a solid block moves up to 11 % too much, without a note.
+- Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
+- A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
+  draft elements a wall in a solid can also move up to 17 % too little, without a note.
 - Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
   14 % have none). With two parts and very large elements it often warns although the movement is right by chance.
 - Shells with small elements at a T that is held only at the end of its plate move 16 % to 24 % more than a solid,
   without a note of their own.
-- Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
+- Draft shell elements at a fold show up to a third too little stress; a note tells it with an estimate. Where a sheet is
+  held they show too little too (15 % with the automatic mesh in two tests), without a note.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. Windows is tested by CI.
 
 To keep in mind: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its

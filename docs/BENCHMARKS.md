@@ -712,7 +712,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    The first two columns are from a review, with a slightly smaller movement in all cases (4.81 for 10/5 standing on the block). An edge less than
    1.5 thicknesses deep is held between its own place and the surface, and up to half a thickness at its own place
-   (`walls_that_go_a_little_into_a_block`): there the wall moves up to 11 % too much, most at one thickness.
+   (`walls_that_go_a_little_into_a_block`): there this wall moves up to 11 % too much, most at one thickness, and shorter or thicker ones up to 27 %, with a note (section 19).
 
    *A lid that is not centred* (`corner_joints::a_lid_that_is_not_centred`). Its rim lies on the wall in one place and goes beyond it in
    another. The search took such a place for a corner of two edges, with the length where both ends touch. The wall was held all round
@@ -1590,12 +1590,80 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 300, 200, 100; 5/12 | 9.101 | +9.5 % | 8.5 |
    | 100, 100, 30; 12/6 | 4.050 | +11.8 % | 10.6 |
 
-   *Two parts*, a thin round wall and a thick lid that goes beyond it, lid to 106: this is **not** used there, and the notes are as before.
-   Solids 0.1486, 0.1298 and 0.1148 mm: 4/12 +12.4 % and 5/12 +14.6 % without a note, 6/12 +15.2 % with one of 10 %. (With it
-   they would say 9, 11 and 12 %.)
+   *Two parts* (`corner_joints::the_note_on_two_parts`), a wall and a lid that goes beyond it, or ends at the wall. The closed form is used here too.
+   With draft elements the moment is first taken to the fold (see "Draft elements at a fold" below); without that they said about half.
+   Real difference from the solid, and in brackets what the note says; "–": no note:
+
+   | Wall/lid, lid out to | Solid (mm) | High quality, 12 mm | Draft, 6 mm | Draft, 12 mm |
+   |---|---|---|---|---|
+   | Round 4/12, 106 | 0.1486 | +12.4 % (9) | +11.9 (10) | +10.4 (10) |
+   | 4/12, 115 | 0.1416 | +11.1 (–) | +10.7 (–) | +9.3 (–) |
+   | 5/12, 106 | 0.1298 | +14.6 (11) | +14.0 (12) | +12.1 (12) |
+   | 6/12, 106; 115 | 0.1148; 0.1108 | +15.2 (12); +13.8 (10) | +14.4 (13); +13.1 (10) | +12.3 (13); +11.2 (10) |
+   | 4/8, 106 | 0.3506 | +13.5 (12) | +12.4 (12) | +9.8 (13) |
+   | 3/9, 106 | 0.3288 | +12.3 (10) | +11.7 (10) | +9.9 (10) |
+   | 8/12, 110 | 0.0917 | +14.6 (12) | +13.9 (12) | +12.4 (12) |
+   | 10/10, 112 | 0.1122 | +13.3 (13) | +11.5 (14) | +8.9 (14) |
+   | 4/16, 106 | 0.0790 | +8.9 (–) | +8.6 (–) | +7.4 (–) |
+   | 4/5, 106 | 0.9382 | +8.8 (9) | +6.5 (10) | +1.6 (10) |
+   | 20/10, 112 | 0.0751 | +6.3 (–) | +4.4 (–) | −1.7 (–) |
+   | Square 4/12, 5/12, 6/12, 4/8, 106 | 0.193 to 0.537 | +2.7 to +5.1 (–) | +2.3 to +4.7 (–) | +1.2 to +3.4 (–) |
+   | Square 10/10, 112 | 0.1639 | +10.0 (–) | +8.9 (–) | +7.3 (–) |
+   | *Lid ends at the wall:* round, eight of two thicknesses | | +1.1 to +4.9 (–) | −5.2 to +0.7 (–) | −8.3 to −4.3 (–) |
+   | Round 10/10 | 0.1142 | +13.8 (12) | +11.8 (12) | +6.0 (13) |
+   | Square, three of two thicknesses | | +0.6 to +1.8 (–) | −0.6 to +0.4 (–) | −2.5 to −1.8 (–) |
+   | Square 10/10 | 0.1701 | +9.6 (–) | +8.2 (–) | +4.7 (–) |
+
+   One part with draft elements of 6 mm (`the_note_on_thin_round_walls_with_draft_elements`): the first 13 round pots of the table above +6.9 to +16.7 %, with
+   the same notes within 0.3 points and none for 4/16, 3/12 and 4/5; the square ones none.
+
+   Missed above 10 %: the lid 115 on the wall 4/12 (two of three meshes). Told below 10 %: 4/5 (three), 4/8 and 3/9 (9.8, 9.9 %) and 10/10 (two)
+   with draft elements of 12 mm. Those are stiffer than the sheet, which hides a part of the error of the corner.
 
    So of the 26 shapes of one part none that is more than 10 % off is without a note, and two have one at 9.5 and 9.7 %. The pot 4/5 is near the limit: a finer
-   mesh can bring its note, at 7.3 %. Lids and rings under loads only; no draft elements.
+   mesh can bring its note, at 7.3 %. Lids and rings under loads only.
+
+   *A sheet that goes a little way into a solid* (`thin/sunk.rs`, `sunk_sheets::walls_at_every_depth`). It is held at its edge up to half a
+   thickness deep, and at the surface from 1.5 on (section 17). The strip between bends in the calculation and not in the real part. The joint has the
+   moment and the shear force there, so its work is known without any fitted number. Block 100 × 100 × 40, held below; wall 80 long, 100 N across
+   its upper edge, sheets with elements of 8 mm; solids Tet10 of 4 mm (3 for the 3 mm wall). Real difference in %, and what the note says:
+
+   | Wall, high × thick | Solid (0.01 mm) | 0 deep | 0.25 | 0.5 | 0.75 | 1 | 1.25 | 1.5 | 2 | 3 thicknesses |
+   |---|---|---|---|---|---|---|---|---|---|---|
+   | 30 × 5 | 0.551 | −4.8 (–) | 6.6 (11) | 18.9 (20) | 18.9 (23) | 20.9 (20) | 10.4 (13) | −6.3 (–) | −5.4 (–) | −4.4 (–) |
+   | 60 × 10 | 0.579 | 1.5 (–) | 12.5 (–) | 24.4 (18) | 27.2 (21) | 24.6 (19) | 16.1 (12) | 0.4 (–) | 1.4 (–) | 0.5 (–) |
+   | 100 × 10 | 2.521 | 0.9 (–) | 7.8 (–) | 15.1 (12) | 16.8 (14) | 15.0 (13) | 9.8 (–) | 0.0 (–) | 1.1 (–) | 0.1 (–) |
+   | 60 × 5 | 4.130 | −2.6 (–) | 3.4 (–) | 9.7 (11) | 9.5 (13) | 11.0 (11) | 5.5 (–) | −3.7 (–) | −2.2 (–) | −3.8 (–) |
+   | 100 × 5 | 18.86 | −1.7 (–) | 1.9 (–) | 5.7 (–) | 5.6 (–) | 6.2 (–) | 3.1 (–) | −2.6 (–) | −1.1 (–) | −2.6 (–) |
+   | 60 × 3 | 18.53 | −2.9 (–) | 0.8 (–) | 4.5 (–) | 3.9 (–) | 3.4 (–) | 2.9 (–) | −2.2 (–) | −4.5 (–) | −3.4 (–) |
+
+   Told below 10 %: 30 × 5 at 0.25 (6.6 %, draft 5.6 %) and 60 × 5 at 0.5 and 0.75 (9.1 to 9.7 %). Missed above 10 %: 60 × 10 at 0.25 (12.5 %).
+   With the block held at one side (60 × 5) it is the same within 0.1. So the advice of the note holds: at the surface, or at least 1.5 thicknesses deep,
+   the wall is within 7 % of the solid. *Draft elements:* the same up to half a thickness (18.0 (19), 23.9 (17), 14.8 (12), 9.2 (11) % for the first four), but
+   deeper the element that lies across the place where the sheet is held hardly bends. At 0.75 to 1.25 thicknesses they are −7 to +20 % off and at 1.5 to
+   3 **−2 to −17 %**, also for a sheet that is cast far in. There is no note on that, and the note up to half a thickness advises only the
+   surface (−6 to +1 %).
+
+   *Draft elements at a fold* (`thin/draft_folds.rs`, `draft_folds::the_note_at_folds`). An element with three nodes has one value of the moment, that of
+   its middle, so at a fold the moment some way away from it is shown. The shear force says how much the moment changes on that way (balance, no
+   fitted number); at a fold of two sheets both have the same moment, and the smaller result counts. Highest von Mises stress (MPa); "true" is high quality
+   with 3 mm (6 mm: the same within 0.2 %, 1 % for the angle that is held at both ends):
+
+   | Shape; true | Automatic: shown, note | 24 mm | 12 mm | 6 mm | 3 mm |
+   |---|---|---|---|---|---|
+   | Box 200 × 150 × 100, 4 thick, pressure inside; 424 | 339 (−20 %), 416 | 283 (−33), 399 | 333 (−22), 414 | 377 (−11), 420 | 400 (−6), – |
+   | 10 thick; 71.7 | 58.5 (−18), 70.5 | 47.9 (−33), 67.2 | 57.4 (−20), 70.2 | 64.4 (−10), 71.1 | 68.0 (−5), – |
+   | 2 thick; 1667 | 1325 (−21), 1642 | 1109 (−33), 1572 | 1304 (−22), 1630 | 1473 (−12), 1654 | 1568 (−6), – |
+   | Angle 60, 80, 3 thick, pushed aside; 28.6 | 27.5 (−4), – | 25.5 (−11), 28.6 | 26.6 (−7), – | 27.2 (−5), – | 27.7 (−3), – |
+   | Angle, pressure on the upright; 45.9 | 44.1 (−4), – | 40.7 (−11), – | 42.9 (−7), – | 43.7 (−5), – | 44.6 (−3), – |
+   | Pot R 100, 4 thick, pressure on the lid; 395 | 367 (−7), 409 | 344 (−13), 389 | 359 (−9), 402 | 373 (−6), – | 385 (−3), – |
+   | 10 thick; 63.3 | 61.6 (−3), – | 59.8 (−6), – | 62.1 (−2), – | 63.0 (−1), – | 63.2 (0), – |
+   | T 120, 50 high, 4 thick, web pushed aside; 17.6 | 16.4 (−7), – | 14.6 (−17), 17.4 | 15.6 (−11), 17.5 | 16.5 (−6), – | 17.0 (−3), – |
+
+   The note is there from 10 % on, measured from the stress that is shown. The stress that it names is within 6 % of the true one. One missed (12.7 %), one where only
+   7.6 % is missing. *The estimate of the error does not tell this:* it is a mean over the part. It was 13 % for the box with 25 % missing, and 12 % for the
+   angle with 12 % and for the pot with 8 %. **The same happens where a sheet is held, and there is no note:** angle held at both ends with pressure
+   on its foot 10.3 instead of 12.1 (automatic) and 5.7 (24 mm); T with pressure on its plate 33.5 instead of 39.5 and 24.9.
 
    *Large elements at a T* (`thin/coarse_tees.rs`, `tests/thin/coarse_tees.rs`). A plate that is held at one end, and a wall along its middle that
    is not: all that the wall carries goes into the plate at one point, where the stress in a sheet has no limit. For given loads the

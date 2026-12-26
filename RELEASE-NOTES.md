@@ -413,16 +413,20 @@ The plan after 0.9.6 is below. The order can change after your comments.
   area is left that a finer mesh would improve. Look at the error that it shows.
 - **One shell part with two thicknesses** moves too much where the two meet at a corner: up to 40 %
   in our tests. From about 10 % on, a note tells you the estimate. Two parts with a joint are more
-  exact (up to 6 %) if the lid ends at the wall. If a thick lid goes beyond a thin wall, they move
-  13 % to 15 % too much, and not every such shape has a note.
-- **A sheet that goes only a little way into a solid** (about one sheet thickness) moves up to 11 %
-  too much. There is no note. Draw it to the surface, or at least 1.5 thicknesses deep.
+  exact (up to 6 %) if the lid ends at the wall. If a thick lid goes beyond a thin round wall, they
+  move 9 % to 15 % too much. From about 10 % on there is a note.
+- **A sheet that goes only a little way into a solid** (less than 1.5 sheet thicknesses) moves too
+  much, up to 27 % in our tests. From about 10 % on there is a note. Draw it to the surface, or at
+  least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
+  17 % too little, and there is no note.
 - **A T joint of shells** (one sheet stands on another one). Large elements make the movement less
   exact. From about 10 % on there is a note, but some cases of 10 % to 14 % have none. With two parts
   and elements of 30 mm or more, the note often shows although the movement is right. Very small
   elements do not solve this: the shells then moved 16 % to 24 % more than a solid in our tests. If the
   movement matters, calculate the parts as one solid.
-- **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.
+- **Draft shells at a fold** show too little stress: 20 % with the automatic mesh in our tests, up to
+  a third with large elements. A note tells you the estimate. Where a sheet is held, draft shells show
+  too little stress too (about 15 %), without a note. Use High quality.
 - **Some bracket shapes on a solid block** move too much: a foot thicker than the upright, or less
   than 90 degrees between the legs. Our tests with a 3 mm upright gave 10 % for a 5 mm foot, 14 %
   for 6 mm and 24 % for 8 mm. An angle of 60 degrees gave 11 %, 45 degrees 21 % and 30 degrees

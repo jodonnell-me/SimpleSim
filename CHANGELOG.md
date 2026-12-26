@@ -50,8 +50,11 @@ All notable user-visible changes. Newest first.
   corner can move up to 40 % too much; from about 10 % on there is a note. Where one sheet stands on
   another one, elements that are too large make the movement less exact; from about 10 % on there is a
   note too. With very small elements such shells can move more than the real part (16 % to 24 % in
-  tests, without a note of its own). Adaptive meshing of a solid can stop just above the target error
-  (#381).
+  tests, without a note of its own). A sheet that goes less than
+  1.5 times its thickness into a solid moves too much, and draft shells show too little stress at a
+  fold; from about 10 % on there is a note. With draft shells there is no such note where a sheet is
+  held, or for a wall that goes deeper into a solid. Adaptive meshing of a solid can stop just above
+  the target error (#381).
 - **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
   curved elements could be made for a part. Now the run goes on with a note, or stops and says what
   to do: a smaller element size, or draft elements.

@@ -1249,8 +1249,6 @@ fn the_note_on_thin_round_walls() {
             got.corner
         );
         let fits = match got.corner {
-            // Two parts: a known gap, only the last one has a note, which says too little.
-            _ if lid > 100.0 => got.corner.is_some() == (thick[0] == 6.0),
             Some(said) => real > 9.0 && (said - real).abs() < 0.25 * real + 2.0,
             None => real < 10.0,
         };
@@ -1260,6 +1258,40 @@ fn the_note_on_thin_round_walls() {
     }
     // Radius over thickness of this lid is 5; the note is there, but says too little.
     wrong.retain(|w| !(w.1 == [10.0, 20.0] && w.4.is_some()));
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The same with draft elements, whose moments are first taken to the fold.
+#[test]
+fn the_note_on_thin_round_walls_with_draft_elements() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (round, thick, lid, solid) in THIN_WALLS.into_iter().filter(|w| w.2 == 100.0) {
+        let pot = Pot {
+            round,
+            thick,
+            lid,
+            one: true,
+            draft: true,
+            sizes: [6.0; 2],
+            ..POT
+        };
+        let got = pot.run();
+        let real = 100.0 * (got.most / solid - 1.0);
+        println!(
+            "DRAFT THIN round {round} {thick:?}: {real:.1} %, says {:.1?}",
+            got.corner
+        );
+        let fits = match got.corner {
+            Some(said) => real > 5.5 && (said - real).abs() < 0.3 * real + 3.0,
+            None => real < 12.0,
+        };
+        if !fits {
+            wrong.push((round, thick, real, got.corner));
+        }
+    }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
@@ -1503,4 +1535,90 @@ fn a_corner_with_a_given_movement() {
     assert!((less - 25.0).abs() < 5.0);
     assert!(text.contains("A fixture gives a movement here, so SimpleSim has no number"));
     assert!(!text.contains('%'));
+}
+
+/// Two parts, a lid of `lid` on a thin or thick wall; how far the solid moves (mm), Tet10 as in [`THIN_WALLS`]
+/// (`table_two_parts_as_solids`).
+const TWO_PARTS: [(bool, [f64; 2], f64, f64); 30] = [
+    // Beyond the wall.
+    (true, [4.0, 12.0], 106.0, 0.14861),
+    (true, [4.0, 12.0], 115.0, 0.14163),
+    (true, [5.0, 12.0], 106.0, 0.12978),
+    (true, [6.0, 12.0], 106.0, 0.11476),
+    (true, [6.0, 12.0], 115.0, 0.11078),
+    (true, [4.0, 8.0], 106.0, 0.35059),
+    (true, [3.0, 9.0], 106.0, 0.32886),
+    (true, [8.0, 12.0], 110.0, 0.09174),
+    (true, [10.0, 10.0], 112.0, 0.11216),
+    (true, [20.0, 10.0], 112.0, 0.07509),
+    (true, [4.0, 16.0], 106.0, 0.07902),
+    (true, [4.0, 5.0], 106.0, 0.93819),
+    (false, [4.0, 12.0], 106.0, 0.19326),
+    (false, [5.0, 12.0], 106.0, 0.17981),
+    (false, [6.0, 12.0], 106.0, 0.16583),
+    (false, [4.0, 8.0], 106.0, 0.53681),
+    (false, [10.0, 10.0], 112.0, 0.16387),
+    // Up to the outside of the wall.
+    (true, [4.0, 12.0], 102.0, 0.15218),
+    (true, [5.0, 12.0], 102.5, 0.13298),
+    (true, [6.0, 12.0], 103.0, 0.11738),
+    (true, [4.0, 8.0], 102.0, 0.36022),
+    (true, [3.0, 9.0], 101.5, 0.33951),
+    (true, [8.0, 12.0], 104.0, 0.09434),
+    (true, [4.0, 5.0], 102.0, 0.95281),
+    (true, [20.0, 10.0], 110.0, 0.07501),
+    (true, [10.0, 10.0], 105.0, 0.11426),
+    (false, [4.0, 12.0], 102.0, 0.20142),
+    (false, [6.0, 12.0], 103.0, 0.17129),
+    (false, [4.0, 8.0], 102.0, 0.56166),
+    (false, [10.0, 10.0], 105.0, 0.17012),
+];
+
+#[test]
+#[ignore = "the solids of `TWO_PARTS`, half an hour"]
+fn table_two_parts_as_solids() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, lid, _) in TWO_PARTS {
+        let share = if thick[0] < 5.5 { 1.0 } else { 0.75 };
+        solid_pot(round, thick, lid, share * thick[0].min(9.0));
+    }
+}
+
+/// Two parts in a joint, high quality and draft. The note is there for a round wall whose lid goes beyond it and nearly nowhere else.
+#[test]
+fn the_note_on_two_parts() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (round, thick, lid, solid) in TWO_PARTS {
+        for (draft, size) in [(false, 12.0), (true, 12.0), (true, 6.0)] {
+            let got = Pot {
+                round,
+                thick,
+                lid,
+                draft,
+                sizes: [size; 2],
+                ..POT
+            }
+            .run();
+            let real = 100.0 * (got.most / solid - 1.0);
+            println!(
+                "TWO round {round} {thick:?}, lid {lid}, draft {draft} {size}: {real:+.1} %, says {:.1?}",
+                got.corner
+            );
+            let fits = match got.corner {
+                // Draft elements as large as the wall is thick or more are too stiff, which can cancel the error.
+                Some(_) if draft && size > 10.0 => true,
+                Some(said) => real > 5.5 && (said - real).abs() < 0.3 * real + 3.0,
+                None => real < 12.0,
+            };
+            if !fits {
+                wrong.push((round, thick, lid, draft, size, real, got.corner));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

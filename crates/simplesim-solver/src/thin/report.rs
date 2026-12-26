@@ -1,6 +1,7 @@
 //! From the solved equations to what the user sees of shells and beams
 //! ([`simplesim_core::thin_results`]).
 
+use super::draft_folds::draft_folds;
 use super::frames::{Frame, Rod};
 use super::given::Given;
 use super::limits::Limits;
@@ -182,6 +183,23 @@ impl Sheets {
                 (0..2).for_each(|side| to[side] += push[side]);
             }
         }
+    }
+
+    /// For every value the mean of the middles of the elements round it. With three nodes an element has one value of the moment, that
+    /// of its middle, so this is where the moment of the value is.
+    pub(super) fn middles(&self, mesh: &FeMesh) -> Vec<Point> {
+        let mut sums = vec![([0.0; 3], 0.0_f64); self.sums.len()];
+        for (k, v) in self.value_of.iter().enumerate() {
+            let corners = mesh.shells.tris[k / self.nodes].map(|n| mesh.nodes[n]);
+            let (sum, count) = &mut sums[*v as usize];
+            corners
+                .iter()
+                .for_each(|c| *sum = add_scaled(*sum, 1.0 / 3.0, *c));
+            *count += 1.0;
+        }
+        sums.iter()
+            .map(|(s, n)| s.map(|c| c / n.max(1.0)))
+            .collect()
     }
 
     pub(super) fn values(&self) -> Vec<SheetValue> {
@@ -414,6 +432,8 @@ pub(crate) fn report(
             out.soft_corners.extend(thin.soft_corners(f, u));
         }
     }
+    let name = |i: usize| thin.shells[i].name.to_owned();
+    out.draft_folds = draft_folds(mesh, sheets, &out.shells, name, project.display_units);
     out.sheet_corners = thin.sheet_corners(sheets, ties, u, &Given::of(project, study));
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
@@ -430,6 +450,8 @@ pub(crate) fn report(
         .extend(out.pushed_sides.iter().map(|d| d.text.clone()));
     out.notes.extend(out.covered.iter().map(|c| c.text.clone()));
     out.notes.extend(limits.notes.iter().cloned());
+    out.notes
+        .extend(out.draft_folds.iter().map(|c| c.text.clone()));
     out.notes
         .extend(out.sheet_corners.iter().map(|c| c.text.clone()));
     out.notes

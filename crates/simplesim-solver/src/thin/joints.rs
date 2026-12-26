@@ -222,6 +222,23 @@ struct Hold {
     at: Point,
     /// Its conditions have unknowns of their own in the equations, see [`SheetTie::divide`].
     apart: bool,
+    /// For the edge of a sheet in a solid.
+    sunk: Option<Sunk>,
+}
+
+/// How far below the surface of a solid a sheet is held, see [`super::sunk`]: means under a hat.
+#[derive(Clone, Copy, Default)]
+struct Sunk {
+    /// The length that bends and should not (mm).
+    short: f64,
+    /// Along the sheet, out of the solid; the normal of the sheet.
+    up: Point,
+    normal: Point,
+    /// 1 if the fourth condition is along `up`, −1 if it is the other way.
+    sign: f64,
+    thick: f64,
+    /// Work per length and moment squared, 1/(2 D).
+    soft: f64,
 }
 
 /// One joint, ready for the equations.
@@ -262,6 +279,19 @@ pub(crate) struct SheetTie {
     pub wide: BTreeSet<usize>,
     /// Plain-English notes.
     pub notes: Vec<String>,
+}
+
+/// Where a sheet is held by a solid.
+struct Hole {
+    /// The middle of the sheet there, and its normal.
+    at: Point,
+    normal: Point,
+    /// Where on the sheet that is if it is not its edge.
+    foot: Option<Foot>,
+    /// How far it is below the surface, if the edge is inside the solid.
+    short: f64,
+    /// Along the sheet, out of the solid.
+    up: Point,
 }
 
 /// A side of a joint.
@@ -449,6 +479,8 @@ struct Sum {
     thin: f64,
     /// How many conditions of a pad hold means; the others hold first moments.
     held: usize,
+    /// For the edge of a sheet in a solid: ∫ψ of the lengths and directions.
+    sunk: Option<Sunk>,
 }
 
 impl Sum {
@@ -651,6 +683,19 @@ impl Gather {
         hat.place = add_scaled(hat.place, weight, at);
     }
 
+    /// What the edge of a sheet in a solid needs besides [`Gather::weigh`].
+    fn weigh_sunk(&mut self, hat: Hat, weight: f64, s: &Sunk) {
+        let to = &mut self.hats.entry(hat).or_default().sunk;
+        let old = to.unwrap_or_default();
+        *to = Some(Sunk {
+            short: old.short + weight * s.short,
+            up: add_scaled(old.up, weight, s.up),
+            normal: add_scaled(old.normal, weight, s.normal),
+            sign: old.sign + weight * s.sign,
+            ..*s
+        });
+    }
+
     /// What a pad needs besides [`Gather::weigh`].
     fn weigh_pad(&mut self, hat: Hat, weight: f64, [s, h]: [f64; 2], pad: &Pad, held: usize) {
         let hat = self.hats.entry(hat).or_default();
@@ -705,6 +750,13 @@ impl Gather {
                 size: whole,
                 at: hat.place.map(|v| v / whole),
                 apart: false,
+                sunk: hat.sunk.map(|s| Sunk {
+                    short: s.short / whole,
+                    up: s.up.map(|v| v / whole),
+                    normal: s.normal.map(|v| v / whole),
+                    sign: s.sign / whole,
+                    ..s
+                }),
             });
         }
         out
@@ -1065,6 +1117,22 @@ impl SheetTie {
             }
         }
         (force, moment)
+    }
+
+    /// The work that is too much because sheets go only a little way into a solid; see [`super::sunk`]. `loads`: see
+    /// [`SheetTie::loads`].
+    pub fn sunk_work(&self, loads: &[Vec<f64>]) -> f64 {
+        let of = |(h, l): (&Hold, &Vec<f64>)| {
+            let (s, [x, y, z, turn, _]) = (h.sunk?, l[..].try_into().ok()?);
+            let held = s.short;
+            // The traction on the sheet is (x, y, z) + ζ turn, ζ from its middle.
+            let moment = -s.sign * turn * s.thick.powi(3) / 12.0;
+            let shear = -dot([x, y, z], s.normal) * s.thick;
+            let at = |way: f64| (moment + way * shear).powi(2);
+            let mean = (at(0.0) + 4.0 * at(0.5 * held) + at(held)) / 6.0;
+            (held > 0.0).then_some(s.soft * mean * held * h.size / s.thick)
+        };
+        self.holds.iter().zip(loads).filter_map(of).sum()
     }
 
     /// What every condition carries, K g: per hat and condition. For ⟦u⟧ that is the force per length or
@@ -2027,11 +2095,17 @@ impl Maker<'_> {
         (own, normals): (&Patch, &Patch),
         whole: &Ground,
         ground: &Ground,
-    ) -> (Point, Point, Option<Foot>) {
+    ) -> Hole {
         let (rs, way) = on_edge(k, t);
         let (x, [dr, ds]) = own.point(rs);
         let n = unit(normals.point(rs).0).unwrap_or_default();
-        let at_edge = (x, n, None);
+        let at_edge = Hole {
+            at: x,
+            normal: n,
+            foot: None,
+            short: 0.0,
+            up: [0.0; 3],
+        };
         let run: Point = std::array::from_fn(|c| way[0] * dr[c] + way[1] * ds[c]);
         let Some(into) = unit(cross(n, run)) else {
             return at_edge;
@@ -2057,7 +2131,13 @@ impl Maker<'_> {
             depth += dot(sub(foot.at, from), normal) / slope;
         }
         // See "inside" at "Edge on a solid" in the module notes.
+        let deep = depth.max(0.0);
         depth *= (depth / self.thin.sheet_of(e).0 - 0.5).clamp(0.0, 1.0);
+        let at_edge = Hole {
+            short: deep,
+            up: into,
+            ..at_edge
+        };
         if depth <= 0.0 {
             return at_edge;
         }
@@ -2068,7 +2148,13 @@ impl Maker<'_> {
         let normal = (self.thin.middle_of(whole.elements[foot.patch]))
             .and_then(|m| Patch::new(&m.1))
             .and_then(|p| unit(p.point(foot.rs).0));
-        (foot.at, normal.unwrap_or(n), Some(foot))
+        Hole {
+            at: foot.at,
+            normal: normal.unwrap_or(n),
+            foot: Some(foot),
+            short: deep - depth,
+            up: into,
+        }
     }
 
     /// Notes the elements of a sheet between its edge and the place where it comes out of a solid.
@@ -2113,12 +2199,14 @@ impl Maker<'_> {
             let normals: Patch = (normals.and_then(|m| Patch::new(&m.1)))
                 .ok_or_else(|| SolveError::Numerical("a shell element has no normals.".into()))?;
             let reach = self.far + self.thin.room(e);
+            let soft = self.thin.softness(e);
+            let draft = self.mesh().shells.tri_mid.is_empty();
             let out_at = |t: f64| self.comes_out((e, k), t, (&own, &normals), &whole, &ground);
             for (z, wz) in GAUSS {
                 let z = 0.5 * thick * z;
                 let place = |t: f64| {
-                    let (x, n, _) = out_at(t);
-                    add_scaled(x, z, n)
+                    let hole = out_at(t);
+                    add_scaled(hole.at, z, hole.normal)
                 };
                 let find = |t: f64| {
                     // The strip can lean against the face.
@@ -2133,7 +2221,7 @@ impl Maker<'_> {
                     for (t, w) in points((from, to)) {
                         let (rs, way) = on_edge(k, t);
                         // Where the sheet comes out of the solid, if the edge is inside it.
-                        let (first, m) = match out_at(t).2 {
+                        let (first, m) = match out_at(t).foot {
                             None => self.thin.shell_motion(&mut shells, e, rs)?,
                             Some(foot) => {
                                 self.buried(&own, (k, t), foot.at, &whole, &mut out.buried);
@@ -2161,8 +2249,25 @@ impl Maker<'_> {
                                     .map(|d| ([along(&m, d, arm), less(along(&o, d, nothing))], z)),
                             )
                             .collect();
+                        let hole = out_at(t);
+                        let own_sunk = soft.map(|soft| Sunk {
+                            // See the text of `super::sunk` on draft elements.
+                            short: if draft && hole.foot.is_some() {
+                                0.0
+                            } else {
+                                hole.short
+                            },
+                            up: hole.up,
+                            normal: m.normal,
+                            sign: dot(out_of, hole.up),
+                            thick,
+                            soft,
+                        });
                         for (name, hat) in on_line(corners, 3 * e + k, parts, t) {
                             gather.weigh(name, w * hat, x);
+                            if let Some(s) = &own_sunk {
+                                gather.weigh_sunk(name, w * hat, s);
+                            }
                             for (i, ([p, q], by)) in rows.iter().enumerate() {
                                 Self::add(
                                     &mut gather,

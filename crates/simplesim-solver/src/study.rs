@@ -417,6 +417,10 @@ fn run_with(
         let report =
             several.then(|| assembly_report::report(project, s, &mesh, &solved, estimate.as_ref()));
         let mut thin = solved.thin.take();
+        if let (Some(t), Some(e)) = (&mut thin, &estimate) {
+            let ties: Vec<_> = solved.sheet_joints.iter().map(|j| &j.tie).collect();
+            crate::thin::add_coarse_tees(project, &mesh, &ties, &solved.frame_work, e, t);
+        }
         if let (Some(t), Some(r)) = (&mut thin, &report) {
             crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);
         }

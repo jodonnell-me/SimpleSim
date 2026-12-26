@@ -34,12 +34,15 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (owner: "Just show a note").
 - Adaptive meshing of solids can stop just above the target: #381, later (owner).
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
-- One part with two sheet thicknesses at a corner moves 12 % to 40 % too much. A note gives the estimate, within
-  6 points of the solids. One tested shape has no note: a round pot with a 4 mm wall and a 12 mm lid (+12 %).
+- One part with two sheet thicknesses at a corner moves up to 40 % too much. From about 10 % on a note gives the
+  estimate, within 7 points of the solids.
 - Two parts, a thin wall with a thick lid that goes beyond it: 13 % too much (4 and 12 mm, no note) and 15 %
   (6 and 12 mm, the note says 10 %; no note with draft elements).
 - A sheet wall that goes about one thickness into a solid block moves up to 11 % too much, without a note.
-- Large elements (40 mm) on a T joint make it 10 % to 12 % too stiff, without a note.
+- Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
+  14 % have none). With two parts and very large elements it often warns although the movement is right by chance.
+- Shells with small elements at a T that is held only at the end of its plate move 16 % to 24 % more than a solid,
+  without a note of their own.
 - Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. Windows is tested by CI.
 
@@ -109,7 +112,8 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 ## Next
 
 The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Then notes for the known limits of 0.9.6
-that have none yet (owner, 2026-12-26). After that stop and ask the owner: 1.0 or more 0.9.x releases
+that have none yet (owner, 2026-12-26): the T of shells and the round pot are done (`thin/coarse_tees.rs`,
+`thin/sheet_corners.rs`, branch `fix/0.9.6-accuracy-notes`); the owner has not decided on the others. After that stop and ask the owner: 1.0 or more 0.9.x releases
 (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)

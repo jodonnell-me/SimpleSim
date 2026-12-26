@@ -917,7 +917,9 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
     beams. Below `WARN_BELOW` (10) there is a warning, one per part or frame, with the worst; below
     `STOP_BELOW` (3) the run stops. `detail`: less than a tenth of a part or frame that is thin enough
     otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams whose corners give way, with an
-    estimate (`share`), and the points of joints that have none (`without_number`). `simple_mode_warnings()` has
+    estimate (`share`), and the points of joints that have none (`without_number`). `sheet_corners[]`:
+    folded and joined sheets that move too much because their real corner is a block. `coarse_tees[]`: elements too large for the
+    stress at the end of a line where one sheet stands on another one. Both with an estimate (`share`). `simple_mode_warnings()` has
     all that Simple mode shows too. How it is worked out is in the module `limits` of the solver.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the

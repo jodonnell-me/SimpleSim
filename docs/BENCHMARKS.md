@@ -672,7 +672,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    one (0.561 with 20 mm), as the last node of the wall could leave the plate: the last elements of a joined edge now have
    a hat for their middle node too. One part itself is 7 % too stiff with 20 mm (0.509 with 4 mm).
    *Limit:* against 8 mm (0.502) the T is 12 % too stiff as one part with elements of 40 mm (0.441) and 10 % as two (0.451), 6 and 5 %
-   with 20 mm, and 8 and 7 % with the automatic mesh (0.461 and 0.464). No note at the joint says so. The plate is held at one end and the wall
+   with 20 mm, and 8 and 7 % with the automatic mesh (0.461 and 0.464). From about 10 % on a note says so (section 19, "Large
+   elements at a T"). The plate is held at one end and the wall
    hangs on it there, so the stress is high in a small place that large elements do not show.
 
    *A lid that goes on beyond its wall* (`corner_joints::a_lid_that_goes_on_beyond_its_wall`). Tube, middle at 100 from the axis,
@@ -1532,7 +1533,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | Round 20/10; lid to 105 | +28; +28 | 30; 33 | 39; 49 |
    | Round 16/10, lid to 105 | +20 | 24 | 31 |
    | Round 10/6 | +12 | 16 | 17 |
-   | Round 4/12 | +12 | **no note** | no note |
+   | Round 4/12 | +12 | 9 ("about 10") | no note |
    | Square 20/10 | +27 | 26 | 36 |
    | Square 20/4 | +40 | 43 | 68 |
    | Square 10/4; lid to 105 | +14; +14 | 18; 20 | 20; 24 |
@@ -1546,18 +1547,106 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    The moment was taken as even all the way through the block. In a lid under pressure it falls quickly: in the 20/10 pot from 1 197 N·mm/mm at
    the middle of the wall to 698 at its side. Now it changes by the shear force, and what turns the block is the moment at its
-   side. *Still missing:* the round pot 4/12. The estimate gives 6 to 7 %, below the 10 % from which it is told. It takes the
-   moments as they were calculated, but a stiff block also moves much of the moment to other places if the sheet is a thin
-   round wall, which bends only within a few cm of the edge. Calculated again with the wall held at the block (two parts), the pot
-   moves 8 % less, and the solid 11 %. A second solution of the equations would be needed.
-   *The same with two parts*, a thin wall and a thick lid that goes beyond it, lid to 106, against solids (0.1482 and 0.1147 mm): 4/12 +13 %
-   without a note, 6/12 +15 % with a note of 10 % (none with draft elements). From a review.
+   side.
+
+   *Thin round walls.* The table is from before this point, but for the round 4/12. The estimate gave 6 to 7 % for that pot, and nothing was
+   told. It took the moments as they were calculated. That is right if the block is small against the way over which the bending
+   changes, as in a square pot, whose walls bend over their whole width. In a round wall the bending is over within a few times
+   1/β, β⁴ = 3 (1 − ν²)/(R t)²: 16 mm for R = 100 and 4 mm, where the block takes 4 to 6. Held there, the wall is 1.7 times as
+   stiff against a turn, takes over more of the moment, and the lid bends less. That has a closed form (long tube, held a little farther up; see
+   `thin/sheet_corners.rs`), with no new number and no second solution. The estimate is still a little low: over these 20 round shapes (the last one of the second table left out) the sheets
+   move 0.8 to 1.7 times as much too far as it says, 1.2 in the middle. So where most comes from round walls it is told from 8.3 % on.
+
+   Pots as above (`corner_joints::the_note_on_thin_round_walls`), one part, elements of 12 mm. Solids: Tet10 as large as the wall is
+   thick or less (3 mm against 3.6 in the pot 3/9: 0.2 %). "Says" is not rounded; the note rounds to 5. "–": no note.
+
+   | Wall/lid | Round: solid (mm) | Sheets | Says; before | Square: solid (mm) | Sheets | Says |
+   |---|---|---|---|---|---|---|
+   | 4/12 | 0.1522 | +12.0 % | 9.0; – | 0.2014 | +4.3 % | – |
+   | 5/12 | 0.1330 | +13.7 % | 10.7; – | 0.1867 | +5.6 % | – |
+   | 6/12 | 0.1174 | +14.1 % | 11.5; 10.1 | 0.1713 | +6.9 % | – |
+   | 4/8 | 0.3602 | +11.9 % | 10.9; 10.0 | 0.5617 | +4.4 % | – |
+   | 3/9 | 0.3395 | +11.2 % | 9.2; – | 0.4608 | +3.1 % | – |
+   | 8/12 | 0.0943 | +13.8 % | 11.7 | | | |
+   | 10/12 | 0.0788 | +14.4 % | 11.7 | | | |
+   | 10/20 | 0.0302 | +16.9 % | 10.6 | | | |
+   | 6/9 | 0.2083 | +11.6 % | 10.9 | | | |
+   | 5/7 | 0.3970 | +10.1 % | 9.8 | | | |
+   | 4/16 | 0.0799 | +9.6 % | – (5.6) | | | |
+   | 3/12 | 0.1742 | +9.3 % | – (6.2) | | | |
+   | 4/5 | 0.9528 | +7.3 % | – (8.0) | | | |
+
+   Other shapes, not used for any number (`corner_joints::the_note_on_tubes_with_a_ring`): a tube or cone, held at its far end, with a
+   ring of the outside radius R and a hole, pushed along the axis at the hole. Solids of Tet10 with 0.8 times the thinner one:
+
+   | R, length, hole; wall/ring | Solid (µm, 100 N) | Sheets | Says |
+   |---|---|---|---|
+   | 60, 100, 20; 3/8 | 1.592 | +16.1 % | 13.3 |
+   | 150, 150, 40; 6/14 | 1.720 | +12.3 % | 10.5 |
+   | 80, 100, 50; 4/10 | 0.624 | +29.9 % | 28.4 |
+   | 100, 100, 30; 4/10, 50 wider at the held end | 2.281 | +9.7 % | 12.3 |
+   | The same, 40 narrower | 2.073 | +18.1 % | 12.8 |
+   | 60, 25, 20; 3/8 | 1.517 | +18.2 % | 14.9 |
+   | 300, 200, 100; 5/12 | 9.101 | +9.5 % | 8.5 |
+   | 100, 100, 30; 12/6 | 4.050 | +11.8 % | 10.6 |
+
+   *Two parts*, a thin round wall and a thick lid that goes beyond it, lid to 106: this is **not** used there, and the notes are as before.
+   Solids 0.1486, 0.1298 and 0.1148 mm: 4/12 +12.4 % and 5/12 +14.6 % without a note, 6/12 +15.2 % with one of 10 %. (With it
+   they would say 9, 11 and 12 %.)
+
+   So of the 26 shapes of one part none that is more than 10 % off is without a note, and two have one at 9.5 and 9.7 %. The pot 4/5 is near the limit: a finer
+   mesh can bring its note, at 7.3 %. Lids and rings under loads only; no draft elements.
+
+   *Large elements at a T* (`thin/coarse_tees.rs`, `tests/thin/coarse_tees.rs`). A plate that is held at one end, and a wall along its middle that
+   is not: all that the wall carries goes into the plate at one point, where the stress in a sheet has no limit. For given loads the
+   movement at the load is too small by the energy of the error, so its estimate (section 18) says how much. That estimate is too low where the
+   stress has a peak. How much was measured without a T: a plate of 4 mm, 100 × 100, 100 × 200 or 200 × 100, clamped along 50, 25
+   or 100 mm of one side, elements of 2.5 to 35 mm (`table_of_what_the_estimate_misses`). True error over the estimated one in the elements that
+   touch the end of the clamp:
+
+   | | In the plane | Across | Taken |
+   |---|---|---|---|
+   | High quality | 1.25 to 1.55 | 1.3 to 2.2 | 1.4 |
+   | Draft | 2.1 to 3.5 | 1.1 to 2.1 | 2.3 |
+
+   Ts under their own weight, high quality: how much more they move with 0.12 mm at the end of the wall (0.5 mm: 0.2 % less), by the work of the
+   load, and what the note says, not rounded:
+
+   | Plate wide × long, wall high; thick | Automatic | 8 mm | 15 | 20 | 30 | 40 | 60 | 80 |
+   |---|---|---|---|---|---|---|---|---|
+   | 200 × 600, 100; 5/5 | 11.9 (–) | 2.8 (–) | 6.2 (–) | 9.2 (–) | 12.5 (–) | 16.9 (16) | 27.7 (33) | 33.8 (45) |
+   | 100 × 300, 50; 3/3 | 10.1 (–) | 5.2 (–) | 10.9 (–) | 14.8 (12) | 23.6 (27) | 29.1 (38) | 39.5 (46) | 42.8 (51) |
+   | 300 × 500, 60; 4/8 | 10.8 (–) | 4.2 (–) | 8.1 (–) | 10.3 (–) | 13.8 (16) | 18.4 (25) | 25.1 (37) | 31.7 (46) |
+   | 120 × 400, 150; 8/4 | 3.6 (–) | 1.2 (–) | 2.9 (–) | 4.7 (–) | 8.2 (–) | 12.6 (–) | 18.2 (14) | 27.0 (24) |
+   | *Two parts:* the first | 11.1 (–) | 2.8 (–) | 5.1 (–) | 8.3 (–) | 5.1 (–) | 14.4 (13) | −5.9 (11) | −1.5 (11) |
+   | the second | 7.0 (–) | 4.8 (–) | 5.0 (–) | 13.9 (11) | −2.9 (10) | 2.1 (11) | −5.8 (13) | −22.6 (12) |
+   | the third | 11.4 (–) | 9.8 (–) | 7.7 (–) | 10.9 (–) | 9.1 (11) | 1.4 (14) | 11.3 (24) | 1.1 (22) |
+   | the fourth | 3.0 (–) | 1.3 (–) | 3.0 (–) | 4.8 (–) | 7.5 (–) | 13.8 (–) | 4.3 (12) | 10.9 (14) |
+
+   One part: 14 notes, all where it is more than 10 %; 7 cases of 10 to 12.6 % have none. (Two parts are measured against one part with small
+   elements.) With two parts and elements of 30 mm or more the joint gives way too, which can
+   cancel the error or go beyond it; so the note there says "too small or too large", and in 9 of 14 cases the movement was within 10 %.
+   Draft, 10 mm: 12.5 (14), 18.5 (27), 12.2 (17), 8.9 (–); two parts 12.6 (13), 24.7 (29), 26.1 (19), 9.0 (11). No note if the wall is held too or
+   is pushed sideways (below 1.5 %).
+
+   **Against a solid the large elements are not worse.** How far the free end goes down (mm; `table_of_small_elements`), as a solid with Tet10 of 0.6
+   to 0.8 mm at the end of the wall, and as one part of sheets with 0.12 mm there and with the automatic mesh:
+
+   | | Solid | Sheets, small elements | Sheets, automatic |
+   |---|---|---|---|
+   | First | 0.442 | 0.516 (+17 %) | 0.461 (+4 %) |
+   | Second | 0.0813 | 0.0963 (+18 %) | |
+   | Third (elements of 6.4 mm elsewhere, not settled) | 0.385 | 0.478 (+24 %) | |
+   | Fourth (the same) | 0.0581 | 0.0673 (+16 %) | |
+
+   The real plate and wall meet in a block of their thickness and not in a point. So shells that are refined there leave the solid, and the note
+   says to calculate the parts as one solid. *No note says that shells with small elements move 16 to 24 % too much here.*
 
    The estimate (`thin/sheet_corners.rs`) is worked out from the results: the work of bending over the length that is too
    much, by the moment that each sheet really hands over at a fold, against the work of all sheets and beams that
    are joined. How much the block gives way was fitted with three numbers to the solids of the first table and those with other
    thicknesses; the other widths, 6 mm and the loads along the upright were not used for it. It is told from 10 % on, and was
-   within a quarter of the difference (and 2 %) in all cases of these tables but the round pot 4/12. It is an estimate of the movement at the load, for one
+   within a quarter of the difference (and 2 %) in all cases of the first tables. It is an estimate of the movement at the load, for one
    load; with several loads it is a mean of them. **Without a note though a little above 10 %:** a T picked on a solid and pushed
    down along its upright, +10.4 and +10.3 %.
 

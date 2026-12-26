@@ -176,7 +176,7 @@ const LEAST_ON: f64 = 0.1;
 /// Below this share a note says how much is not.
 const MOSTLY_ON: f64 = 0.9;
 /// A web this many times as thick as its base holds the base over its own width.
-const THICKER: f64 = 1.2;
+pub(super) const THICKER: f64 = 1.2;
 /// Places that are looked at on the way from an edge inside a solid to its surface.
 const BURIED: usize = 32;
 /// Two edges are as near to each other's sheet if the difference is less than this share of the thickness.

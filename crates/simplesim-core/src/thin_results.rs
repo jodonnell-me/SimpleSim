@@ -83,6 +83,8 @@ pub struct ThinResults {
     pub soft_corners: Vec<SoftCorners>,
     /// Folded and joined sheets that are calculated much softer than the real part.
     pub sheet_corners: Vec<SheetCorners>,
+    /// Sheets that stand on others, with elements too large for the stress there: the movement is too small.
+    pub coarse_tees: Vec<CoarseTee>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
     /// How much of the pressures does not count, as sheets stand on the faces: one for each part.
@@ -657,13 +659,26 @@ impl SoftCorners {
 }
 
 /// Folded or joined sheets with short sides: each is calculated up to the middle of the other one, but the real
-/// corner is a block that hardly bends. Only there if it matters more than [`WORTH_TELLING`]; Simple mode
-/// shows it too.
+/// corner is a block that hardly bends. Only there if it matters more than [`WORTH_TELLING`], or a little less for thin
+/// round walls, where the estimate is too low; Simple mode shows it too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetCorners {
     /// The part, or the parts that joints connect.
     pub parts: Vec<PartId>,
     /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+/// Where a sheet stands on another one (a T), the elements are too large for the high stress at the end of that line, so
+/// that the calculation is too stiff. Only there if smaller elements would change the movement by more than
+/// [`WORTH_TELLING`]; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoarseTee {
+    /// The part, or the parts that joints connect.
+    pub parts: Vec<PartId>,
+    /// A rough estimate of how much more they would move with small elements (0.1 = 10 %), for these loads.
     pub share: f64,
     /// The note in plain English.
     pub text: String,
@@ -740,6 +755,7 @@ impl ThinResults {
             .chain(covered.map(|c| c.text.as_str()))
             .chain(stress.map(|w| w.text.as_str()))
             .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
+            .chain(self.coarse_tees.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
             .collect()
     }

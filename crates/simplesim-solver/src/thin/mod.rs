@@ -32,6 +32,7 @@
 //! * Materials that are stiffer in one direction.
 //! * Beams that touch a solid ([`touching`]).
 
+mod coarse_tees;
 mod cover;
 pub(crate) mod estimate;
 mod frames;
@@ -69,6 +70,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
+pub(crate) use coarse_tees::add_coarse_tees;
 pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};

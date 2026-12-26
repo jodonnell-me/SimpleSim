@@ -64,6 +64,7 @@ use simplesim_core::{
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 const AXES: [Point; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -126,6 +127,8 @@ pub(crate) struct Solved<'a> {
     pub thin: Option<ThinResults>,
     /// The stresses inside the shell elements, for the error estimate.
     pub inside: Option<Stresses>,
+    /// The beam elements of every frame, and the work that they do.
+    pub frame_work: Vec<(Range<usize>, f64)>,
 }
 
 /// The ties, shells and beams with the nodes numbered as in the equations.
@@ -1339,6 +1342,7 @@ pub(crate) fn solve<'a>(
     if !thin.is_empty() {
         thin.add_members(project, &mut limits, &u)?;
     }
+    let frame_work = thin.frame_work(&u);
     let thin = (!thin.is_empty()).then(|| {
         let ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
         // What the joints along beams need at the nodes.
@@ -1363,6 +1367,7 @@ pub(crate) fn solve<'a>(
         same_material,
         thin,
         inside: inside.ok(),
+        frame_work,
     })
 }
 

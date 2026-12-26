@@ -39,8 +39,13 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
 - A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
   draft elements a wall in a solid can also move up to 17 % too little, without a note.
-- A sheet wall that goes one thickness or more into two solids that touch each other moves 22 % to 45 % too little (draft up to
-  74 %), without a note: its ends inside are joined to the faces where the solids touch. Switch these joints off.
+- A sheet wall one thickness or more deep in a solid moves 19 % to 45 % too little (draft up to 74 %), without a note, if an
+  upright end of it is inside the solid too: two blocks (touching or 20 mm apart), or a wall longer than its block. The joint
+  search (mesh `sheet_joints`) joins that end to a face across the wall. It is right with that joint switched off, at the
+  surface, up to 0.75 thickness deep, and with one block under the whole wall.
+- The note on sheets in a solid (`thin/sunk.rs`) is silent where another edge of the sheet is held below the surface (an edge
+  with a step 14 % to 31 %, a rib in a corner up to 38 %), for S-shaped walls (14 % to 21 %), and for a wall over two blocks
+  with 25 mm elements (21 % to 24 %).
 - A sheet wall that leans by more than 30° against a solid moves 9 % to 37 % too much also if it ends at the surface, without a note.
 - Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
   14 % have none). With two parts and very large elements it often warns although the movement is right by chance.

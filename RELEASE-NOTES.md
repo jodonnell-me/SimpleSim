@@ -416,13 +416,17 @@ The plan after 0.9.6 is below. The order can change after your comments.
   exact (up to 6 %) if the lid ends at the wall. If a thick lid goes beyond a thin round wall, they
   move 9 % to 15 % too much. From about 10 % on there is a note.
 - **A sheet that goes only a little way into a solid** (less than 1.5 sheet thicknesses) moves too
-  much, up to 27 % in our tests. From about 10 % on there is a note. Draw it to the surface, or at
+  much, up to 27 % in most of our tests. From about 10 % on there is a note for flat and evenly curved
+  walls. There is no note if the edge has a step, if more than one edge of the sheet is inside the
+  solid (a rib in a corner: up to 38 %), or if the wall has an S shape. Draw it to the surface, or at
   least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
   17 % too little, and there is no note. A sheet that leans by more than 30 degrees against a solid
   moves 9 % to 37 % too much, also if it ends at the surface; use a solid there.
-- **A sheet wall that goes one thickness or more into two solids that touch each other** moves 22 % to
-  45 % too little in our tests, and up to 74 % with draft elements. There is no note. The upright ends
-  of the wall inside the solids get joints of their own. Switch these joints off; then it moves as in one solid.
+- **A sheet wall that goes one thickness or more into a solid, if an upright end of the wall is also
+  inside the solid** and the solid has a face across the wall there. Examples: the wall is longer than
+  its block, or it stands in two blocks. It moves 19 % to 45 % too little in our tests, and up to 74 %
+  with draft elements. There is no note. The upright end gets a joint of its own that should not be
+  there: switch this joint off, or draw the wall only to the surface.
 - **A T joint of shells** (one sheet stands on another one). Large elements make the movement less
   exact. From about 10 % on there is a note, but some cases of 10 % to 14 % have none. With two parts
   and elements of 30 mm or more, the note often shows although the movement is right. Very small

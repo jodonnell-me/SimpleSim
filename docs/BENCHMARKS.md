@@ -1659,6 +1659,11 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 25, 6, 30 | 18.2 (16), 19.3 (16) | 8.4 (–), 8.3 (–) | 18.3 (17); 7.8 (–) |
    | 39, 6, 30 | 15.4 (14), 16.0 (14) | 6.5 (–), 5.8 (–) | 15.2 (16); 5.2 (–) |
 
+   *Known misses of this note* (tables of the review, 8 mm elements, not in the tests): nothing is said if another edge of the sheet is
+   held below the surface. A plate 6 thick on a floor with a step of 10 or 30: 14 to 31 %; a rib 60 × 60 with two or three edges
+   inside: 34 to 38 %. Nor for an S-shaped wall (two quarter circles of R 20): 14 to 21 %. *Too stiff, without a note:* an upright end of the
+   wall inside the solid is joined to a face across the wall also with two blocks 20 apart, and with one block that ends at the middle of the
+   wall (24 % less movement than at half a thickness).
    *A wall in two blocks that touch* (`a_wall_in_two_blocks`), the 60 × 10 wall, half in each. At 0.5 the strip adds 24.9 % and the note says 23 (draft 25.4, 25);
    with elements of 25 mm there is no note, as each block has too few conditions. **From one thickness on the wall moves 22 to 45 % too little** against
    one block (8 and 25 mm; draft 35 to 74 %): the search takes the face where the blocks touch for the one through which the upright ends of the wall

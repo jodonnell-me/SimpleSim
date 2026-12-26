@@ -5,6 +5,7 @@
 //! `cargo test -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 corner_joints`
 
 use super::*;
+use simplesim_core::thin_results::SheetCorners;
 
 const G: f64 = 9806.65;
 
@@ -1276,7 +1277,7 @@ struct Ring {
 
 impl Ring {
     /// How far the side of the hole moves as one solid.
-    fn solid(&self, share: f64) -> f64 {
+    fn solid(&self, share: f64, given: bool) -> f64 {
         let Ring {
             radius,
             long,
@@ -1319,14 +1320,41 @@ Extrude { {0,0,1}, {0,0,0}, 2*Pi } { Surface{1}; }";
         m.fix(m.faces(p, end), FixtureKind::Fixed);
         let inside = 1.02 * std::f64::consts::TAU * hole * ring;
         let rim = m.faces(p, |f| f.centroid.z.abs() < 1e-3 && f.area < inside);
-        m.force(rim, [0.0, 0.0, -100.0]);
+        Self::push(&m, rim, given);
         let r = m.try_run().unwrap();
-        let moved = self.at_hole(&r);
+        let moved = self.answer(&r, given);
         println!(
             "RING {self:?}, {share}: {moved:.7}, {} nodes",
             r.mesh.nodes.len()
         );
         moved
+    }
+
+    /// 100 N, or a `given` movement of 1 µm.
+    fn push(m: &Model, rim: Target, given: bool) {
+        if given {
+            let kind = FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(-1e-3),
+                system: None,
+            };
+            m.fix(rim, kind);
+            // A run needs a load.
+            let acceleration = Vec3::new(0.0, 0.0, -1.0);
+            m.load(Target::Body, LoadKind::Gravity { acceleration });
+        } else {
+            m.force(rim, [0.0, 0.0, -100.0]);
+        }
+    }
+
+    /// How far the side of the hole moves, or the force that its movement needs.
+    fn answer(&self, r: &RunResults, given: bool) -> f64 {
+        if given {
+            r.reactions[1].force[2].abs()
+        } else {
+            self.at_hole(r)
+        }
     }
 
     fn at_hole(&self, r: &RunResults) -> f64 {
@@ -1339,7 +1367,7 @@ Extrude { {0,0,1}, {0,0,0}, 2*Pi } { Surface{1}; }";
     }
 
     /// The same as sheets, and what the note says (%).
-    fn sheets(&self) -> (f64, Option<f64>) {
+    fn sheets(&self, given: bool) -> (f64, Option<SheetCorners>) {
         let Ring {
             radius,
             long,
@@ -1370,10 +1398,10 @@ Extrude {{ {{0,0,1}}, {{0,0,0}}, 2*Pi }} {{ Curve{{1,2}}; }}",
         let far = m.edges(p, |x| (x[2] - long).abs() < 1e-3);
         m.fix(far, FixtureKind::Fixed);
         let rim = m.edges(p, |x| x[2].abs() < 1e-3 && x[0].hypot(x[1]) < hole + 1e-3);
-        m.force(rim, [0.0, 0.0, -100.0]);
+        Self::push(&m, rim, given);
         let r = m.run();
-        let said = thin(&r).sheet_corners.first().map(|s| 100.0 * s.share);
-        (self.at_hole(&r), said)
+        let said = thin(&r).sheet_corners.first().cloned();
+        (self.answer(&r, given), said)
     }
 }
 
@@ -1408,7 +1436,7 @@ fn table_rings_as_solids() {
     }
     for (ring, _) in RINGS {
         let share = if ring.radius > 200.0 { 1.05 } else { 0.825 };
-        ring.solid(share);
+        ring.solid(share, false);
     }
 }
 
@@ -1419,8 +1447,9 @@ fn the_note_on_tubes_with_a_ring() {
         return;
     }
     for (ring, solid) in RINGS {
-        let (moved, said) = ring.sheets();
+        let (moved, said) = ring.sheets(false);
         let real = 100.0 * (1e3 * moved / solid - 1.0);
+        let said = said.map(|s| 100.0 * s.share);
         println!("{ring:?}: {real:.1} %, says {said:.1?}");
         assert!(real > 9.0);
         assert!((said.unwrap() - real).abs() < 0.25 * real + 2.0, "{said:?}");
@@ -1448,4 +1477,30 @@ fn what_to_do_about_two_thicknesses() {
         assert!(note.contains("% too large"));
         assert_eq!(note.contains("two parts with a joint"), said);
     }
+}
+
+/// The force (N) that 1 µm at the hole of the third of [`RINGS`] needs as a solid: `table_of_a_given_movement`.
+const GIVEN: f64 = 160.3;
+
+#[test]
+#[ignore = "the solid of `GIVEN`, a minute"]
+fn table_of_a_given_movement() {
+    if gmsh() {
+        RINGS[2].0.solid(0.825, true);
+    }
+}
+
+/// If a fixture gives the movement, the forces are too small, and the note says that and not that the movement is too large.
+#[test]
+fn a_corner_with_a_given_movement() {
+    if !gmsh() {
+        return;
+    }
+    let (force, said) = RINGS[2].0.sheets(true);
+    let less = 100.0 * (1.0 - force / GIVEN);
+    let text = said.unwrap().text;
+    println!("{force:.2} N, {less:.1} % less than the solid; {text}");
+    assert!((less - 25.0).abs() < 5.0);
+    assert!(text.contains("A fixture gives a movement here, so SimpleSim has no number"));
+    assert!(!text.contains('%'));
 }

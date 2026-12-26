@@ -47,6 +47,8 @@ enum Pushed {
     Down,
     /// Sideways along the top of the wall.
     Aside,
+    /// The free end of the wall is moved down by 1 mm.
+    Moved,
 }
 
 fn mesh(m: &Model, how: Mesh, at: Point) {
@@ -132,6 +134,13 @@ w() = Extrude {{0,0,{high}}} {{ Curve{{101}}; }};\n"
                 let far = m.edges(web, |x| (x[1] - long).abs() < 1e-3 && x[0].abs() < 1e-3);
                 m.force(far, [0.0, 0.0, -100.0]);
             }
+            Pushed::Moved => {
+                // A run needs a load.
+                let acceleration = Vec3::new(0.0, 0.0, -1.0);
+                m.load(Target::Body, LoadKind::Gravity { acceleration });
+                let far = m.edges(web, |x| (x[1] - long).abs() < 1e-3 && x[0].abs() < 1e-3);
+                m.fix(far, moved_down(-1.0));
+            }
             Pushed::Aside => {
                 m.force(
                     m.edges(web, |x| (x[2] - high).abs() < 1e-3),
@@ -176,6 +185,15 @@ BooleanUnion{{ Volume{{1}}; Delete; }}{{ Volume{{2}}; Delete; }}",
 
     fn end(&self, r: &RunResults) -> f64 {
         -r.displacement[nearest(r, [0.0, self.long, 0.0])][2]
+    }
+}
+
+fn moved_down(z: f64) -> FixtureKind {
+    FixtureKind::Displacement {
+        x: None,
+        y: None,
+        z: Some(z),
+        system: None,
     }
 }
 
@@ -286,6 +304,77 @@ fn large_elements_at_a_tee() {
     println!("{}", first.text);
     assert!(first.text.starts_with("Part 'Tee': where one sheet stands"));
     assert!(first.text.contains("would give about 15 % more movement"));
+}
+
+/// If a fixture gives the movement, smaller elements change the forces and not the movement, and the note says that.
+#[test]
+fn large_elements_at_a_tee_that_is_moved() {
+    if !gmsh() {
+        return;
+    }
+    let run = |two, size: f64| FIRST.sheets(two, false, Pushed::Moved, Mesh::Even(size));
+    let force = |r: &RunResults| norm(r.reactions[1].force);
+    let (coarse, fine) = (run(false, 40.0), run(false, 8.0));
+    let moved = |r: &RunResults| r.displacement.iter().map(|u| norm(*u)).fold(0.0, f64::max);
+    near("movement", moved(&fine), moved(&coarse), 0.1);
+    let less = 100.0 * (1.0 - force(&fine) / force(&coarse));
+    let said = note(&coarse).unwrap();
+    println!("forces {less:.1} % less with 8 mm; {}", said.text);
+    assert!(less > 9.0);
+    assert_eq!(note(&fine), None);
+    for text in [said.text, note(&run(true, 40.0)).unwrap().text] {
+        assert!(text.contains("the forces that the movement given by a fixture needs"));
+        assert!(!text.contains("movement, and") && !text.contains('%'));
+    }
+}
+
+/// A beam on the plate: its work counts as that of the sheets does. (It counted half.)
+#[test]
+fn a_beam_beside_a_tee_counts_in_full() {
+    if !gmsh() {
+        return;
+    }
+    let m = Model::new();
+    mesh(&m, Mesh::Even(60.0), [0.0; 3]);
+    let script = "Rectangle(1) = {-100,0,0, 200,600};
+Point(101) = {0,0,0}; Point(102) = {0,600,0}; Line(101) = {101,102};
+w() = Extrude {0,0,100} { Curve{101}; };
+BooleanFragments{ Surface{:}; Delete; }{}";
+    let p = m.surface("Tee", script, 5.0);
+    m.fix(
+        m.edges(p, |x| x[1].abs() < 1e-3 && x[2].abs() < 1e-3),
+        FixtureKind::Fixed,
+    );
+    let far = m.edges(p, |x| (x[1] - 600.0).abs() < 1e-3 && x[0].abs() < 1e-3);
+    m.force(far, [0.0, 0.0, -100.0]);
+    // Below the plate, pushed at its end.
+    let (d, long, push) = (12.0, 200.0, 100.0);
+    let bar = m.section("Bar", SectionShape::RoundBar { diameter: d });
+    let beam = beam(1, 1, 2, bar);
+    let f = m.frame(
+        "Post",
+        &[[50.0, 400.0, -2.5], [50.0, 400.0, -2.5 - long]],
+        vec![beam],
+    );
+    let end = Target::BeamPoints {
+        frame: f,
+        points: vec![BeamPointId(2)],
+    };
+    m.force(end, [push, 0.0, 0.0]);
+    let r = m.run();
+    // Twice P² l³/(6 E I), as the energies of the estimate are.
+    let inertia = std::f64::consts::PI * d.powi(4) / 64.0;
+    let bar = push * push * long.powi(3) / (3.0 * E * inertia);
+    let error: f64 = (r.error_estimate.as_ref().unwrap())
+        .element_error_energy
+        .iter()
+        .sum();
+    let sheets = energy(&r);
+    let said = note(&r).unwrap().share * (sheets + bar) / error;
+    println!("sheets {sheets:.1}, bar {bar:.1}, error {error:.1}: {said:.3} times");
+    assert!(bar > 0.3 * sheets);
+    // Between all of the error once and all of it 1.4 times (`MISSED`).
+    assert!((1.0..1.4).contains(&said), "{said}");
 }
 
 /// Two parts in a joint: the joint can also give way with large elements, so the note has no direction.

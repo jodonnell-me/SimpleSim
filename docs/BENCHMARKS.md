@@ -1625,9 +1625,15 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    One part: 14 notes, all where it is more than 10 %; 7 cases of 10 to 12.6 % have none. (Two parts are measured against one part with small
    elements.) With two parts and elements of 30 mm or more the joint gives way too, which can
-   cancel the error or go beyond it; so the note there says "too small or too large", and in 9 of 14 cases the movement was within 10 %.
+   cancel the error or go beyond it; so the note there says "too small or too large", and in 9 of the 13 cases with such elements the movement
+   was within 10 % (one more note is with 20 mm, at 13.9 %).
    Draft, 10 mm: 12.5 (14), 18.5 (27), 12.2 (17), 8.9 (–); two parts 12.6 (13), 24.7 (29), 26.1 (19), 9.0 (11). No note if the wall is held too or
    is pushed sideways (below 1.5 %).
+
+   *Where a fixture gives the movement* the movement does not change, but the forces do. The first T with its wall moved down by 1 mm:
+   12.3 % less force with 8 mm than with 40 (22 % if its weight acts too). The ring 80, 100, 50; 4/10 above moved at its hole by 1 µm: 123.3 N
+   as sheets, 160.3 N as a solid (−23 %, where the movement by a force is +30 %). So both notes then speak of the forces, without a number
+   (`large_elements_at_a_tee_that_is_moved`, `a_corner_with_a_given_movement`).
 
    **Against a solid the large elements are not worse.** How far the free end goes down (mm; `table_of_small_elements`), as a solid with Tet10 of 0.6
    to 0.8 mm at the end of the wall, and as one part of sheets with 0.12 mm there and with the automatic mesh:

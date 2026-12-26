@@ -2,6 +2,7 @@
 //! ([`simplesim_core::thin_results`]).
 
 use super::frames::{Frame, Rod};
+use super::given::Given;
 use super::limits::Limits;
 use super::push::add_across;
 use super::{Groups, SheetTie, Thin};
@@ -413,7 +414,7 @@ pub(crate) fn report(
             out.soft_corners.extend(thin.soft_corners(f, u));
         }
     }
-    out.sheet_corners = thin.sheet_corners(sheets, ties, u);
+    out.sheet_corners = thin.sheet_corners(sheets, ties, u, &Given::of(project, study));
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
     out.coarse_edges = limits.coarse_edges;

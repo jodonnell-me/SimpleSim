@@ -83,7 +83,7 @@ pub struct ThinResults {
     pub soft_corners: Vec<SoftCorners>,
     /// Folded and joined sheets that are calculated much softer than the real part.
     pub sheet_corners: Vec<SheetCorners>,
-    /// Sheets that stand on others, with elements too large for the stress there: the movement is too small.
+    /// Sheets that stand on others, with elements too large for the stress there: the movement is less exact.
     pub coarse_tees: Vec<CoarseTee>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
@@ -665,20 +665,22 @@ impl SoftCorners {
 pub struct SheetCorners {
     /// The part, or the parts that joints connect.
     pub parts: Vec<PartId>,
-    /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads.
+    /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads. If a fixture gives a
+    /// movement, it is only about how soft the corners are, and the note has no number.
     pub share: f64,
     /// The note in plain English.
     pub text: String,
 }
 
 /// Where a sheet stands on another one (a T), the elements are too large for the high stress at the end of that line, so
-/// that the calculation is too stiff. Only there if smaller elements would change the movement by more than
-/// [`WORTH_TELLING`]; Simple mode shows it too.
+/// that the calculation is too stiff. With two parts in a joint, which gives way too, it can also be too soft. Only there if the
+/// estimate is more than [`WORTH_TELLING`]; Simple mode shows it too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoarseTee {
     /// The part, or the parts that joints connect.
     pub parts: Vec<PartId>,
-    /// A rough estimate of how much more they would move with small elements (0.1 = 10 %), for these loads.
+    /// A rough estimate of how much the movement would change with small elements (0.1 = 10 %), for these loads: more in one part,
+    /// more or less in two. If a fixture gives a movement, it is only about the mesh, and the note has no number.
     pub share: f64,
     /// The note in plain English.
     pub text: String,

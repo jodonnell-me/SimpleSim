@@ -52,13 +52,16 @@
 //! ```
 //!
 //! For K' that of a round plate with an even moment at its edge is taken, D (1 + ν)/R, with R twice its area over the length of
-//! its edge. It matters little. For small β a all this is the formula above. It is used at the folds of one part only. A round
+//! its edge. It matters little. If the other sheet holds the fold in the direction of the radius (w = 0), as a lid does, all this is
+//! the formula above for a small β a. Without that (Q = 0) the first term is less, 2 β a² M²/D, as the wall turns less if it can also
+//! move. It is used at the folds of one part only. A round
 //! wall in a joint still has the first formula, which is too low there (docs/BENCHMARKS.md, section 19).
 //!
 //! The sum over all folds against the work of all sheets is how much of the movement at the load is too much,
 //! for one load. As it goes by the moment that is really there, sheets that only carry in their plane, as ribs along
 //! their length, count nothing however narrow they are, and wide ones little.
 
+use super::given::Given;
 use super::joints::{THICKER, in_block};
 use super::limits::in_fives;
 use super::report::{Sheets, end_forces};
@@ -66,9 +69,9 @@ use super::{Groups, SheetTie, Thin};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
-use simplesim_core::PartId;
 use simplesim_core::run::Point;
 use simplesim_core::thin_results::{SheetCorners, SheetValue, WORTH_TELLING};
+use simplesim_core::{PartId, StudyItem};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -417,6 +420,7 @@ impl Thin<'_> {
         sheets: &Sheets,
         ties: &[&SheetTie],
         u: &[f64],
+        given: &Given,
     ) -> Vec<SheetCorners> {
         let shells = &self.mesh.shells;
         let values = sheets.values();
@@ -547,12 +551,33 @@ impl Thin<'_> {
                 [one] => format!("Part {one}"),
                 all => format!("Parts {}", simplesim_core::command::join_and(all)),
             };
+            let share = share.min(1.0);
+            let joined = (0..count + self.frames.len()).filter(|k| group.root(*k) == i);
+            let joined = joined.map(|k| match self.shells.get(k) {
+                Some(s) => StudyItem::Part(s.id),
+                None => StudyItem::Frame(self.frames[k - count].frame.id),
+            });
+            let (what, matters) = if given.moves(joined) {
+                (
+                    "A fixture gives a movement here, so SimpleSim has no number for this. The forces that the fixture \
+                     needs are usually too small, and what the loads move is too large. This is not in the results."
+                        .to_owned(),
+                    "that",
+                )
+            } else {
+                let by = in_fives(100.0 * share);
+                (
+                    format!(
+                        "For these loads the calculated movement is probably about {by:.0} % too large. This is a rough \
+                         estimate, and not in the results."
+                    ),
+                    "the movement",
+                )
+            };
             let text = format!(
                 "{who}: where the sheets meet, the calculation bends each of them up to the middle of the other \
-                 one, but a real corner is stiffer. For these loads the calculated movement is probably about \
-                 {:.0} % too large. This is a rough estimate, and not in the results. Calculate the part as a \
-                 solid if the movement matters{}.",
-                in_fives(100.0 * share.min(1.0)),
+                 one, but a real corner is stiffer. {what} Calculate the part as a \
+                 solid if {matters} matters{}.",
                 if on.len() == 1 && unequal[i] > 0.5 * more[i] {
                     ", or make its thick and its thin sheets two parts with a joint, which is nearer to the real corner"
                 } else {

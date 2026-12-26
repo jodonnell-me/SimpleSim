@@ -15,6 +15,8 @@
 //! much was measured on plates of one sheet that are clamped along a part of one side, which have no T
 //! ([`MISSED`]; docs/BENCHMARKS.md, section 19).
 //!
+//! That holds for loads. If a fixture gives the movement, it is the forces that change; see [`super::given`].
+//!
 //! # Two parts in a joint
 //! With elements that are far too large the joint also gives way between its conditions, and that can be as much. So there the
 //! note does not say in which direction.
@@ -24,13 +26,14 @@
 //! more than a solid at such a place, as the real corner is a block.
 
 use super::Groups;
+use super::given::Given;
 use super::joints::SheetTie;
 use super::limits::in_fives;
 use crate::element2d::TRI_EDGES;
-use simplesim_core::Project;
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::FeMesh;
 use simplesim_core::thin_results::{CoarseTee, ThinResults, WORTH_TELLING};
+use simplesim_core::{Project, Study, StudyItem};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -41,6 +44,7 @@ const MISSED: [f64; 2] = [1.4, 2.3];
 /// Adds the notes to `out`. `frames`: the beam elements of every frame and the work that they do.
 pub(crate) fn add_coarse_tees(
     project: &Project,
+    study: &Study,
     mesh: &FeMesh,
     ties: &[&SheetTie],
     frames: &[(Range<usize>, f64)],
@@ -85,6 +89,7 @@ pub(crate) fn add_coarse_tees(
     }
     // What joints connect counts together: shells, then frames, then all solids.
     let count = out.shells.len();
+    let study_frames: Vec<_> = out.frames.iter().map(|f| f.frame).collect();
     let solids = count + frames.len();
     let mut group = Groups::new(solids + 1);
     for tie in ties {
@@ -122,9 +127,11 @@ pub(crate) fn add_coarse_tees(
         }
     }
     for (i, (_, w)) in frames.iter().enumerate() {
-        work[group.root(count + i)] += w;
+        // The energies of the estimate are σ·ε, twice the work.
+        work[group.root(count + i)] += 2.0 * w;
     }
     work[group.root(solids)] += solid.iter().sum::<f64>();
+    let given = Given::of(project, study);
     for i in 0..count {
         if group.root(i) != i || at_line[i] < rest[i] {
             continue;
@@ -145,21 +152,38 @@ pub(crate) fn add_coarse_tees(
             all => format!("Parts {}", simplesim_core::command::join_and(all)),
         };
         let by = in_fives(100.0 * share);
-        let how = if at_joint[i] > 0.5 * at_line[i] {
+        let joined = (0..count + study_frames.len()).filter(|k| group.root(*k) == i);
+        let moved = given.moves(joined.map(|k| match out.shells.get(k) {
+            Some(s) => StudyItem::Part(s.part),
+            None => StudyItem::Frame(study_frames[k - count]),
+        }));
+        let how = if moved {
+            "so the forces that the movement given by a fixture needs are less exact. With smaller elements there they \
+             change, and the stress there is higher. SimpleSim has no number for this."
+                .to_owned()
+        } else if at_joint[i] > 0.5 * at_line[i] {
             format!(
                 "so the movement is less exact, too small or too large: with smaller elements there it can change by \
-                 about {by:.0} %, and the stress there is higher."
+                 about {by:.0} %, and the stress there is higher. This is a rough estimate, and not in the results."
             )
         } else {
             format!(
                 "so the calculation is too stiff. For these loads, smaller elements there would give about {by:.0} % more \
-                 movement, and a higher stress."
+                 movement, and a higher stress. This is a rough estimate, and not in the results."
+            )
+        };
+        let (then, matters) = if moved {
+            ("shells can be softer there than the real part", "that")
+        } else {
+            (
+                "shells can move more there than the real part does",
+                "the movement",
             )
         };
         let text = format!(
             "{who}: where one sheet stands on another one, the elements are too large for the high stress at the end of \
-             that line, {how} This is a rough estimate, and not in the results. With small elements shells can move more \
-             there than the real part does: calculate the parts as one solid if the movement matters."
+             that line, {how} With small elements {then}: calculate \
+             the parts as one solid if {matters} matters."
         );
         out.notes.push(text.clone());
         out.coarse_tees.push(CoarseTee { parts, share, text });

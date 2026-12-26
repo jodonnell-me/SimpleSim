@@ -48,9 +48,10 @@ All notable user-visible changes. Newest first.
   and upright 3 mm; 60 degrees). Others are 14 % (6 and 3 mm), 24 % (8 and 3 mm), 21 % (45 degrees)
   and 47 % (30 degrees) too high. The results have a note. One shell part with two thicknesses at a
   corner can move up to 40 % too much; from about 10 % on there is a note. Where one sheet stands on
-  another one, elements that are too large make the movement less exact; from about 10 % on there is a note too, and with very small
-  elements such shells can move more than the real part (16 % to 24 % in tests, without a note). Adaptive meshing of a solid can stop just
-  above the target error (#381).
+  another one, elements that are too large make the movement less exact; from about 10 % on there is a
+  note too. With very small elements such shells can move more than the real part (16 % to 24 % in
+  tests, without a note of its own). Adaptive meshing of a solid can stop just above the target error
+  (#381).
 - **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
   curved elements could be made for a part. Now the run goes on with a note, or stops and says what
   to do: a smaller element size, or draft elements.

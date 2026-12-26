@@ -498,6 +498,7 @@ fn profiles_that_are_cast_in() {
                 (50.0, false),
                 (25.0, false),
                 (12.0, false),
+                (8.0, false),
                 (50.0, true),
                 (12.0, true),
             ] {
@@ -703,4 +704,53 @@ fn a_block_far_away_changes_nothing() {
             .text
             .contains("A fixture gives a movement here")
     );
+}
+
+/// The wall of 60 × 10 drawn as several faces side by side is one smooth sheet, so the note is the same. (With six and eight there was
+/// none.) High quality one thickness deep, draft elements half a thickness.
+#[test]
+fn a_wall_of_several_faces() {
+    if !gmsh() {
+        return;
+    }
+    let run = |faces: usize, deep: f64, draft: bool| {
+        let m = Model::new();
+        m.size(8.0);
+        m.mesh(|s| s.draft_shells = draft);
+        let block = m.solid("Block", "Box(1) = {-50,0,-40, 100,100,40};");
+        let (z, long) = (-10.0 * deep, 80.0 / faces as f64);
+        let mut script = String::new();
+        for i in 0..=faces {
+            script += &format!("Point({}) = {{0,{},{z}}};\n", i + 1, 10.0 + i as f64 * long);
+        }
+        for i in 1..=faces {
+            script += &format!("Line({i}) = {{{i},{}}};\n", i + 1);
+        }
+        script += &format!("Extrude {{0,0,{}}} {{ Curve{{1:{faces}}}; }}", 60.0 - z);
+        let w = m.surface("Wall", &script, 10.0);
+        assert_eq!(m.project().part(w).unwrap().faces.len(), faces);
+        m.fix(
+            m.faces(block, |f| f.centroid.z < -39.99),
+            FixtureKind::Fixed,
+        );
+        m.force(m.edges(w, |x| x[2] > 59.99), [100.0, 0.0, 0.0]);
+        let r = m.run();
+        let top = (r.mesh.nodes.iter().zip(&r.displacement)).filter(|(x, _)| x[2] > 59.99);
+        let on: Vec<f64> = top.map(|(_, u)| u[0]).collect();
+        (on.iter().sum::<f64>() / on.len() as f64, said(&r))
+    };
+    let mut wrong = Vec::new();
+    for (deep, draft) in [(1.0, false), (0.5, false), (0.5, true)] {
+        for faces in [1, 2, 3, 4, 6, 8, 12] {
+            let strip = 100.0 * (run(faces, deep, draft).0 / run(faces, 0.0, draft).0 - 1.0);
+            let said = run(faces, deep, draft).1;
+            println!(
+                "FACES {faces}, {deep} deep, draft {draft}: the strip {strip:.1} %, says {said:.1?}"
+            );
+            if said.is_none_or(|s| (s - strip).abs() > 0.3 * strip) {
+                wrong.push((faces, deep, draft, strip, said));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
 }

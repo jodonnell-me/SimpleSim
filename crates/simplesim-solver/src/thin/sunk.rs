@@ -22,23 +22,23 @@
 //! and its share in the work of all that is joined is how much the movement at the loads is too large.
 //!
 //! *Large elements.* The four numbers can then jump along the edge, most of all near another sheet that crosses this one, and their
-//! squares would add up to far more than is real. So hats that are on several faces of the sheet are left out, and of the others only
-//! what is even along the face or grows evenly with the place counts ([`along_the_edge`]): what the resultants over the edge ask for. By that the
+//! squares would add up to far more than is real. So hats that are on several sheets, where they cross or fold, are left out, and of the
+//! others only what is even along a smooth sheet or grows evenly with the place counts ([`along_the_edge`]): what the resultants over the edge ask for. By that the
 //! work gets smaller and never larger.
 //!
 //! With draft elements the bending of the one that lies across the place where the sheet is held is far too small, which can
 //! be more than this. So there the note only comes if the sheet is held at its edge, up to half a thickness deep, and does not
 //! advise to draw it deeper.
 
-use super::joints::SheetTie;
 use super::linked::Linked;
 use super::sheet_corners::too_large;
 use crate::surface::{dot, sub};
 use simplesim_core::run::Point;
-use simplesim_core::thin_results::{SunkSheet, ThinResults, WORTH_TELLING};
+use simplesim_core::thin_results::{ShellResult, SunkSheet, ThinResults, WORTH_TELLING};
 use simplesim_core::{Project, StudyItem};
+use std::collections::BTreeMap;
 
-/// Fewer hats than this on a face of a sheet cannot tell an even moment from one that jumps.
+/// Fewer hats than this on a smooth sheet cannot tell an even moment from one that jumps.
 const LEAST: usize = 4;
 /// The cosine of 20°: sheets that lean more have a sentence of their own, as they move more than the real one at the surface too
 /// (docs/BENCHMARKS.md, section 19).
@@ -54,6 +54,15 @@ pub(super) struct Strip {
     pub shear: f64,
     pub pull: f64,
     pub slide: f64,
+}
+
+/// All strips of one smooth sheet, whichever faces and joints it has.
+#[derive(Default)]
+pub(crate) struct SunkEdge {
+    pub(super) strips: Vec<Strip>,
+    pub(super) soft: SheetSoftness,
+    /// Whether it leans against the solid by more than [`LEANS`].
+    pub(super) leans: bool,
 }
 
 /// The work of a sheet per area for a moment, a pull, a force in its plane and one across it of 1 per length.
@@ -102,7 +111,7 @@ fn along_the_edge(strips: &[Strip], values: impl Fn(&Strip) -> f64) -> Vec<f64> 
     out
 }
 
-/// The work that is too much on one face; nothing with fewer than [`LEAST`] hats, which cannot tell a moment from a jump.
+/// The work that is too much on one sheet; nothing with fewer than [`LEAST`] hats, which cannot tell a moment from a jump.
 pub(super) fn work(strips: &[Strip], soft: &SheetSoftness) -> f64 {
     if strips.len() < LEAST {
         return 0.0;
@@ -125,25 +134,23 @@ pub(super) fn work(strips: &[Strip], soft: &SheetSoftness) -> f64 {
     strips.iter().enumerate().map(of).sum()
 }
 
-/// Adds the notes to `out`. `ties`: the joints, with the work that is too much at each of them and whether a sheet leans there.
+/// Adds the notes to `out`. `edges`: by the first element of every smooth sheet, see [`super::SheetTie::add_strips`].
 pub(crate) fn add_sunk_sheets(
     project: &Project,
-    ties: &[(&SheetTie, (f64, bool))],
+    edges: &BTreeMap<usize, SunkEdge>,
     (linked, energies): (&Linked, &[f64]),
     draft: bool,
     out: &mut ThinResults,
 ) {
     let mut more = vec![0.0; out.shells.len()];
     let mut leaning = vec![false; out.shells.len()];
-    for (tie, (work, leans)) in ties.iter().filter(|t| t.1.0 > 0.0) {
-        let on = |s: &simplesim_core::thin_results::ShellResult| {
-            tie.edges.iter().any(|(e, _)| s.elements.contains(e))
-                || tie.shells.range(s.elements.clone()).next().is_some()
-        };
-        if let Some(i) = out.shells.iter().position(on) {
+    for (first, edge) in edges {
+        let own = |s: &ShellResult| s.elements.contains(first);
+        if let Some(i) = out.shells.iter().position(own) {
             let first = linked.first(out, i);
+            let work = work(&edge.strips, &edge.soft);
             more[first] += work;
-            leaning[first] |= leans;
+            leaning[first] |= edge.leans && work > 0.0;
         }
     }
     for i in 0..out.shells.len() {

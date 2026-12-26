@@ -129,6 +129,8 @@ pub(crate) struct Solved<'a> {
     pub inside: Option<Stresses>,
     /// The beam elements of every frame, and the work that they do.
     pub frame_work: Vec<(Range<usize>, f64)>,
+    /// For every shell element the first one of its smooth sheet.
+    pub region: Vec<usize>,
 }
 
 /// The ties, shells and beams with the nodes numbered as in the equations.
@@ -1368,6 +1370,7 @@ pub(crate) fn solve<'a>(
         thin,
         inside: inside.ok(),
         frame_work,
+        region: sheets.region,
     })
 }
 

@@ -529,3 +529,44 @@ BooleanFragments{{ Surface{{:}}; Delete; }}{{}}",
             .contains("the calculated movement is probably about")
     );
 }
+
+/// The same for a frame of short, thick bars that is joined to such a T.
+#[test]
+fn a_thick_frame_on_a_tee() {
+    if !gmsh() {
+        return;
+    }
+    let run = |size: f64| {
+        let m = Model::new();
+        mesh(&m, Mesh::Even(size), [0.0; 3]);
+        let script = "Rectangle(1) = {-100,0,0, 200,600};
+Point(101) = {0,0,0}; Point(102) = {0,600,0}; Line(101) = {101,102};
+w() = Extrude {0,0,100} { Curve{101}; };
+BooleanFragments{ Surface{:}; Delete; }{}";
+        let p = m.surface("Tee", script, 5.0);
+        let end = |x: Point| x[1].abs() < 1e-3 && x[2].abs() < 1e-3;
+        m.fix(m.edges(p, end), FixtureKind::Fixed);
+        let far = m.edges(p, |x| (x[1] - 600.0).abs() < 1e-3 && x[0].abs() < 1e-3);
+        m.force(far, [0.0, 0.0, -100.0]);
+        let bar = m.section("Bar", SectionShape::RoundBar { diameter: 30.0 });
+        let (y, z) = (400.0, -2.5);
+        let at = [
+            [50.0, y, z],
+            [50.0, y, z - 100.0],
+            [50.0, y + 100.0, z - 100.0],
+        ];
+        let f = m.frame("Frame", &at, vec![beam(1, 1, 2, bar), beam(2, 2, 3, bar)]);
+        let points = vec![BeamPointId(3)];
+        m.force(Target::BeamPoints { frame: f, points }, [0.0, 0.0, -10.0]);
+        let r = m.run();
+        assert!(m.joints().iter().any(|j| j.holds()));
+        let text = thin(&r).soft_corners.first().map(|c| c.text.clone());
+        println!("{:?}\n{text:?}", note(&r).map(|n| n.share));
+        (note(&r).is_some(), text.unwrap())
+    };
+    let (tee, text) = run(40.0);
+    assert!(tee && text.contains("that alone makes the calculated movement about"));
+    assert!(text.contains("act against each other") && !text.contains("probably"));
+    let (tee, text) = run(10.0);
+    assert!(!tee && text.contains("the calculated movement is probably about"));
+}

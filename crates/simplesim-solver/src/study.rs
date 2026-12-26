@@ -424,10 +424,12 @@ fn run_with(
             let energies = linked.energies(&mesh, frames, e, t);
             let linked = (&linked, &energies[..]);
             crate::thin::add_coarse_tees(project, &mesh, &ties, linked, e, t);
-            let sunk = solved.sheet_joints.iter();
-            let sunk: Vec<_> = sunk.map(|j| (&j.tie, j.tie.sunk_work(&j.loads))).collect();
+            let mut sunk = std::collections::BTreeMap::new();
+            for j in &solved.sheet_joints {
+                j.tie.add_strips(&j.loads, &solved.region, &mut sunk);
+            }
             crate::thin::add_sunk_sheets(project, &sunk, linked, e.draft_shells, t);
-            crate::thin::tell_together(t);
+            crate::thin::tell_together(linked.0, t);
         }
         if let (Some(t), Some(r)) = (&mut thin, &report) {
             crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);

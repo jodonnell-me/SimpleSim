@@ -55,7 +55,7 @@ pub(crate) struct Sheets {
     /// The work of bending, pulling and shearing every element (N·mm).
     pub(super) work: Vec<f64>,
     /// For every element the first one of its smooth sheet.
-    pub(super) region: Vec<usize>,
+    pub region: Vec<usize>,
 }
 
 impl Sheets {

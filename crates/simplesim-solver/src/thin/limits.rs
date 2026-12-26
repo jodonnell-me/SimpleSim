@@ -58,7 +58,7 @@ use super::Thin;
 use super::frames::{Frame, SectionUse};
 use super::push::Takes;
 use super::report::{Sheets, end_forces};
-use super::sheet_corners::GIVES;
+use super::sheet_corners::{GIVES, TOO_LARGE};
 use crate::beam::{Forces, Material};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
@@ -1322,7 +1322,7 @@ impl Thin<'_> {
                     )
                 } else {
                     format!(
-                        "For these loads the calculated movement is probably about {:.0} % too large. This is a rough \
+                        "{TOO_LARGE} {:.0} % too large. This is a rough \
                          estimate, and not in the results.",
                         10.0 * (10.0 * block.min(1.0)).round().max(1.0)
                     )

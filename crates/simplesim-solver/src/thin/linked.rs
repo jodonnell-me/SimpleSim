@@ -76,6 +76,11 @@ impl Linked {
         Some(self.root[i])
     }
 
+    /// Whether two parts or frames are connected.
+    pub fn joined(&self, a: StudyItem, b: StudyItem) -> bool {
+        self.root_of(a).is_some_and(|r| self.root_of(b) == Some(r))
+    }
+
     /// Whether a fixture gives a movement to this part or frame, or to something that it is connected with.
     pub fn moved(&self, item: StudyItem) -> bool {
         self.root_of(item).is_some_and(|r| self.moved[r])

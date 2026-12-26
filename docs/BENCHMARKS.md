@@ -1646,6 +1646,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    +20 % off and at 1.5 to 3 **−2 to −17 %**, also for a sheet that is cast far in. There is no note on that, and the note up to half a thickness
    advises only the surface (−6 to +1 %).
 
+   *A wall of several faces* (`a_wall_of_several_faces`). The 60 × 10 wall drawn as 1, 2, 3, 4, 6, 8 and 12 faces side by side is one smooth sheet: the strip
+   adds 23.1 to 24.5 %, and the note says 23 to 24 % at 0.5 and 1 (high quality), 22 at 0.5 (draft), for any number.
+
    *Walls that lean* (`walls_that_lean`), the same block and load, as they lean from the upright; height along the wall. "Strip" is the difference to the same
    wall that ends at the surface:
 
@@ -1663,9 +1666,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *Round and crossing sheets.* A quarter of a round wall, R 60, 8 thick, 60 high, pushed at its upper edge along its axis of symmetry and across that
    (`a_quarter_of_a_round_wall`): +13.8 and +9.6 % at 0.5, +13.3 and +10.2 % at 1, told 13 and – at both. With the bending alone it was 3 %. T, U, box, a floor
-   with three ribs and a plate, 6 thick, 100 long, cast into a block (`profiles_that_are_cast_in`), elements of 12, 25 and 50 mm, draft of 12 and 50: the strip adds
+   with three ribs and a plate, 6 thick, 100 long, cast into a block (`profiles_that_are_cast_in`), elements of 8, 12, 25 and 50 mm, draft of 12 and 50: the strip adds
    1 to 9 % and no note is there. (Before, with 50 mm, some said 17 to 100 %.) With draft elements of 50 mm it adds up to 19 %, without a note:
-   a face with fewer than four conditions of the joint tells nothing. *Not of the strip:* the U and the ribbed floor move 17 to 27 % more than the
+   a smooth sheet with fewer than four conditions of the joint tells nothing. *Not of the strip:* the U and the ribbed floor move 17 to 27 % more than the
    solid already at the surface with 12 mm, pushed down.
 
    *Draft elements at a fold* (`thin/draft_folds.rs`, `draft_folds::the_note_at_folds`). An element with three nodes has one value of the moment, that of

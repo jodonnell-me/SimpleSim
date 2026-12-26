@@ -87,26 +87,28 @@ const FLAT_WALL: f64 = 1e-6;
 /// left of the energy there is e^(−2 · 1.5) = 5 %.
 const WIDE_WALL: f64 = 1.5;
 
+/// How the sentence on a movement that is too large begins, and what it is if another error is told beside it.
+pub(super) const TOO_LARGE: &str = "For these loads the calculated movement is probably about";
+const TOO_LARGE_ALONE: &str = "For these loads that alone makes the calculated movement about";
+
 /// The sentence on a movement that is too large by this share.
 pub(super) fn too_large(share: f64) -> String {
-    format!(
-        "For these loads the calculated movement is probably about {:.0} % too large.",
-        in_fives(100.0 * share)
-    )
+    format!("{TOO_LARGE} {:.0} % too large.", in_fives(100.0 * share))
 }
 
-/// The same if there is a note on large elements at a T too ([`super::coarse_tees`]), which make the movement too small, or if
-/// `both_ways` either too small or too large.
-pub(super) fn too_large_alone(share: f64, both_ways: bool) -> String {
-    format!(
-        "For these loads that alone makes the calculated movement about {:.0} % too large. {}",
-        in_fives(100.0 * share),
-        if both_ways {
-            "The large elements where one sheet stands on another one can add to that or act against it."
-        } else {
-            "The large elements where one sheet stands on another one make it too small, so the two errors act against each other."
-        }
-    )
+/// A text with that sentence if there is a note on large elements at a T too ([`super::coarse_tees`]), which make the movement too small,
+/// or if `both_ways` either too small or too large.
+pub(super) fn too_large_alone(text: &str, both_ways: bool) -> String {
+    let Some((before, after)) = text.split_once(TOO_LARGE) else {
+        return text.to_owned();
+    };
+    let beside = if both_ways {
+        "The large elements where one sheet stands on another one can add to that or act against it."
+    } else {
+        "The large elements where one sheet stands on another one make it too small, so the two errors act against each other."
+    };
+    let after = after.replacen("too large.", &format!("too large. {beside}"), 1);
+    format!("{before}{TOO_LARGE_ALONE}{after}")
 }
 
 /// How much more than a solid sheets move, over what the estimate says, if most of it comes from round walls: 1.2 is the middle

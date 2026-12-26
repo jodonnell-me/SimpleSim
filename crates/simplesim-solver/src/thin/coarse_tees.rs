@@ -28,12 +28,12 @@
 use super::joints::SheetTie;
 use super::limits::in_fives;
 use super::linked::Linked;
-use super::sheet_corners::{too_large, too_large_alone};
+use super::sheet_corners::too_large_alone;
 use crate::element2d::TRI_EDGES;
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::FeMesh;
 use simplesim_core::thin_results::{CoarseTee, ThinResults, WORTH_TELLING};
-use simplesim_core::{Project, StudyItem};
+use simplesim_core::{PartId, Project, StudyItem};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The energy of the error in elements that touch the end of a clamped edge over the estimated one, with six and with
@@ -154,25 +154,33 @@ pub(crate) fn add_coarse_tees(
     }
 }
 
-/// Large elements at a T make the calculation too stiff, while [`super::sheet_corners`] and [`super::sunk`] tell of a movement that is too
-/// large. Where both are said of the same parts, the second one has to be true beside the first: its number is what that alone does.
+/// Large elements at a T make the calculation too stiff, while [`super::sheet_corners`], [`super::sunk`] and the corners of solid beams tell of a movement that is too
+/// large. Where both are said of things that are connected, the second one has to be true beside the first: its number is what that alone does.
 /// To be called after all these notes are there.
-pub(crate) fn tell_together(out: &mut ThinResults) {
+pub(crate) fn tell_together(linked: &Linked, out: &mut ThinResults) {
     let ThinResults {
         coarse_tees,
         sheet_corners,
         sunk_sheets,
+        soft_corners,
         notes,
         ..
     } = out;
-    let corners = (sheet_corners.iter_mut()).map(|c| (&c.parts, c.share, &mut c.text));
-    let sunk = (sunk_sheets.iter_mut()).map(|c| (&c.parts, c.share, &mut c.text));
-    for (parts, share, text) in corners.chain(sunk) {
-        let same = |t: &&CoarseTee| t.parts.iter().any(|p| parts.contains(p));
+    let parts = |p: &[PartId]| p.iter().map(|p| StudyItem::Part(*p)).collect();
+    let corners = (sheet_corners.iter_mut()).map(|c| (parts(&c.parts), &mut c.text));
+    let sunk = (sunk_sheets.iter_mut()).map(|c| (parts(&c.parts), &mut c.text));
+    let frames = soft_corners.iter_mut();
+    let frames = frames.map(|c| (vec![StudyItem::Frame(c.frame)], &mut c.text));
+    for (items, text) in corners.chain(sunk).chain(frames) {
+        let items: Vec<StudyItem> = items;
+        let same = |t: &&CoarseTee| {
+            let on = |p: &PartId| items.iter().any(|i| linked.joined(StudyItem::Part(*p), *i));
+            t.parts.iter().any(on)
+        };
         let Some(tee) = coarse_tees.iter().find(same) else {
             continue;
         };
-        let new = text.replace(&too_large(share), &too_large_alone(share, tee.both_ways));
+        let new = too_large_alone(text, tee.both_ways);
         for n in notes.iter_mut().filter(|n| *n == text) {
             n.clone_from(&new);
         }

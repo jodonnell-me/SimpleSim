@@ -111,10 +111,9 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 
 ## Next
 
-The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Then notes for the known limits of 0.9.6
-that have none yet (owner, 2026-12-26): the T of shells and the round pot are done (`thin/coarse_tees.rs`,
-`thin/sheet_corners.rs`, branch `fix/0.9.6-accuracy-notes`); the owner has not decided on the others. After that stop and ask the owner: 1.0 or more 0.9.x releases
-(`docs/ROADMAP.md`).
+The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Now: notes for the known limits of 0.9.6 that
+have none yet (owner, 2026-12-26), on branch `fix/0.9.6-accuracy-notes`. After that one more 0.9.x release, not
+1.0 (owner, 2026-12-26). Its features are not decided: ask the owner first (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)
 - Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a

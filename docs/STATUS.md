@@ -39,11 +39,12 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
 - A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
   draft elements a wall in a solid can also move up to 17 % too little, without a note.
+- A sheet wall that leans by more than 30° against a solid moves 9 % to 37 % too much also if it ends at the surface, without a note.
 - Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
   14 % have none). With two parts and very large elements it often warns although the movement is right by chance.
 - Shells with small elements at a T that is held only at the end of its plate move 16 % to 24 % more than a solid,
   without a note of their own.
-- Draft shell elements at a fold show up to a third too little stress; a note tells it with an estimate. Where a sheet is
+- Draft shell elements at a fold show up to half too little stress; a note tells it with an estimate. Where a sheet is
   held they show too little too (15 % with the automatic mesh in two tests), without a note.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. Windows is tested by CI.
 

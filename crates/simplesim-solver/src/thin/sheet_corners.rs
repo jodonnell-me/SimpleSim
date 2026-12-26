@@ -60,10 +60,11 @@
 //! for one load. As it goes by the moment that is really there, sheets that only carry in their plane, as ribs along
 //! their length, count nothing however narrow they are, and wide ones little.
 
-use super::given::Given;
 use super::joints::{THICKER, in_block};
 use super::limits::in_fives;
+use super::linked::Linked;
 use super::report::{Sheets, end_forces};
+use super::sunk::SheetSoftness;
 use super::{Groups, SheetTie, Thin};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
@@ -85,6 +86,28 @@ const FLAT_WALL: f64 = 1e-6;
 /// The bending at one edge of a round wall is over before the other one if it is this many times as wide as 1/β: what is
 /// left of the energy there is e^(−2 · 1.5) = 5 %.
 const WIDE_WALL: f64 = 1.5;
+
+/// The sentence on a movement that is too large by this share.
+pub(super) fn too_large(share: f64) -> String {
+    format!(
+        "For these loads the calculated movement is probably about {:.0} % too large.",
+        in_fives(100.0 * share)
+    )
+}
+
+/// The same if there is a note on large elements at a T too ([`super::coarse_tees`]), which make the movement too small, or if
+/// `both_ways` either too small or too large.
+pub(super) fn too_large_alone(share: f64, both_ways: bool) -> String {
+    format!(
+        "For these loads that alone makes the calculated movement about {:.0} % too large. {}",
+        in_fives(100.0 * share),
+        if both_ways {
+            "The large elements where one sheet stands on another one can add to that or act against it."
+        } else {
+            "The large elements where one sheet stands on another one make it too small, so the two errors act against each other."
+        }
+    )
+}
 
 /// How much more than a solid sheets move, over what the estimate says, if most of it comes from round walls: 1.2 is the middle
 /// one of 20 shapes (0.8 to 1.7, docs/BENCHMARKS.md, section 19). So it is told from a smaller number on.
@@ -365,7 +388,7 @@ impl Thin<'_> {
     }
 
     /// Work per length of a sheet and per moment squared (both per length of the fold).
-    pub(super) fn softness(&self, element: usize) -> Option<f64> {
+    fn softness(&self, element: usize) -> Option<f64> {
         let part = self.shells.iter().find(|s| s.elements.contains(&element))?;
         let thickness = self.mesh.shells.face_of(element)?.thickness;
         let (e, nu) = (part.material.youngs_modulus, part.material.poisson_ratio);
@@ -431,6 +454,20 @@ impl Thin<'_> {
             .collect()
     }
 
+    /// All of [`super::sunk`].
+    pub(super) fn softness_of(&self, element: usize) -> Option<SheetSoftness> {
+        let part = self.shells.iter().find(|s| s.elements.contains(&element))?;
+        let thickness = self.mesh.shells.face_of(element)?.thickness;
+        let (e, nu) = (part.material.youngs_modulus, part.material.poisson_ratio);
+        let slide = (1.0 + nu) / (e * thickness);
+        Some(SheetSoftness {
+            moment: self.softness(element)?,
+            pull: 0.5 / (e * thickness),
+            slide,
+            shear: 1.2 * slide,
+        })
+    }
+
     /// The notes on sheets that move much more than the real part because of their corners, one for all
     /// parts and frames that joints connect.
     pub(super) fn sheet_corners(
@@ -438,7 +475,7 @@ impl Thin<'_> {
         sheets: &Sheets,
         ties: &[&SheetTie],
         u: &[f64],
-        given: &Given,
+        linked: &Linked,
     ) -> Vec<SheetCorners> {
         let shells = &self.mesh.shells;
         let values = sheets.values();
@@ -572,12 +609,7 @@ impl Thin<'_> {
                 all => format!("Parts {}", simplesim_core::command::join_and(all)),
             };
             let share = share.min(1.0);
-            let joined = (0..count + self.frames.len()).filter(|k| group.root(*k) == i);
-            let joined = joined.map(|k| match self.shells.get(k) {
-                Some(s) => StudyItem::Part(s.id),
-                None => StudyItem::Frame(self.frames[k - count].frame.id),
-            });
-            let (what, matters) = if given.moves(joined) {
+            let (what, matters) = if linked.moved(StudyItem::Part(self.shells[i].id)) {
                 (
                     "A fixture gives a movement here, so SimpleSim has no number for this. The forces that the fixture \
                      needs are usually too small, and what the loads move is too large. This is not in the results."
@@ -585,11 +617,10 @@ impl Thin<'_> {
                     "that",
                 )
             } else {
-                let by = in_fives(100.0 * share);
                 (
                     format!(
-                        "For these loads the calculated movement is probably about {by:.0} % too large. This is a rough \
-                         estimate, and not in the results."
+                        "{} This is a rough estimate, and not in the results.",
+                        too_large(share)
                     ),
                     "the movement",
                 )

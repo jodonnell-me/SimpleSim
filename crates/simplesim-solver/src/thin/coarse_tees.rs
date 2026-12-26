@@ -15,7 +15,7 @@
 //! much was measured on plates of one sheet that are clamped along a part of one side, which have no T
 //! ([`MISSED`]; docs/BENCHMARKS.md, section 19).
 //!
-//! That holds for loads. If a fixture gives the movement, it is the forces that change; see [`super::given`].
+//! That holds for loads. If a fixture gives the movement, it is the forces that change; see [`super::linked`].
 //!
 //! # Two parts in a joint
 //! With elements that are far too large the joint also gives way between its conditions, and that can be as much. So there the
@@ -28,11 +28,12 @@
 use super::joints::SheetTie;
 use super::limits::in_fives;
 use super::linked::Linked;
+use super::sheet_corners::{too_large, too_large_alone};
 use crate::element2d::TRI_EDGES;
-use simplesim_core::Project;
 use simplesim_core::error_estimate::ErrorEstimate;
 use simplesim_core::run::FeMesh;
 use simplesim_core::thin_results::{CoarseTee, ThinResults, WORTH_TELLING};
+use simplesim_core::{Project, StudyItem};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The energy of the error in elements that touch the end of a clamped edge over the estimated one, with six and with
@@ -44,7 +45,7 @@ pub(crate) fn add_coarse_tees(
     project: &Project,
     mesh: &FeMesh,
     ties: &[&SheetTie],
-    linked: &Linked,
+    (linked, energies): (&Linked, &[f64]),
     estimate: &ErrorEstimate,
     out: &mut ThinResults,
 ) {
@@ -87,7 +88,7 @@ pub(crate) fn add_coarse_tees(
     let (mut rest, mut at_joint) = (at_line.clone(), at_line.clone());
     let missed = MISSED[usize::from(estimate.draft_shells)];
     for (i, s) in out.shells.iter().enumerate() {
-        let root = linked.root(i);
+        let root = linked.first(out, i);
         for e in s.elements.clone() {
             let (Some(t), Some(off)) = (tris.get(e), error.get(e)) else {
                 continue;
@@ -102,23 +103,24 @@ pub(crate) fn add_coarse_tees(
             }
         }
     }
-    for i in linked.groups() {
+    for i in 0..out.shells.len() {
         if at_line[i] < rest[i] {
             continue;
         }
-        let work = linked.energy(i);
+        let work = energies[i];
         let share = (at_line[i] + rest[i]) / work.max(f64::MIN_POSITIVE);
         if !(share > WORTH_TELLING && work > 0.0) {
             continue;
         }
-        let (parts, who) = linked.who(project, i);
+        let (parts, who) = linked.who(project, out, i);
         let by = in_fives(100.0 * share);
-        let moved = linked.moved(i);
+        let moved = linked.moved(StudyItem::Part(out.shells[i].part));
+        let both_ways = at_joint[i] > 0.5 * at_line[i];
         let how = if moved {
             "so the forces that the movement given by a fixture needs are less exact. With smaller elements there they \
              change, and the stress there is higher. SimpleSim has no number for this."
                 .to_owned()
-        } else if at_joint[i] > 0.5 * at_line[i] {
+        } else if both_ways {
             format!(
                 "so the movement is less exact, too small or too large: with smaller elements there it can change by \
                  about {by:.0} %, and the stress there is higher. This is a rough estimate, and not in the results."
@@ -143,6 +145,37 @@ pub(crate) fn add_coarse_tees(
              the parts as one solid if {matters} matters."
         );
         out.notes.push(text.clone());
-        out.coarse_tees.push(CoarseTee { parts, share, text });
+        out.coarse_tees.push(CoarseTee {
+            parts,
+            share,
+            both_ways,
+            text,
+        });
+    }
+}
+
+/// Large elements at a T make the calculation too stiff, while [`super::sheet_corners`] and [`super::sunk`] tell of a movement that is too
+/// large. Where both are said of the same parts, the second one has to be true beside the first: its number is what that alone does.
+/// To be called after all these notes are there.
+pub(crate) fn tell_together(out: &mut ThinResults) {
+    let ThinResults {
+        coarse_tees,
+        sheet_corners,
+        sunk_sheets,
+        notes,
+        ..
+    } = out;
+    let corners = (sheet_corners.iter_mut()).map(|c| (&c.parts, c.share, &mut c.text));
+    let sunk = (sunk_sheets.iter_mut()).map(|c| (&c.parts, c.share, &mut c.text));
+    for (parts, share, text) in corners.chain(sunk) {
+        let same = |t: &&CoarseTee| t.parts.iter().any(|p| parts.contains(p));
+        let Some(tee) = coarse_tees.iter().find(same) else {
+            continue;
+        };
+        let new = text.replace(&too_large(share), &too_large_alone(share, tee.both_ways));
+        for n in notes.iter_mut().filter(|n| *n == text) {
+            n.clone_from(&new);
+        }
+        *text = new;
     }
 }

@@ -1625,24 +1625,48 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *A sheet that goes a little way into a solid* (`thin/sunk.rs`, `sunk_sheets::walls_at_every_depth`). It is held at its edge up to half a
    thickness deep, and at the surface from 1.5 on (section 17). The strip between bends in the calculation and not in the real part. The joint has the
-   moment and the shear force there, so its work is known without any fitted number. Block 100 × 100 × 40, held below; wall 80 long, 100 N across
-   its upper edge, sheets with elements of 8 mm; solids Tet10 of 4 mm (3 for the 3 mm wall). Real difference in %, and what the note says:
+   force and the couple there, so its work is known from balance, without any fitted number: bending, pull, and shear in and across the sheet.
+   Block 100 × 100 × 40, held below; wall 80 long, 100 N across its upper edge, sheets with elements of 8 mm; solids Tet10 of 4 mm (3 for the
+   3 mm wall). Real difference in %, and what the note says:
 
    | Wall, high × thick | Solid (0.01 mm) | 0 deep | 0.25 | 0.5 | 0.75 | 1 | 1.25 | 1.5 | 2 | 3 thicknesses |
    |---|---|---|---|---|---|---|---|---|---|---|
-   | 30 × 5 | 0.551 | −4.8 (–) | 6.6 (11) | 18.9 (20) | 18.9 (23) | 20.9 (20) | 10.4 (13) | −6.3 (–) | −5.4 (–) | −4.4 (–) |
-   | 60 × 10 | 0.579 | 1.5 (–) | 12.5 (–) | 24.4 (18) | 27.2 (21) | 24.6 (19) | 16.1 (12) | 0.4 (–) | 1.4 (–) | 0.5 (–) |
-   | 100 × 10 | 2.521 | 0.9 (–) | 7.8 (–) | 15.1 (12) | 16.8 (14) | 15.0 (13) | 9.8 (–) | 0.0 (–) | 1.1 (–) | 0.1 (–) |
-   | 60 × 5 | 4.130 | −2.6 (–) | 3.4 (–) | 9.7 (11) | 9.5 (13) | 11.0 (11) | 5.5 (–) | −3.7 (–) | −2.2 (–) | −3.8 (–) |
+   | 30 × 5 | 0.551 | −4.8 (–) | 6.6 (12) | 18.9 (24) | 18.9 (29) | 20.9 (24) | 10.4 (15) | −6.3 (–) | −5.4 (–) | −4.4 (–) |
+   | 60 × 10 | 0.579 | 1.5 (–) | 12.5 (10) | 24.4 (22) | 27.2 (25) | 24.6 (22) | 16.1 (13) | 0.4 (–) | 1.4 (–) | 0.5 (–) |
+   | 100 × 10 | 2.521 | 0.9 (–) | 7.8 (–) | 15.1 (13) | 16.8 (15) | 15.0 (13) | 9.8 (–) | 0.0 (–) | 1.1 (–) | 0.1 (–) |
+   | 60 × 5 | 4.130 | −2.6 (–) | 3.4 (–) | 9.7 (12) | 9.5 (14) | 11.0 (12) | 5.5 (–) | −3.7 (–) | −2.2 (–) | −3.8 (–) |
    | 100 × 5 | 18.86 | −1.7 (–) | 1.9 (–) | 5.7 (–) | 5.6 (–) | 6.2 (–) | 3.1 (–) | −2.6 (–) | −1.1 (–) | −2.6 (–) |
    | 60 × 3 | 18.53 | −2.9 (–) | 0.8 (–) | 4.5 (–) | 3.9 (–) | 3.4 (–) | 2.9 (–) | −2.2 (–) | −4.5 (–) | −3.4 (–) |
 
-   Told below 10 %: 30 × 5 at 0.25 (6.6 %, draft 5.6 %) and 60 × 5 at 0.5 and 0.75 (9.1 to 9.7 %). Missed above 10 %: 60 × 10 at 0.25 (12.5 %).
-   With the block held at one side (60 × 5) it is the same within 0.1. So the advice of the note holds: at the surface, or at least 1.5 thicknesses deep,
-   the wall is within 7 % of the solid. *Draft elements:* the same up to half a thickness (18.0 (19), 23.9 (17), 14.8 (12), 9.2 (11) % for the first four), but
-   deeper the element that lies across the place where the sheet is held hardly bends. At 0.75 to 1.25 thicknesses they are −7 to +20 % off and at 1.5 to
-   3 **−2 to −17 %**, also for a sheet that is cast far in. There is no note on that, and the note up to half a thickness advises only the
-   surface (−6 to +1 %).
+   The note tells what the strip adds, against the wall that ends at the surface: that is within 30 % of it in all cases. Told below 10 %: 30 × 5 at 0.25
+   (6.6 %, draft 5.6 %) and 60 × 5 at 0.5 and 0.75 (9.1 to 9.7 %), walls that are 3 to 6 % too stiff at the surface. None missed above 10 % with high-quality elements.
+   With the block held at one side (60 × 5) it is the same within 0.1. So the advice of the note holds for an upright wall: at the surface, or at least 1.5
+   thicknesses deep, it is within 7 % of the solid. *Draft elements:* the same up to half a thickness (18.0 (23), 23.9 (20), 14.8 (12), 9.2 (12) % for the
+   first four), but deeper the element that lies across the place where the sheet is held hardly bends. At 0.75 to 1.25 thicknesses they are −7 to
+   +20 % off and at 1.5 to 3 **−2 to −17 %**, also for a sheet that is cast far in. There is no note on that, and the note up to half a thickness
+   advises only the surface (−6 to +1 %).
+
+   *Walls that lean* (`walls_that_lean`), the same block and load, as they lean from the upright; height along the wall. "Strip" is the difference to the same
+   wall that ends at the surface:
+
+   | Lean, high × thick | Solid (0.01 mm) | At the surface | 0.5 deep; of that the strip | 1 deep; strip | Note (0.5; 1) |
+   |---|---|---|---|---|---|
+   | 30°, 60 × 5 | 3.025 | +1.9 % | +14.7; 12.5 | +15.6; 13.4 | 12; 12 |
+   | 45°, 60 × 5 | 1.940 | +9 % | +23.0; 12.7 | +23.8; 13.5 | 11; 11 |
+   | −45°, 60 × 5 | 1.938 | +10 % | +24.3; 13.4 | +25.2; 14.2 | 11; 11 |
+   | 59°, 60 × 5 | 0.958 | +26 % | +42.1; 12.4 | +42.9; 13.1 | 11; 11 |
+   | 45°, 40 × 8 | 0.150 | +37 % | +70.7; 24.7 | +72.6; 26.1 | 22; 21 |
+   | −30°, 40 × 8 | 0.244 | +12 % | +40.8; 26.1 | +42.4; 27.5 | 25; 24 |
+
+   The strip is right. **But a wall that leans by more than about 30° moves 9 to 37 % too much at the surface too**, as its corner is thicker than
+   that of an upright one. From 20° on the note says that the difference can be larger. A leaning wall that ends at the surface has no note.
+
+   *Round and crossing sheets.* A quarter of a round wall, R 60, 8 thick, 60 high, pushed at its upper edge along its axis of symmetry and across that
+   (`a_quarter_of_a_round_wall`): +13.8 and +9.6 % at 0.5, +13.3 and +10.2 % at 1, told 13 and – at both. With the bending alone it was 3 %. T, U, box, a floor
+   with three ribs and a plate, 6 thick, 100 long, cast into a block (`profiles_that_are_cast_in`), elements of 12, 25 and 50 mm, draft of 12 and 50: the strip adds
+   1 to 9 % and no note is there. (Before, with 50 mm, some said 17 to 100 %.) With draft elements of 50 mm it adds up to 19 %, without a note:
+   a face with fewer than four conditions of the joint tells nothing. *Not of the strip:* the U and the ribbed floor move 17 to 27 % more than the
+   solid already at the surface with 12 mm, pushed down.
 
    *Draft elements at a fold* (`thin/draft_folds.rs`, `draft_folds::the_note_at_folds`). An element with three nodes has one value of the moment, that of
    its middle, so at a fold the moment some way away from it is shown. The shear force says how much the moment changes on that way (balance, no
@@ -1651,7 +1675,8 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    | Shape; true | Automatic: shown, note | 24 mm | 12 mm | 6 mm | 3 mm |
    |---|---|---|---|---|---|
-   | Box 200 × 150 × 100, 4 thick, pressure inside; 424 | 339 (−20 %), 416 | 283 (−33), 399 | 333 (−22), 414 | 377 (−11), 420 | 400 (−6), – |
+   | Box 200 × 150 × 100 with a partition, 4 thick, on its lower face, pressure on the top; 301 | 219 (−27 %), 295 | 149 (−51), 279 | 213 (−29), 293 | 254 (−16), 298 | 279 (−7), – |
+   | The box without it, pressure inside; 424 | 339 (−20 %), 416 | 283 (−33), 399 | 333 (−22), 414 | 377 (−11), 420 | 400 (−6), – |
    | 10 thick; 71.7 | 58.5 (−18), 70.5 | 47.9 (−33), 67.2 | 57.4 (−20), 70.2 | 64.4 (−10), 71.1 | 68.0 (−5), – |
    | 2 thick; 1667 | 1325 (−21), 1642 | 1109 (−33), 1572 | 1304 (−22), 1630 | 1473 (−12), 1654 | 1568 (−6), – |
    | Angle 60, 80, 3 thick, pushed aside; 28.6 | 27.5 (−4), – | 25.5 (−11), 28.6 | 26.6 (−7), – | 27.2 (−5), – | 27.7 (−3), – |
@@ -1660,7 +1685,7 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    | 10 thick; 63.3 | 61.6 (−3), – | 59.8 (−6), – | 62.1 (−2), – | 63.0 (−1), – | 63.2 (0), – |
    | T 120, 50 high, 4 thick, web pushed aside; 17.6 | 16.4 (−7), – | 14.6 (−17), 17.4 | 15.6 (−11), 17.5 | 16.5 (−6), – | 17.0 (−3), – |
 
-   The note is there from 10 % on, measured from the stress that is shown. The stress that it names is within 6 % of the true one. One missed (12.7 %), one where only
+   The note is there from 10 % on, measured from the stress that is shown. The stress that it names is within 8 % of the true one. One missed (12.7 %), one where only
    7.6 % is missing. *The estimate of the error does not tell this:* it is a mean over the part. It was 13 % for the box with 25 % missing, and 12 % for the
    angle with 12 % and for the pot with 8 %. **The same happens where a sheet is held, and there is no note:** angle held at both ends with pressure
    on its foot 10.3 instead of 12.1 (automatic) and 5.7 (24 mm); T with pressure on its plate 33.5 instead of 39.5 and 24.9.

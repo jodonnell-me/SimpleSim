@@ -53,7 +53,8 @@ All notable user-visible changes. Newest first.
   tests, without a note of its own). A sheet that goes less than
   1.5 times its thickness into a solid moves too much, and draft shells show too little stress at a
   fold; from about 10 % on there is a note. With draft shells there is no such note where a sheet is
-  held, or for a wall that goes deeper into a solid. Adaptive meshing of a solid can stop just above
+  held, or for a wall that goes deeper into a solid. A sheet that leans by more than 30 degrees
+  against a solid moves too much, also without a note. Adaptive meshing of a solid can stop just above
   the target error (#381).
 - **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
   curved elements could be made for a part. Now the run goes on with a note, or stops and says what

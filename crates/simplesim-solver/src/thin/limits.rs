@@ -927,7 +927,7 @@ impl Thin<'_> {
     /// the calculation up to the point. That is the same as at the corners of sheets
     /// ([`super::sheet_corners`]), with the same numbers for how much the block gives way. Thin walls give way
     /// about as much as this or more, so thinner tubes than [`THICK_TUBE`] and open sections are left out.
-    pub(super) fn soft_corners(&self, f: &Frame, u: &[f64]) -> Option<SoftCorners> {
+    pub(super) fn soft_corners(&self, f: &Frame, u: &[f64], moved: bool) -> Option<SoftCorners> {
         /// The end of a beam at a point: where it goes from there, the moment that the point puts on
         /// it, the same half a height outside the point, and its section.
         struct Meets<'s> {
@@ -1273,12 +1273,28 @@ impl Thin<'_> {
         }
         let name = &f.frame.name;
         let mut text = Vec::new();
+        // A movement that a fixture gives does not change, but the forces do (`super::linked`).
+        const GIVEN: &str = "A fixture gives a movement here, so SimpleSim has no number for this.";
+        let matters = if moved { "that" } else { "the movement" };
+        let softer = |by: f64| {
+            if moved {
+                "The real forces that a movement given by a fixture needs can be smaller, and what the loads move larger"
+                    .to_owned()
+            } else {
+                format!("The real movement can be about {by:.0} % larger")
+            }
+        };
+        let told = if moved {
+            "SimpleSim has no number for this, and it is not in the results."
+        } else {
+            "This is an estimate, and not in the results."
+        };
         if measured {
             text.push(format!(
                 "'{name}': its corners are calculated as stiff, but the walls of its cross-sections are \
-                 thin and give way there. The real movement can be about {:.0} % larger, if the corners \
-                 have no stiffening plates. This is an estimate, and not in the results.",
-                100.0 * share
+                 thin and give way there. {}, if the corners have no stiffening plates. {}",
+                softer(100.0 * share),
+                told
             ));
         }
         if steps_count {
@@ -1290,36 +1306,53 @@ impl Thin<'_> {
             at.dedup();
             text.push(format!(
                 "'{name}': a beam goes on as a much thicker one at {}. The thicker one is calculated as stiff \
-                 right from there, but its material gives way a little. The real movement can be about \
-                 {:.0} % larger. This is an estimate, and not in the results.",
+                 right from there, but its material gives way a little. {}. {told}",
                 named("point", at.into_iter()),
-                in_fives(100.0 * steps)
+                softer(in_fives(100.0 * steps))
             ));
         }
         if block_counts {
             text.push(format!(
                 "'{name}': where its beams meet, each is calculated up to the middle of the other one, but the \
-                 real joint is stiffer. For these loads the calculated movement is probably about {:.0} % \
-                 too large. This is a rough estimate, and not in the results. Calculate these beams as a solid part \
-                 if the movement matters.",
-                10.0 * (10.0 * block.min(1.0)).round().max(1.0)
+                 real joint is stiffer. {} Calculate these beams as a solid part if {matters} matters.",
+                if moved {
+                    format!(
+                        "{GIVEN} The forces that the fixture needs are usually too small, and what the loads move is too \
+                         large. This is not in the results."
+                    )
+                } else {
+                    format!(
+                        "For these loads the calculated movement is probably about {:.0} % too large. This is a rough \
+                         estimate, and not in the results.",
+                        10.0 * (10.0 * block.min(1.0)).round().max(1.0)
+                    )
+                }
             ));
         }
         if !pressed.is_empty() {
             text.push(format!(
                 "'{name}': at {} a narrow beam presses on the thin wall of a wider one. The wall can bend in below \
-                 the narrow beam, and the calculation does not include that. The real movement and the stress there \
-                 are higher than shown. SimpleSim has no number for it. Calculate the joint as a solid or with \
+                 the narrow beam, and the calculation does not include that. {} SimpleSim has no number for it. Calculate the joint as a solid or with \
                  sheets.",
-                named("point", pressed.iter().map(|p| p.0))
+                named("point", pressed.iter().map(|p| p.0)),
+                if moved {
+                    "The real joint is softer, so the forces are not exact, also where a fixture gives the movement."
+                } else {
+                    "The real movement and the stress there are higher than shown."
+                }
             ));
         }
         if !points.is_empty() {
             text.push(format!(
                 "'{name}': thin walls meet at {}. The joint there is calculated as stiff, but it can be \
-                 softer than calculated, and then the beams move more. SimpleSim has no number for this \
-                 kind of joint. Calculate the joint as a solid if the movement matters.",
-                named("point", points.iter().map(|p| p.0))
+                 softer than calculated, and then {}. SimpleSim has no number for this \
+                 kind of joint. Calculate the joint as a solid if {matters} matters.",
+                named("point", points.iter().map(|p| p.0)),
+                if moved {
+                    "the forces that a movement given by a fixture needs are smaller"
+                } else {
+                    "the beams move more"
+                }
             ));
         }
         Some(SoftCorners {

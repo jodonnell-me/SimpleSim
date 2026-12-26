@@ -37,7 +37,6 @@ mod cover;
 mod draft_folds;
 pub(crate) mod estimate;
 mod frames;
-mod given;
 mod hats;
 mod held;
 mod holes;
@@ -74,7 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
-pub(crate) use coarse_tees::add_coarse_tees;
+pub(crate) use coarse_tees::{add_coarse_tees, tell_together};
 pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};

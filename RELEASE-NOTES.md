@@ -418,14 +418,15 @@ The plan after 0.9.6 is below. The order can change after your comments.
 - **A sheet that goes only a little way into a solid** (less than 1.5 sheet thicknesses) moves too
   much, up to 27 % in our tests. From about 10 % on there is a note. Draw it to the surface, or at
   least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
-  17 % too little, and there is no note.
+  17 % too little, and there is no note. A sheet that leans by more than 30 degrees against a solid
+  moves 9 % to 37 % too much, also if it ends at the surface; use a solid there.
 - **A T joint of shells** (one sheet stands on another one). Large elements make the movement less
   exact. From about 10 % on there is a note, but some cases of 10 % to 14 % have none. With two parts
   and elements of 30 mm or more, the note often shows although the movement is right. Very small
   elements do not solve this: the shells then moved 16 % to 24 % more than a solid in our tests. If the
   movement matters, calculate the parts as one solid.
 - **Draft shells at a fold** show too little stress: 20 % with the automatic mesh in our tests, up to
-  a third with large elements. A note tells you the estimate. Where a sheet is held, draft shells show
+  half with large elements. A note tells you the estimate. Where a sheet is held, draft shells show
   too little stress too (about 15 %), without a note. Use High quality.
 - **Some bracket shapes on a solid block** move too much: a foot thicker than the upright, or less
   than 90 degrees between the legs. Our tests with a 3 mm upright gave 10 % for a 5 mm foot, 14 %

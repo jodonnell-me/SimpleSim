@@ -459,3 +459,73 @@ BooleanFragments{{ Surface{{:}}; Delete; }}{{}}",
         }
     }
 }
+
+/// Large elements make this T too stiff, and its corner on a thick web too soft. Both notes are true together.
+#[test]
+fn two_errors_against_each_other() {
+    if !gmsh() {
+        return;
+    }
+    let (wide, high, long) = (80.0, 60.0, 200.0);
+    let run = |size: f64, far: bool| {
+        let m = Model::new();
+        mesh(&m, Mesh::Even(size), [0.0; 3]);
+        let script = format!(
+            "Rectangle(1) = {{{},0,0, {wide},{long}}};
+Point(101) = {{0,0,0}}; Point(102) = {{0,{long},0}}; Line(101) = {{101,102}};
+w() = Extrude {{0,0,{high}}} {{ Curve{{101}}; }};
+BooleanFragments{{ Surface{{:}}; Delete; }}{{}}",
+            -wide / 2.0
+        );
+        let p = m.surface("Tee", &script, 5.0);
+        let project = m.project();
+        let faces = &project.part(p).unwrap().faces;
+        m.sheet(p, |f| {
+            let face = faces.iter().find(|x| x.id == f.face).unwrap();
+            f.typed = Some(if face.centroid.z > 1e-6 { 25.0 } else { 5.0 });
+        });
+        let end = |x: Point| x[1].abs() < 1e-3 && x[2].abs() < 1e-3;
+        m.fix(m.edges(p, end), FixtureKind::Fixed);
+        let sides = m.edges(p, |x| x[0].abs() > wide / 2.0 - 1e-3);
+        m.force(sides, [0.0, 0.0, -100.0]);
+        if far {
+            // Not connected with it.
+            let other = m.solid("Far", "Box(1) = {900,0,0, 20,20,100};");
+            m.fix(m.faces(other, |f| f.centroid.z < 1e-3), FixtureKind::Fixed);
+            let top = m.faces(other, |f| f.centroid.z > 99.99);
+            m.fix(top.clone(), moved_down(-0.1));
+            m.force(
+                m.faces(other, |f| f.centroid.x > 919.0),
+                [50_000.0, 0.0, 0.0],
+            );
+        }
+        let r = m.run();
+        let tee = note(&r).map(|t| t.text);
+        let corner = thin(&r).sheet_corners.first().map(|c| c.text.clone());
+        for text in tee.iter().chain(&corner) {
+            println!("{text}");
+            assert!(r.mesh.notes.contains(text));
+        }
+        (tee, corner)
+    };
+    let (tee, corner) = run(40.0, false);
+    let text = corner.clone().unwrap();
+    assert!(
+        tee.clone()
+            .unwrap()
+            .contains("so the calculation is too stiff")
+    );
+    assert!(text.contains("that alone makes the calculated movement about 15 % too large"));
+    assert!(text.contains("the two errors act against each other"));
+    assert!(!text.contains("probably"));
+    // A block far away that is moved and loaded changes neither of them.
+    assert_eq!(run(40.0, true), (tee, corner));
+    // With small elements only the corner is left.
+    let (tee, corner) = run(5.0, false);
+    assert_eq!(tee, None);
+    assert!(
+        corner
+            .unwrap()
+            .contains("the calculated movement is probably about")
+    );
+}

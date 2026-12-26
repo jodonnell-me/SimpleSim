@@ -49,7 +49,12 @@ fn feet(m: &Model, p: PartId) {
     m.fix(m.edges(p, |x| x[0].abs() > 59.99), FixtureKind::Fixed);
 }
 
-const FOLDED: [Folded; 11] = [
+/// A box with a partition in the middle, on its lower face, with a pressure on its upper one.
+const PARTITION: &str = "Box(1) = {-100,-75,-50, 200,150,100};\nDelete { Volume{1}; }
+Rectangle(20) = {-75,-50,0, 150,100};\nRotate { {1,1,1}, {0,0,0}, 2*Pi/3 } { Surface{20}; }
+BooleanFragments{ Surface{:}; Delete; }{}";
+
+const FOLDED: [Folded; 12] = [
     Folded {
         name: "Box 200 x 150 x 100, 4 thick, pressure inside",
         script: BOX,
@@ -145,6 +150,16 @@ const FOLDED: [Folded; 11] = [
             m.force(m.edges(p, |x| x[2] > 49.99), [100.0, 0.0, 0.0]);
         },
         highest: 17.58,
+    },
+    Folded {
+        name: "Box with a partition, 4 thick, pressure on the top",
+        script: PARTITION,
+        thick: 4.0,
+        load: |m, p| {
+            m.fix(m.faces(p, |f| f.centroid.z < -49.0), FixtureKind::Fixed);
+            m.pressure(m.faces(p, |f| f.centroid.z > 49.0), 1.0);
+        },
+        highest: 301.1,
     },
 ];
 

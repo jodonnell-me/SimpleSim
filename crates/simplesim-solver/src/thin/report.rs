@@ -3,8 +3,8 @@
 
 use super::draft_folds::draft_folds;
 use super::frames::{Frame, Rod};
-use super::given::Given;
 use super::limits::Limits;
+use super::linked::Linked;
 use super::push::add_across;
 use super::{Groups, SheetTie, Thin};
 use crate::assembly_report::{highest, volume_of};
@@ -426,15 +426,17 @@ pub(crate) fn report(
         let share = |of: f64| w.extra > NOT_WORTH * of;
         shown > NOTHING * most && (share(shown) || strength.is_some_and(share))
     });
+    let linked = Linked::of(project, study);
     for f in &thin.frames {
         let own = (out.items.iter()).find(|i| i.item == StudyItem::Frame(f.frame.id));
         if own.is_some_and(|i| highest(i) > NOTHING * most) {
-            out.soft_corners.extend(thin.soft_corners(f, u));
+            let moved = linked.moved(StudyItem::Frame(f.frame.id));
+            out.soft_corners.extend(thin.soft_corners(f, u, moved));
         }
     }
     let name = |i: usize| thin.shells[i].name.to_owned();
     out.draft_folds = draft_folds(mesh, sheets, &out.shells, name, project.display_units);
-    out.sheet_corners = thin.sheet_corners(sheets, ties, u, &Given::of(project, study));
+    out.sheet_corners = thin.sheet_corners(sheets, ties, u, &linked);
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
     out.coarse_edges = limits.coarse_edges;

@@ -686,6 +686,8 @@ pub struct CoarseTee {
     /// A rough estimate of how much the movement would change with small elements (0.1 = 10 %), for these loads: more in one part,
     /// more or less in two. If a fixture gives a movement, it is only about the mesh, and the note has no number.
     pub share: f64,
+    /// Whether the movement can also be too large: with two parts in a joint, which gives way too.
+    pub both_ways: bool,
     /// The note in plain English.
     pub text: String,
 }

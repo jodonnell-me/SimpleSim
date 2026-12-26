@@ -396,7 +396,7 @@ These are the fixes from your list after trying 0.9.0.
 
 The plan after 0.9.6 is below. The order can change after your comments.
 
-- **Next:** we ask you what comes next.
+- **Next:** one more 0.9.x release, before 1.0. You decide what is in it.
 - **Later:** welds, natural vibration modes, buckling, heat (thermal) and thermal stress,
   nonlinear behaviour and contact, and fluid flow (CFD).
 
@@ -425,6 +425,8 @@ The plan after 0.9.6 is below. The order can change after your comments.
   and elements of 30 mm or more, the note often shows although the movement is right. Very small
   elements do not solve this: the shells then moved 16 % to 24 % more than a solid in our tests. If the
   movement matters, calculate the parts as one solid.
+- **Shells with a U shape or ribs on a solid block** moved 17 % to 27 % more than one solid in our
+  tests when pushed down. There is no note. Use one solid if the movement matters.
 - **Draft shells at a fold** show too little stress: 20 % with the automatic mesh in our tests, up to
   half with large elements. A note tells you the estimate. Where a sheet is held, draft shells show
   too little stress too (about 15 %), without a note. Use High quality.

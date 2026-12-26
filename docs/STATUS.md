@@ -44,6 +44,8 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   14 % have none). With two parts and very large elements it often warns although the movement is right by chance.
 - Shells with small elements at a T that is held only at the end of its plate move 16 % to 24 % more than a solid,
   without a note of their own.
+- Shells with a U shape or ribs that stand on a solid move 17 % to 27 % more than one solid when pushed down, without a
+  note. The cause is not known yet.
 - Draft shell elements at a fold show up to half too little stress; a note tells it with an estimate. Where a sheet is
   held they show too little too (15 % with the automatic mesh in two tests), without a note.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. Windows is tested by CI.
@@ -113,8 +115,9 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 
 ## Next
 
-The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Now: notes for the known limits of 0.9.6 that
-have none yet (owner, 2026-12-26), on branch `fix/0.9.6-accuracy-notes`. After that one more 0.9.x release, not
+The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Notes for five of the known limits of
+0.9.6 are done (owner, 2026-12-26; branch `fix/0.9.6-accuracy-notes`; solver `thin/coarse_tees.rs`,
+`sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`): wait for the owner's yes to merge. After that one more 0.9.x release, not
 1.0 (owner, 2026-12-26). Its features are not decided: ask the owner first (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)

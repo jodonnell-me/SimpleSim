@@ -287,6 +287,10 @@ impl Ctx<'_> {
             },
             Target::Body => "the whole body".into(),
             Target::PartEdges { edges, .. } => ids_text("edge", "edges", edges.iter().map(|e| e.0)),
+            Target::Beams { beams, .. } => ids_text("beam", "beams", beams.iter().map(|b| b.0)),
+            Target::BeamPoints { points, .. } => {
+                ids_text("point", "points", points.iter().map(|x| x.0))
+            }
         }
     }
 
@@ -306,6 +310,16 @@ impl Ctx<'_> {
             Target::PartEdges { edges, .. } => json!({
                 "type": "part_edges",
                 "edge_ids": edges.iter().map(|e| e.0).collect::<Vec<_>>(),
+            }),
+            Target::Beams { frame, beams } => json!({
+                "type": "beams",
+                "frame_id": frame.0,
+                "beam_ids": beams.iter().map(|b| b.0).collect::<Vec<_>>(),
+            }),
+            Target::BeamPoints { frame, points } => json!({
+                "type": "beam_points",
+                "frame_id": frame.0,
+                "point_ids": points.iter().map(|x| x.0).collect::<Vec<_>>(),
             }),
         }
     }

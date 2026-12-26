@@ -45,7 +45,7 @@ fn quarter_shell() -> Solid {
 /// over the quarter and the f-range is pi/2, c = int rho^2 rs / x d rho /
 /// (pi/2 int rho rs / x d rho). (Integrals over rho from 0 to the patch radius, by
 /// Simpson's rule.)
-fn patch_centre(rs: f64) -> [f64; 3] {
+pub(super) fn patch_centre(rs: f64) -> [f64; 3] {
     let n = 20_000;
     let h = PATCH / n as f64;
     let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
@@ -215,6 +215,7 @@ pub fn nafems_le3() -> Case {
         fine_level: Level::Pr,
         extra_constraints: Some(pin_z),
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }

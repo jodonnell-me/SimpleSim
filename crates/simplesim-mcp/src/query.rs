@@ -659,6 +659,7 @@ mod reliability_tests {
                 left_out: Vec::new(),
                 left_out_areas: Vec::new(),
                 held_by_min_size: None,
+                beams_left_out: 0,
             })),
             error_estimate: None,
             strain: Vec::new(),
@@ -683,6 +684,7 @@ mod reliability_tests {
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
             assembly: None,
+            thin: None,
         };
         Fake(project, results)
     }

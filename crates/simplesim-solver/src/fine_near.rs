@@ -70,7 +70,11 @@ pub(crate) fn just_outside(
                     }
                 }
             }
-            Target::Body | Target::Edges { .. } | Target::EdgeGroup { .. } => {}
+            Target::Body
+            | Target::Edges { .. }
+            | Target::EdgeGroup { .. }
+            | Target::Beams { .. }
+            | Target::BeamPoints { .. } => {}
         }
         for (side, low, high) in &slabs {
             let near: Vec<String> = (shapes.iter())

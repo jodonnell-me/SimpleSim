@@ -1,9 +1,10 @@
 //! Running a whole study: gather inputs from the project, mesh, solve.
 
+use crate::adaptive::settings_of;
 use crate::assembly_report;
 use crate::solve::{SolveError, SolveInput, SolvedFields};
-use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyMesher};
-use simplesim_core::assembly::{Connector, ConnectorKind};
+use simplesim_core::adaptive::{AssemblyToMesh, SizeField, StudyMesher, StudyToMesh};
+use simplesim_core::assembly::{self, Connector, ConnectorKind};
 use simplesim_core::run::{
     FeMesh, FixtureReaction, MeshPart, OwnReaction, PartKeys, PlaneFrame, Point, RunControl,
     RunResults, Stage, study_inputs_hash,
@@ -105,10 +106,22 @@ pub fn run_study(
             "This study has several parts, so it needs a mesher that joins them.".into(),
         ));
     }
+    if assembly::has_shells_or_beams(project, s) {
+        assembly_ready(project, study)?;
+        return Err(RunError::WrongMesher(
+            "This study has shells or beams, so it needs a mesher for them.".into(),
+        ));
+    }
     refuse_adaptive(project, study)?;
-    run_with(project, study, control, |part, settings| {
-        mesher(part, settings, control)
+    run_with(project, study, control, |settings| {
+        mesher(one_part(project, study)?, settings, control)
     })
+}
+
+/// The part of a study with one part.
+fn one_part(project: &Project, study: StudyId) -> Result<&Part, String> {
+    let part = project.study(study).and_then(|s| s.part);
+    (part.and_then(|p| project.part(p))).ok_or_else(|| "the study has no part.".into())
 }
 
 /// Runs a 2D study (plane stress, plane strain or axisymmetric) like [`run_study`], with
@@ -136,7 +149,7 @@ pub fn run_study_2d(
 
 /// A study with adaptive meshing on is never run once and shown as if nothing was asked.
 fn refuse_adaptive(project: &Project, study: StudyId) -> Result<(), RunError> {
-    match crate::adaptive::settings_of(project, study) {
+    match settings_of(project, study) {
         None => Ok(()),
         Some(_) => Err(RunError::WrongMesher(
             "This study improves its mesh automatically, so it needs the adaptive run.".into(),
@@ -159,7 +172,8 @@ fn solve_2d(
     let frame = PlaneFrame::for_section(project, section).ok_or_else(|| {
         RunError::Mesh("the plane of the 2D shape is not known. Pick the 2D shape again.".into())
     })?;
-    run_with(project, study, control, |part, settings| {
+    run_with(project, study, control, |settings| {
+        let part = one_part(project, study)?;
         let mut mesh = mesh_section(part, section, settings, control)?;
         mesh.plane = Some(frame);
         Ok(mesh)
@@ -190,13 +204,27 @@ pub(crate) fn run_once(
             control,
         )
     } else {
-        run_with(project, study, control, |part, settings| {
-            let mesh = if s.is_assembly() {
+        let thin = assembly::has_shells_or_beams(project, s);
+        if s.parts().is_empty() && settings_of(project, study).is_some() {
+            return Err(RunError::Adaptive(
+                "This study has beams only, and \"Improve the mesh automatically\" does not work on \
+                 beams: their error cannot be estimated. Turn it off for this study."
+                    .into(),
+            ));
+        }
+        run_with(project, study, control, |settings| {
+            let mesh = if thin {
+                let mut job = StudyToMesh::of(project, study)
+                    .ok_or_else(|| "A part or frame of the study does not exist.".to_string())?;
+                job.beam_elements = crate::thin::beam_elements(project, s);
+                job.held = crate::thin::held_sheets(project, s);
+                mesher.mesh_study(&job, settings, sizes, control)?
+            } else if s.is_assembly() {
                 let job = AssemblyToMesh::of(project, study)
                     .ok_or_else(|| "A part of the study does not exist.".to_string())?;
                 mesher.mesh_assembly(&job, settings, sizes, control)?
             } else {
-                mesher.mesh_part(part, settings, sizes, control)?
+                mesher.mesh_part(one_part(project, study)?, settings, sizes, control)?
             };
             check(&mesh)?;
             Ok(mesh)
@@ -255,18 +283,22 @@ fn run_with(
     project: &Project,
     study: StudyId,
     control: &RunControl,
-    mesher: impl FnOnce(&Part, &MeshSettings) -> Result<FeMesh, String>,
+    mesher: impl FnOnce(&MeshSettings) -> Result<FeMesh, String>,
 ) -> Result<RunResults, RunError> {
     let s = project.study(study).ok_or(RunError::NoStudy)?;
-    let part = s
-        .part
-        .and_then(|p| project.part(p))
-        .ok_or(RunError::NoPart)?;
-    let (material, stored) = project
-        .part_material(s, part.id)
-        .ok_or(RunError::NoMaterial)?;
-    // As the material's directions point now: they turn with the part.
-    let orientation = stored.on(part);
+    // `None`: a study of frames only.
+    let part = s.part.and_then(|p| project.part(p));
+    if part.is_none() && s.frames().is_empty() {
+        return Err(RunError::NoPart);
+    }
+    let own = part.map(|part| project.part_material(s, part.id).map(|m| (part, m)));
+    if own.is_some_and(|m| m.is_none()) {
+        return Err(RunError::NoMaterial);
+    }
+    let thin = assembly::has_shells_or_beams(project, s);
+    if (s.frames().iter()).any(|f| project.frame_material(s, *f).is_none()) {
+        return Err(RunError::NoMaterial);
+    }
     let mesh_cell = project.mesh_cell(s.mesh_cell).ok_or(RunError::NoStudy)?;
     let fixtures = &project
         .fixture_cell(s.fixture_cell)
@@ -283,7 +315,9 @@ fn run_with(
     // Several parts or connectors: solved by `assembly`. Everything else goes the one-part
     // way, unchanged.
     let connectors = || s.assembly.connectors.iter().filter(|c| !c.suppressed);
-    let assembled = s.is_assembly() || connectors().next().is_some();
+    let joined = s.active_joints().any(|j| j.holds());
+    let several = s.is_assembly() || connectors().next().is_some() || thin && joined;
+    let assembled = several || thin;
     if s.parts()
         .iter()
         .any(|p| project.part_material(s, *p).is_none())
@@ -333,7 +367,7 @@ fn run_with(
     // The mesher gets plain face and edge lists, not groups.
     let mesh_settings = project.resolve_mesh_settings(&mesh_cell.settings);
     let t0 = Instant::now();
-    let mut mesh = mesher(part, &mesh_settings).map_err(|e| {
+    let mut mesh = mesher(&mesh_settings).map_err(|e| {
         if control.is_cancelled() {
             RunError::Cancelled
         } else {
@@ -341,8 +375,8 @@ fn run_with(
         }
     })?;
     if assembled && mesh.parts.is_empty() {
-        // One part with connectors: its own mesh, told as the only one.
-        mesh.parts = PartKeys::of([part])
+        // One part with connectors, or one shell: its own mesh, told as the only one.
+        mesh.parts = PartKeys::of(part)
             .into_iter()
             .map(|keys| MeshPart {
                 keys,
@@ -364,21 +398,36 @@ fn run_with(
     });
 
     let t1 = Instant::now();
-    let (fields, error_estimate, assembly, solve_seconds) = if assembled {
-        let solved = crate::assembly::solve(project, s, &mesh, fixtures, loads, control)?;
+    let (fields, error_estimate, assembly, thin, solve_seconds) = if assembled {
+        let mut solved = crate::assembly::solve(project, s, &mesh, fixtures, loads, control)?;
         let solve_seconds = t1.elapsed().as_secs_f64();
-        // As below: a guide only.
+        // As below: a guide only. Beams have none, so a study of nothing else has none.
+        let estimated = !(mesh.tets.is_empty() && mesh.shells.tris.is_empty());
         let estimate = simplesim_core::timing::time("recover: error estimate", || {
-            assembly_report::error_estimate(project, s, &mesh, &solved).ok()
+            estimated.then(|| assembly_report::error_estimate(project, s, &mesh, &solved, control))
         });
-        let report = assembly_report::report(project, s, &mesh, &solved, estimate.as_ref());
+        let estimate = match estimate {
+            Some(Err(SolveError::Cancelled)) => return Err(RunError::Cancelled),
+            Some(estimate) => estimate.ok(),
+            None => None,
+        };
+        let report =
+            several.then(|| assembly_report::report(project, s, &mesh, &solved, estimate.as_ref()));
+        let mut thin = solved.thin.take();
+        if let (Some(t), Some(r)) = (&mut thin, &report) {
+            crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);
+        }
         (
             solved.fields,
             estimate,
-            Some(Box::new(report)),
+            report.map(Box::new),
+            thin.map(Box::new),
             solve_seconds,
         )
     } else {
+        let (part, (material, stored)) = own.flatten().ok_or(RunError::NoPart)?;
+        // As the material's directions point now: they turn with the part.
+        let orientation = stored.on(part);
         let input = SolveInput {
             mesh: &mesh,
             material,
@@ -400,7 +449,7 @@ fn run_with(
         let error_estimate = simplesim_core::timing::time("recover: error estimate", || {
             crate::error_estimate::error_estimate(&input, &fields).ok()
         });
-        (fields, error_estimate, None, solve_seconds)
+        (fields, error_estimate, None, None, solve_seconds)
     };
     let SolvedFields {
         displacement,
@@ -422,17 +471,20 @@ fn run_with(
             mesh.notes.push(warning);
         }
     }
-    for note in assembly.iter().flat_map(|a| &a.notes) {
+    let more = thin.iter().flat_map(|t| &t.notes);
+    for note in assembly.iter().flat_map(|a| &a.notes).chain(more) {
         if !mesh.notes.contains(note) {
             mesh.notes.push(note.clone());
         }
     }
-    // Strengths of the whole study only when every part has the same.
+    // Strengths of the whole study only when every part and frame has the same.
     let shared = |of: fn(&Material) -> Option<f64>| {
-        let mut all = s.parts().into_iter().map(|p| {
+        let parts = s.parts().into_iter().map(|p| {
             let own = project.part_material(s, p);
             own.and_then(|(m, _)| of(m))
         });
+        let frames = (s.frames().iter()).map(|f| project.frame_material(s, *f).and_then(of));
+        let mut all = parts.chain(frames);
         let first = all.next().flatten();
         first.filter(|_| all.all(|v| v == first))
     };
@@ -474,6 +526,7 @@ fn run_with(
         error_estimate,
         adaptive: None,
         assembly,
+        thin,
     })
 }
 

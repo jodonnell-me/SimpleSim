@@ -612,6 +612,7 @@ pub(crate) fn solve_2d(
             slave_of: &[],
             ties: None,
             held: &[],
+            turning_from: usize::MAX,
         },
         |e, nodes, ke| {
             let mut k2 = [0.0; MAX_ND2 * MAX_ND2];

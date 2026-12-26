@@ -282,7 +282,7 @@ fn add_fine_entry(app: &mut SimpleSimApp, ui: &mut Ui) {
     let Some(study) = app.doc.active_study() else {
         return;
     };
-    let (id, why) = (study.id, crate::fine::refusal(study));
+    let (id, why) = (study.id, crate::fine::refusal(app.doc.project(), study));
     let button = ui.add_enabled(why.is_none(), egui::Button::new("Add fine model…"));
     let button = match why {
         Some(why) => button.on_disabled_hover_text(why),

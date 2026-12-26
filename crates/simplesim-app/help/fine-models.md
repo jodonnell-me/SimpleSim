@@ -1,6 +1,6 @@
 # Fine models
 
-A fine model is a small area of a part with a much finer mesh, for a better answer at a hole or corner. Its cut faces move as they moved in the full study. It works in 3D studies with one part and no connectors.
+A fine model is a small area of a part with a much finer mesh, for a better answer at a hole or corner. Its cut faces move as they moved in the full study. It works in 3D studies with one solid part and no connectors.
 
 The example **Look closer at a hole** on the Start page has one, ready to run.
 

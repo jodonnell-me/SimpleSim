@@ -10,6 +10,7 @@
 //! status to `NeedsReRun`. Renames do not (they do not change results); suppressing or
 //! un-suppressing a fixture or load does.
 
+use crate::assembly::StudyItem;
 use crate::geom::Axis;
 use crate::ids::*;
 use crate::model::*;
@@ -52,6 +53,27 @@ pub struct Outcome {
     pub created: Vec<u64>,
     /// Plain-English label of what was done (also shown in the undo menu).
     pub description: String,
+    /// What else changed that the user made: a load that lost faces, beams that no longer
+    /// follow their CAD file. One plain-English sentence each, empty for most commands. Every
+    /// front end shows them with the result. Commands from before file format 12 do not fill
+    /// it yet; they have a plan to show beforehand (`crate::split::plan`,
+    /// `crate::reimport::plan`, `crate::bodies::plan`).
+    pub notes: Vec<String>,
+}
+
+impl Outcome {
+    /// The description, with the notes after it: "Set the shell of part 'P'. Load 'L' ...".
+    pub fn text(&self) -> String {
+        with_notes(&self.description, &self.notes)
+    }
+}
+
+/// `text`, then the notes as sentences; just `text` when there are none.
+pub fn with_notes(text: &str, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return text.to_string();
+    }
+    format!("{text}. {}", notes.join(" "))
 }
 
 /// Why a command was refused. Messages are plain English; the project is unchanged.
@@ -244,7 +266,7 @@ pub enum Command {
         /// New section (2D only).
         section: Option<SectionId>,
     },
-    /// Changes the part a study analyses.
+    /// Changes the part a study analyses. Its other parts leave it; its frames of beams stay.
     SetStudyPart {
         /// The study.
         study: StudyId,
@@ -278,7 +300,8 @@ pub enum Command {
         /// How the directions are chosen.
         orientation: OrientationSource,
     },
-    /// Replaces the mesh settings in the study's mesh cell.
+    /// Replaces the mesh settings in the study's mesh cell. Adaptive meshing together with draft
+    /// elements for shells is refused ([`crate::adaptive::NO_DRAFT_SHELLS`]).
     SetMeshSettings {
         /// The study.
         study: StudyId,
@@ -482,7 +505,8 @@ pub enum Command {
     },
     /// Turns adaptive meshing of a study on or off, or changes its limits. Turning it on
     /// (from off) also sets high-quality elements, in the same undo step (owner decision
-    /// 2026-12-21); draft elements can be chosen afterwards with `SetMeshSettings`.
+    /// 2026-12-21); draft elements can be chosen afterwards with `SetMeshSettings`, but not for
+    /// shells ([`crate::adaptive::NO_DRAFT_SHELLS`]).
     /// Changing the limits, or turning it off, leaves the element type as it is.
     SetAdaptiveMeshing {
         /// The study.
@@ -643,9 +667,10 @@ pub enum Command {
         study: StudyId,
         /// Name; empty: named after the parts.
         name: String,
-        /// Faces of one part ([`Target::Faces`]).
+        /// One side: faces of a part ([`Target::Faces`]); for shells and beams see
+        /// `crate::assembly::joint_problem`.
         a: Target,
-        /// Faces of another part.
+        /// The other side.
         b: Target,
         /// How it holds.
         kind: crate::assembly::JointKind,
@@ -659,9 +684,9 @@ pub enum Command {
         id: JointId,
         /// Name.
         name: String,
-        /// Faces of one part.
+        /// One side, as in `AddJoint`.
         a: Target,
-        /// Faces of another part.
+        /// The other side.
         b: Target,
         /// How it holds.
         kind: crate::assembly::JointKind,
@@ -686,6 +711,133 @@ pub enum Command {
         name: String,
         /// What it is.
         kind: crate::assembly::ConnectorKind,
+    },
+    /// Adds a CAD file with surfaces only as a part calculated as a shell of all its faces,
+    /// without a thickness, and the part to the given 3D studies. `step.bytes` is not
+    /// serialized (as for `AddPart`).
+    AddSurfacePart {
+        /// Part name.
+        name: String,
+        /// The embedded CAD file.
+        step: StepFile,
+        /// The faces of the file.
+        faces: Vec<Face>,
+        /// Its CAD edges.
+        #[serde(default)]
+        edges: Vec<PartEdge>,
+        /// 3D studies that get the part (may be empty).
+        #[serde(default)]
+        studies: Vec<StudyId>,
+    },
+    /// Calculates a part as a shell of these faces, or changes its shell (send all its
+    /// faces). For a thin solid the shell is half the thickness below the picked faces. Items
+    /// on faces and edges that are not in the shell lose them, and need faces or edges when
+    /// none are left (`crate::shell::plan` lists them).
+    SetPartShell {
+        /// The part.
+        part: PartId,
+        /// The faces, with their thickness and position.
+        faces: Vec<crate::shell::ShellFace>,
+        /// The CAD edges of those faces; empty: not known, and not checked.
+        #[serde(default)]
+        edges: Vec<PartEdgeId>,
+    },
+    /// Calculates a part as a solid again. Refused for a file with surfaces only, and while a
+    /// load or a joint made by hand needs the shell.
+    SetPartSolid {
+        /// The part.
+        part: PartId,
+    },
+    /// Adds a frame of beams, drawn or read from the lines of a CAD file, and the frame to
+    /// the given 3D studies. The caller numbers the points and beams.
+    AddFrame {
+        /// Name.
+        name: String,
+        /// Its points.
+        points: Vec<crate::beams::BeamPoint>,
+        /// Its beams.
+        beams: Vec<crate::beams::Beam>,
+        /// The CAD file, whose `step.bytes` is not serialized; `None`: drawn.
+        #[serde(default)]
+        source: Option<crate::beams::FrameSource>,
+        /// 3D studies that get the frame (may be empty).
+        #[serde(default)]
+        studies: Vec<StudyId>,
+    },
+    /// Adds points and beams to a frame, with numbers that it does not have yet
+    /// (`BeamFrame::next_point`, `next_beam`).
+    AddBeams {
+        /// The frame.
+        frame: FrameId,
+        /// New points (may be empty).
+        points: Vec<crate::beams::BeamPoint>,
+        /// New beams (may be empty).
+        beams: Vec<crate::beams::Beam>,
+    },
+    /// Moves points of a frame. Beams of a CAD line that end there become drawn beams (see
+    /// `crate::beams`).
+    MoveBeamPoints {
+        /// The frame.
+        frame: FrameId,
+        /// The points at their new places.
+        points: Vec<crate::beams::BeamPoint>,
+    },
+    /// Changes beams, found by their numbers: section, direction, hinges, ends. Their `line`
+    /// is ignored; beams that get other ends become drawn ones.
+    UpdateBeams {
+        /// The frame.
+        frame: FrameId,
+        /// The beams as they are now.
+        beams: Vec<crate::beams::Beam>,
+    },
+    /// Deletes beams and points of a frame. Refused while a load, a fixture or a joint made
+    /// by hand uses one, and for a point where another beam still ends.
+    DeleteBeams {
+        /// The frame.
+        frame: FrameId,
+        /// The beams.
+        beams: Vec<BeamId>,
+        /// The points.
+        points: Vec<BeamPointId>,
+    },
+    /// Replaces the CAD file of a frame by a changed one (see `crate::beams` for what is
+    /// kept; `crate::beams::plan` lists what changes beforehand).
+    ReplaceFrameFile {
+        /// The frame.
+        frame: FrameId,
+        /// The new file, with the points and beams of its lines.
+        file: crate::beams::NewFrameFile,
+    },
+    /// Sets the frames that a 3D study analyses, beside its parts.
+    SetStudyFrames {
+        /// The study.
+        study: StudyId,
+        /// The frames.
+        frames: Vec<FrameId>,
+    },
+    /// Gives one frame of a study its own material, or (`None`) the study's again, as
+    /// `SetPartMaterial` does for a part.
+    SetFrameMaterial {
+        /// The study.
+        study: StudyId,
+        /// The frame.
+        frame: FrameId,
+        /// Its material.
+        material: Option<MaterialId>,
+    },
+    /// Adds a cross-section for beams.
+    AddCrossSection {
+        /// Name.
+        name: String,
+        /// Its kind and sizes.
+        shape: crate::cross_section::SectionShape,
+    },
+    /// Changes the kind or sizes of a cross-section, for every beam that has it.
+    UpdateCrossSection {
+        /// The cross-section.
+        id: CrossSectionId,
+        /// Its kind and sizes now.
+        shape: crate::cross_section::SectionShape,
     },
     /// Adds a fine model to a 3D study with one part and no connectors (see
     /// [`crate::fine_model`]). The study's own results stay up to date.
@@ -726,6 +878,37 @@ pub enum Command {
 }
 
 impl Command {
+    /// The CAD file that the command brings into the project.
+    pub fn cad_file(&self) -> Option<&StepFile> {
+        match self {
+            Self::AddPart { step, .. }
+            | Self::ReplacePartGeometry { step, .. }
+            | Self::AddBodies { step, .. }
+            | Self::ReplaceBodies { step, .. }
+            | Self::AddSurfacePart { step, .. } => Some(step),
+            Self::AddFrame {
+                source: Some(source),
+                ..
+            } => Some(&source.step),
+            Self::ReplaceFrameFile { file, .. } => Some(&file.step),
+            _ => None,
+        }
+    }
+
+    /// Why a command read from JSON cannot be applied: it brings in a CAD file, and the
+    /// contents of a file are never in the JSON, so the project could not be saved
+    /// afterwards. `None` when it can. Every front end that reads commands from JSON asks
+    /// this.
+    pub fn refused_from_json(&self) -> Option<String> {
+        self.cad_file().map(|step| {
+            format!(
+                "This command brings in the CAD file '{}', and the contents of a file cannot be \
+                 given as JSON. Import the file itself instead.",
+                step.file_name
+            )
+        })
+    }
+
     /// The change of the splits this command makes, if it is a split command.
     pub(crate) fn split_change(&self) -> Option<crate::split::Change<'_>> {
         use crate::split::Change;
@@ -887,6 +1070,47 @@ impl Command {
             Self::AddConnector { name, kind, .. } => format!("Add {} '{name}'", kind.noun()),
             Self::UpdateJoint { id, .. } => format!("Change {}", l(id.0)),
             Self::UpdateConnector { id, .. } => format!("Change {}", l(id.0)),
+            Self::AddSurfacePart { name, .. } => format!("Add part '{name}'"),
+            Self::SetPartShell { part, .. } => format!("Set the shell of {}", l(part.0)),
+            Self::SetPartSolid { part } => format!("Calculate {} as a solid", l(part.0)),
+            Self::AddFrame { name, .. } => format!("Add frame '{name}'"),
+            Self::AddBeams {
+                frame,
+                points,
+                beams,
+            } => format!(
+                "Add {} to {}",
+                beams_and_points(beams.len(), points.len()),
+                l(frame.0)
+            ),
+            Self::MoveBeamPoints { frame, points } => format!(
+                "Move {} of {}",
+                beams_and_points(0, points.len()),
+                l(frame.0)
+            ),
+            Self::UpdateBeams { frame, beams } => format!(
+                "Change {} of {}",
+                beams_and_points(beams.len(), 0),
+                l(frame.0)
+            ),
+            Self::DeleteBeams {
+                frame,
+                beams,
+                points,
+            } => format!(
+                "Delete {} of {}",
+                beams_and_points(beams.len(), points.len()),
+                l(frame.0)
+            ),
+            Self::ReplaceFrameFile { frame, .. } => {
+                format!("Replace the CAD file of {}", l(frame.0))
+            }
+            Self::SetStudyFrames { study, .. } => format!("Change the frames of {}", l(study.0)),
+            Self::SetFrameMaterial { frame, .. } => {
+                format!("Change the material of {}", l(frame.0))
+            }
+            Self::AddCrossSection { name, .. } => format!("Add cross-section '{name}'"),
+            Self::UpdateCrossSection { id, .. } => format!("Change {}", l(id.0)),
             Self::AddFineModel { name, .. } if name.trim().is_empty() => {
                 "Add fine model".to_string()
             }
@@ -894,6 +1118,19 @@ impl Command {
             Self::UpdateFineModel { id, .. } => format!("Change {}", l(id.0)),
             Self::SetReportSettings { .. } => "Change the report settings".to_string(),
         }
+    }
+}
+
+/// "1 beam and 2 points"; a kind without any is left out unless both are.
+fn beams_and_points(beams: usize, points: usize) -> String {
+    let count = |n: usize, one: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {one}s"),
+    };
+    match (beams, points) {
+        (b, 0) => count(b, "beam"),
+        (0, p) => count(p, "point"),
+        (b, p) => format!("{} and {}", count(b, "beam"), count(p, "point")),
     }
 }
 
@@ -920,6 +1157,8 @@ enum Kind {
     SplitPoint,
     Joint,
     Connector,
+    Frame,
+    CrossSection,
     FineModel,
 }
 
@@ -944,6 +1183,8 @@ impl Kind {
             Self::SplitPoint => "split point",
             Self::Joint => "joint",
             Self::Connector => "connector",
+            Self::Frame => "frame",
+            Self::CrossSection => "cross-section",
             Self::FineModel => "fine model",
         }
     }
@@ -969,6 +1210,8 @@ fn find_object(p: &Project, id: u64) -> Option<(Kind, String)> {
     find!(studies, Kind::Study);
     find!(coordinate_systems, Kind::CoordinateSystem);
     find!(design_studies, Kind::DesignStudy);
+    find!(frames, Kind::Frame);
+    find!(cross_sections, Kind::CrossSection);
     for c in &p.fixture_cells {
         if let Some(f) = c.fixtures.iter().find(|f| f.id.0 == id) {
             return Some((Kind::Fixture, f.name.clone()));
@@ -1020,13 +1263,15 @@ fn study_mut(p: &mut Project, id: StudyId) -> Result<&mut Study, CommandError> {
 // ---------------------------------------------------------------------------------
 // Which studies are affected by a change.
 
-fn studies_with(p: &Project, f: impl Fn(&Study) -> bool) -> Vec<StudyId> {
+pub(crate) fn studies_with(p: &Project, f: impl Fn(&Study) -> bool) -> Vec<StudyId> {
     p.studies.iter().filter(|s| f(s)).map(|s| s.id).collect()
 }
 
-/// Whether a material cell uses a material, for the whole study or for one part.
+/// Whether a material cell uses a material, for the whole study or for one part or frame.
 fn cell_has_material(c: &crate::model::MaterialCell, id: MaterialId) -> bool {
-    c.material == Some(id) || c.own.iter().any(|o| o.material == id)
+    c.material == Some(id)
+        || c.own.iter().any(|o| o.material == id)
+        || c.own_frames.iter().any(|o| o.material == id)
 }
 
 /// Every target used by the study's fixtures, loads and mesh controls.
@@ -1055,7 +1300,7 @@ fn studies_using_target(p: &Project, pred: impl Fn(&Target) -> bool) -> Vec<Stud
 }
 
 /// Every target in the project with a description of who owns it.
-fn all_targets(p: &Project) -> Vec<(String, &Target)> {
+pub(crate) fn all_targets(p: &Project) -> Vec<(String, &Target)> {
     let mut out = Vec::new();
     for c in &p.fixture_cells {
         for f in &c.fixtures {
@@ -1117,6 +1362,8 @@ fn study_cell(s: &Study, kind: CellKind) -> Option<u64> {
 pub(crate) struct Effects {
     pub(crate) created: Vec<u64>,
     pub(crate) touched: Vec<StudyId>,
+    /// See [`Outcome::notes`].
+    pub(crate) notes: Vec<String>,
 }
 
 /// Applies `cmd` to `p`. On `Err` the caller discards `p` (the session works on a copy).
@@ -1144,6 +1391,7 @@ pub(crate) fn apply_command(p: &mut Project, cmd: &Command) -> Result<Outcome, C
     Ok(Outcome {
         created: fx.created,
         description: deleted.unwrap_or_else(|| cmd.describe_in(p)),
+        notes: fx.notes,
     })
 }
 
@@ -1169,6 +1417,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 body: None,
                 placement: None,
                 file_geometry: None,
+                shell: None,
             });
             fx.created.push(id.0);
         }
@@ -1299,14 +1548,17 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             material,
         } => {
             let s = study(p, *sid)?;
-            let (cell, only) = (s.material_cell, s.part.filter(|_| !s.is_assembly()));
+            let (cell, items) = (s.material_cell, s.items());
+            let only = items.first().copied().filter(|_| items.len() == 1);
             let c = p
                 .material_cell_mut(cell)
                 .ok_or_else(|| not_found("material cell", cell.0))?;
             c.material = *material;
-            // The one part of a study takes the study's material, also when it had its own
+            // The one part (or frame) of a study takes the study's material, also when it had its own
             // from an assembly.
-            c.own.retain(|o| Some(o.part) != only);
+            c.own.retain(|o| Some(StudyItem::Part(o.part)) != only);
+            c.own_frames
+                .retain(|o| Some(StudyItem::Frame(o.frame)) != only);
             fx.touched = cell_users(p, CellKind::Material, cell.0);
         }
         Command::SetSolverSettings {
@@ -1339,6 +1591,11 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
             let c = p
                 .mesh_cell_mut(cell)
                 .ok_or_else(|| not_found("mesh cell", cell.0))?;
+            if settings.adaptive.is_some() && settings.draft_shells {
+                return Err(CommandError::Rejected(
+                    crate::adaptive::NO_DRAFT_SHELLS.into(),
+                ));
+            }
             c.settings = settings.clone();
             fx.touched = cell_users(p, CellKind::Mesh, cell.0);
         }
@@ -1658,6 +1915,7 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
                 .ok_or_else(|| not_found("mesh cell", cell.0))?;
             if c.settings.adaptive.is_none() && adaptive.is_some() {
                 c.settings.element = ElementOrder::Quadratic;
+                c.settings.draft_shells = false;
             }
             c.settings.adaptive = *adaptive;
             fx.touched = cell_users(p, CellKind::Mesh, cell.0);
@@ -1792,6 +2050,96 @@ fn run(p: &mut Project, cmd: &Command, fx: &mut Effects) -> Result<(), CommandEr
         Command::UpdateConnector { id, name, kind } => {
             crate::assembly::update_connector(p, *id, name, kind, fx)?;
         }
+        Command::AddSurfacePart {
+            name,
+            step,
+            faces,
+            edges,
+            studies,
+        } => crate::shell::add_surface_part(p, name, step, (faces, edges), studies, fx)?,
+        Command::SetPartShell { part, faces, edges } => {
+            fx.notes = crate::shell::set(p, *part, faces, edges, fx)?;
+        }
+        Command::SetPartSolid { part } => crate::shell::make_solid(p, *part, fx)?,
+        Command::AddFrame {
+            name,
+            points,
+            beams,
+            source,
+            studies,
+        } => crate::beams::add(p, name, (points, beams), source.as_ref(), studies, fx)?,
+        Command::AddBeams {
+            frame,
+            points,
+            beams,
+        } => crate::beams::add_beams(p, *frame, points, beams, fx)?,
+        Command::MoveBeamPoints { frame, points } => {
+            crate::beams::move_points(p, *frame, points, fx)?;
+        }
+        Command::UpdateBeams { frame, beams } => {
+            crate::beams::update_beams(p, *frame, beams, fx)?;
+        }
+        Command::DeleteBeams {
+            frame,
+            beams,
+            points,
+        } => crate::beams::delete_beams(p, *frame, beams, points, fx)?,
+        Command::ReplaceFrameFile { frame, file } => {
+            fx.notes = crate::beams::replace_file(p, *frame, file, fx)?.lines();
+        }
+        Command::SetStudyFrames { study: sid, frames } => {
+            study_mut(p, *sid)?.assembly.frames = frames.clone();
+            fx.touched.push(*sid);
+        }
+        Command::SetFrameMaterial {
+            study: sid,
+            frame,
+            material,
+        } => {
+            let s = study(p, *sid)?;
+            let cell = s.material_cell;
+            if !s.has_frame(*frame) {
+                return Err(CommandError::Rejected(format!(
+                    "Frame '{}' is not in study '{}'.",
+                    p.frame_name(*frame),
+                    s.name
+                )));
+            }
+            let c = p
+                .material_cell_mut(cell)
+                .ok_or_else(|| not_found("material cell", cell.0))?;
+            c.own_frames.retain(|o| o.frame != *frame);
+            c.own_frames.extend(material.map(|material| FrameMaterial {
+                frame: *frame,
+                material,
+            }));
+            c.own_frames.sort_by_key(|o| o.frame);
+            fx.touched = cell_users(p, CellKind::Material, cell.0);
+        }
+        Command::AddCrossSection { name, shape } => {
+            if name.trim().is_empty() {
+                return Err(CommandError::Rejected(
+                    "Give the cross-section a name.".into(),
+                ));
+            }
+            let id = CrossSectionId(p.allocate_id());
+            p.cross_sections.push(crate::cross_section::CrossSection {
+                id,
+                name: name.trim().to_string(),
+                shape: *shape,
+            });
+            fx.created.push(id.0);
+        }
+        Command::UpdateCrossSection { id, shape } => {
+            p.cross_section_mut(*id)
+                .ok_or_else(|| not_found("cross-section", id.0))?
+                .shape = *shape;
+            let has = |f: &FrameId| {
+                p.frame(*f)
+                    .is_some_and(|f| f.beams.iter().any(|b| b.section == Some(*id)))
+            };
+            fx.touched = studies_with(p, |s| s.frames().iter().any(has));
+        }
         Command::AddFineModel {
             study: sid,
             name,
@@ -1836,6 +2184,7 @@ pub(crate) fn cell_is_orthotropic(p: &Project, cell: MaterialCellId) -> bool {
         c.material
             .iter()
             .chain(c.own.iter().map(|o| &o.material))
+            .chain(c.own_frames.iter().map(|o| &o.material))
             .filter_map(|m| p.material(*m))
             .any(|m| m.orthotropic.is_some())
     })
@@ -1861,6 +2210,7 @@ fn new_study(
         material: None,
         orientation: MaterialOrientation::default(),
         own: Vec::new(),
+        own_frames: Vec::new(),
     });
     p.mesh_cells.push(MeshCell {
         id: mesh_cell,
@@ -2127,7 +2477,9 @@ fn rename(p: &mut Project, id: u64, name: &str) -> Result<(), CommandError> {
         edge_groups,
         studies,
         coordinate_systems,
-        design_studies
+        design_studies,
+        frames,
+        cross_sections
     );
     for c in &mut p.fixture_cells {
         if let Some(f) = c.fixtures.iter_mut().find(|f| f.id.0 == id) {
@@ -2270,6 +2622,10 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                     }
                 }
             }
+            v.extend(design_users(p, |d| {
+                matches!(d.parameter, crate::design::DesignParameter::Thickness { part, .. }
+                    if part.0 == id)
+            }));
             v
         }
         Kind::FaceGroup => targets(&|t| matches!(t, Target::FaceGroup { group } if group.0 == id)),
@@ -2319,6 +2675,25 @@ fn users_of(p: &Project, kind: Kind, id: u64) -> Vec<String> {
                 if load.0 == id)
         }),
         Kind::CoordinateSystem => system_users(p, CsId(id)),
+        Kind::Frame => {
+            let mut v = studies(&|s| s.has_frame(FrameId(id)));
+            v.extend(targets(
+                &|t| matches!(t, Target::Beams { frame, .. } | Target::BeamPoints { frame, .. } if frame.0 == id),
+            ));
+            v
+        }
+        Kind::CrossSection => (p.frames.iter())
+            .filter(|f| {
+                f.beams
+                    .iter()
+                    .any(|b| b.section == Some(CrossSectionId(id)))
+            })
+            .map(|f| format!("frame '{}'", f.name))
+            .chain(design_users(p, |d| {
+                matches!(d.parameter, crate::design::DesignParameter::CrossSection { cross_section, .. }
+                    if cross_section.0 == id)
+            }))
+            .collect(),
         Kind::DesignStudy
         | Kind::SplitLine
         | Kind::SplitPoint
@@ -2456,6 +2831,13 @@ fn delete(p: &mut Project, id: u64, fx: &mut Effects) -> Result<(), CommandError
                 c.own.retain(|o| o.part.0 != id);
             }
         }
+        Kind::Frame => {
+            p.frames.retain(|o| o.id.0 != id);
+            for c in &mut p.material_cells {
+                c.own_frames.retain(|o| o.frame.0 != id);
+            }
+        }
+        Kind::CrossSection => p.cross_sections.retain(|o| o.id.0 != id),
         Kind::Joint => {
             if let Some((s, j)) = p.joint(JointId(id)) {
                 let touching = j.facts.is_some() && !j.by_hand;

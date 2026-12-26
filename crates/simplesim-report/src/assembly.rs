@@ -281,8 +281,7 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                     };
                     vec![
                         j.name.clone(),
-                        a.part(j.parts[0])
-                            .map_or_else(String::new, |p| p.name.clone()),
+                        j.names[0].clone(),
                         vector(project, Quantity::Force, j.force),
                         vector(project, Quantity::Moment, j.moment),
                         format!(

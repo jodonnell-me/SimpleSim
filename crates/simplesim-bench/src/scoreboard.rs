@@ -111,8 +111,8 @@ pub fn render_full(
                     .get_or_insert((m.component, m.reference, m.source.clone()));
                 let slot = size_index(r.size);
                 match r.element.as_str() {
-                    "Tet10" => row.tet10[slot] = m.error,
-                    "Tet4" => row.tet4[slot] = m.error,
+                    "Tet10" | "Shell6" => row.tet10[slot] = m.error,
+                    "Tet4" | "Shell3" => row.tet4[slot] = m.error,
                     "Tri6" => {
                         row.two_d = true;
                         row.tet10[slot] = m.error;

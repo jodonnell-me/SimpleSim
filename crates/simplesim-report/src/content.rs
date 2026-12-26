@@ -276,6 +276,8 @@ fn target_words(project: &Project, target: &Target) -> String {
             }),
         Target::Body => "the whole part".into(),
         Target::PartEdges { edges, .. } => count(edges.len(), "edge", "edges"),
+        Target::Beams { beams, .. } => count(beams.len(), "beam", "beams"),
+        Target::BeamPoints { points, .. } => count(points.len(), "point", "points"),
     }
 }
 
@@ -536,7 +538,9 @@ fn design_value_unit(project: &Project, p: &DesignParameter) -> (Option<Quantity
             _ => q(Quantity::Length),
         },
         DesignParameter::Material => plain(""),
-        DesignParameter::MeshSize => q(Quantity::Length),
+        DesignParameter::MeshSize
+        | DesignParameter::Thickness { .. }
+        | DesignParameter::CrossSection { .. } => q(Quantity::Length),
     }
 }
 
@@ -568,6 +572,28 @@ fn design_parameter_text(project: &Project, p: &DesignParameter) -> String {
         }
         DesignParameter::Material => "The material".into(),
         DesignParameter::MeshSize => "The element size of the mesh".into(),
+        DesignParameter::Thickness { part, faces } => {
+            let name = project.part_name(*part);
+            match faces.as_deref() {
+                None => format!("The thickness of part '{name}'"),
+                Some(list) => {
+                    let numbers: Vec<String> = list.iter().map(|f| f.0.to_string()).collect();
+                    let s = if list.len() == 1 { "" } else { "s" };
+                    format!(
+                        "The thickness of part '{name}' at face{s} {}",
+                        numbers.join(", ")
+                    )
+                }
+            }
+        }
+        DesignParameter::CrossSection {
+            cross_section,
+            size,
+        } => {
+            let name = (project.cross_section(*cross_section))
+                .map_or("of the beams".to_owned(), |s| format!("'{}'", s.name));
+            format!("The {} of cross-section {name}", size.label())
+        }
     }
 }
 
@@ -631,6 +657,10 @@ fn design_blocks(project: &Project, d: &DesignStudy) -> Vec<Block> {
                 format!("{result} (out of date)")
             } else {
                 result
+            };
+            let result = match &row.note {
+                Some(note) => format!("{result} ({note})"),
+                None => result,
             };
             vec![
                 value_text(row),

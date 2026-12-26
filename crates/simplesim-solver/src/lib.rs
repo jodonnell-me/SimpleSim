@@ -8,6 +8,9 @@
 pub mod adaptive;
 mod assembly;
 mod assembly_report;
+mod beam;
+#[cfg(test)]
+mod beam_section_tests;
 mod bearing;
 mod checks;
 mod connectors;
@@ -35,6 +38,15 @@ mod orthotropic;
 mod patches;
 mod reactions;
 mod rigid;
+mod section_solution;
+#[cfg(test)]
+mod section_tests;
+mod section_values;
+mod shell;
+#[cfg(test)]
+mod shell_reference;
+#[cfg(test)]
+mod shell_tests;
 mod solve;
 mod solve2d;
 mod springs;
@@ -43,6 +55,7 @@ mod submodel;
 mod surface;
 #[cfg(test)]
 mod tests2d;
+mod thin;
 mod ties;
 
 pub use cut_check::{COVERED_AREA, FullRun, area_numbers, cut_check};
@@ -61,6 +74,7 @@ pub use submodel::{
     CoarseRun, CutDisplacements, FixtureDifference, SubmodelFields, cut_displacements,
     cut_face_nodes, solve_submodel, solve_with_cut_displacements,
 };
+pub use thin::estimate::shell_error_against;
 
 /// Crate version, from Cargo.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

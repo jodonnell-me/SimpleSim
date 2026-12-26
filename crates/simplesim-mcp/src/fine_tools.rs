@@ -125,7 +125,7 @@ pub fn area_from(
     let s = project
         .study(study)
         .ok_or_else(|| format!("There is no study with id {}.", study.0))?;
-    if let Some(why) = fine_model::refusal(s) {
+    if let Some(why) = fine_model::refusal(project, s) {
         return Err(why);
     }
     if let Some((a, b)) = spec.corners {
@@ -417,7 +417,7 @@ pub(crate) fn command(
         "add_fine_model" => {
             let study = study_id(project, args)?;
             let s = project.study(study).ok_or("There is no such study.")?;
-            if let Some(why) = fine_model::refusal(s) {
+            if let Some(why) = fine_model::refusal(project, s) {
                 return Err(why);
             }
             let results = current(state, study);
@@ -597,7 +597,7 @@ const ABOUT: &str = "A fine model is a small box of a part with its own, much fi
     the stress at a detail (a fillet, a hole, a corner) that the full study mesh is too coarse \
     for, without refining the whole part. The cut faces of the box move as the full study moved \
     them. Loads and fixtures in the box apply automatically and are locked to the full study. \
-    Only 3D studies with one part and no connectors; several fine models per study.";
+    Only 3D studies with one solid part and no connectors; several fine models per study.";
 
 pub(crate) fn definitions() -> Vec<Value> {
     let mut update = properties();

@@ -269,7 +269,7 @@ fn locate(nn: usize, x: &[Point; MAX_NN], at: Point) -> Option<[f64; 4]> {
 
 /// The part of the reference triangle (s, t ≥ 0, s + t ≤ 1) inside the triangle `with`
 /// (Sutherland–Hodgman).
-fn clip(with: [[f64; 2]; 3]) -> Vec<[f64; 2]> {
+pub(crate) fn clip(with: [[f64; 2]; 3]) -> Vec<[f64; 2]> {
     let mut poly = with.to_vec();
     let inside: [fn([f64; 2]) -> f64; 3] = [|p| p[0], |p| p[1], |p| 1.0 - p[0] - p[1]];
     for f in inside {
@@ -294,7 +294,7 @@ fn clip(with: [[f64; 2]; 3]) -> Vec<[f64; 2]> {
 }
 
 /// Finds the triangles near a box quickly.
-struct Grid {
+pub(crate) struct Grid {
     cell: f64,
     cells: HashMap<[i64; 3], Vec<usize>>,
 }
@@ -304,7 +304,7 @@ impl Grid {
         p.map(|v| (v / self.cell).floor() as i64)
     }
 
-    fn new(boxes: &[(Point, Point)], reach: f64) -> Self {
+    pub fn new(boxes: &[(Point, Point)], reach: f64) -> Self {
         let mean = boxes.iter().map(|(a, b)| norm(sub(*b, *a))).sum::<f64>();
         let mut out = Self {
             cell: (mean / boxes.len().max(1) as f64).max(reach).max(1e-9),
@@ -326,7 +326,8 @@ impl Grid {
         })
     }
 
-    fn near(&self, b: (Point, Point)) -> Vec<usize> {
+    /// The boxes that may touch `b`, in order.
+    pub fn near(&self, b: (Point, Point)) -> Vec<usize> {
         let mut out: Vec<usize> = self
             .over(b)
             .filter_map(|k| self.cells.get(&k))

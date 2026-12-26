@@ -10,10 +10,10 @@ use simplesim_core::run::{FeMesh, TET_EDGES};
 
 /// Where a point sits in the mesh: an element and its volume (barycentric) coordinates
 /// `L0..L3` (they add up to 1; a negative value means the point is slightly outside). In
-/// a 2D mesh the element is a triangle, only `L0..L2` are used and `L3` is 0.
+/// a 2D mesh and on a shell the element is a triangle, only `L0..L2` are used and `L3` is 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Found {
-    /// Index into `mesh.tets` (`mesh.tris` for a 2D mesh).
+    /// Index into `mesh.tets` (`mesh.tris` for a 2D mesh, `mesh.shells.tris` for a shell).
     pub element: usize,
     /// Volume coordinates of the point in that element.
     pub bary: [f64; 4],
@@ -62,6 +62,9 @@ fn linear_bary(corners: [[f64; 3]; 4], p: [f64; 3]) -> Option<[f64; 4]> {
 pub fn locate(mesh: &FeMesh, p: [f64; 3], tol: f64) -> Option<Found> {
     if mesh.is_2d() {
         return locate_2d(mesh, p, tol);
+    }
+    if mesh.tets.is_empty() {
+        return locate_on_shell(mesh, p, tol);
     }
     let mut best: Option<(usize, [f64; 4], f64)> = None;
     for (e, t) in mesh.tets.iter().enumerate() {
@@ -203,6 +206,73 @@ fn refine_quadratic_2d(mesh: &FeMesh, e: usize, q: [f64; 2], start: [f64; 3]) ->
     None
 }
 
+/// The place on a shell nearest to `p`, if it is within `tol` element sizes of it. By the
+/// Gauss-Newton method on the curved element: the smallest |x(L) − p|², with x'(L) for the slope.
+fn locate_on_shell(mesh: &FeMesh, p: [f64; 3], tol: f64) -> Option<Found> {
+    let shells = &mesh.shells;
+    let mut best: Option<(f64, f64, Found)> = None;
+    for (element, t) in shells.tris.iter().enumerate() {
+        let corners = t.map(|n| mesh.nodes[n]);
+        let size = (0..3)
+            .map(|k| sub(corners[(k + 1) % 3], corners[k]))
+            .map(|d| dot(d, d).sqrt())
+            .fold(0.0, f64::max);
+        let far = sub(p, corners[0]);
+        if dot(far, far).sqrt() > 2.0 * size {
+            continue;
+        }
+        let nodes: Vec<[f64; 3]> = (shells.nodes_of(element).iter())
+            .map(|n| mesh.nodes[*n])
+            .collect();
+        let mut l = [1.0 / 3.0; 3];
+        let mut off = [0.0; 3];
+        for _ in 0..30 {
+            let (n, dn) = if nodes.len() == 6 {
+                (shape6(l).to_vec(), dshape6(l).to_vec())
+            } else {
+                let one = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+                (l.to_vec(), one.to_vec())
+            };
+            // Along L1 and L2, with L0 = 1 - L1 - L2.
+            let mut slope = [[0.0; 3]; 2];
+            off = p;
+            for ((x, n), dn) in nodes.iter().zip(n).zip(dn) {
+                for c in 0..3 {
+                    off[c] -= n * x[c];
+                    (0..2).for_each(|k| slope[k][c] += (dn[k + 1] - dn[0]) * x[c]);
+                }
+            }
+            let [a, b, c] = [
+                dot(slope[0], slope[0]),
+                dot(slope[0], slope[1]),
+                dot(slope[1], slope[1]),
+            ];
+            let (r, s) = (dot(slope[0], off), dot(slope[1], off));
+            let det = a * c - b * b;
+            if det <= 0.0 || !det.is_finite() {
+                break;
+            }
+            let step = [(c * r - b * s) / det, (a * s - b * r) / det];
+            l = [l[0] - step[0] - step[1], l[1] + step[0], l[2] + step[1]];
+            if step[0].abs() + step[1].abs() < 1e-13 {
+                break;
+            }
+        }
+        let inside = l.iter().copied().fold(f64::INFINITY, f64::min);
+        let off = dot(off, off).sqrt() / size;
+        if !(inside >= -tol && off <= tol) {
+            continue;
+        }
+        // The nearest one, and of those that share the point the one it is deepest inside.
+        let better = best.is_none_or(|(o, i, _)| off < o - 1e-9 || (off <= o + 1e-9 && inside > i));
+        if better {
+            let bary = [l[0], l[1], l[2], 0.0];
+            best = Some((off, inside, Found { element, bary }));
+        }
+    }
+    best.map(|b| b.2)
+}
+
 /// Tet10 shape functions at volume coordinates `l`, ordered like the element nodes:
 /// 4 corners, then the mid-edge nodes in [`TET_EDGES`] order.
 fn shape10(l: [f64; 4]) -> [f64; 10] {
@@ -309,6 +379,14 @@ pub fn weights(mesh: &FeMesh, loc: Found) -> Vec<(usize, f64)> {
                 .collect();
         }
         return t.into_iter().zip(l).collect();
+    }
+    if mesh.tets.is_empty() {
+        let l = [loc.bary[0], loc.bary[1], loc.bary[2]];
+        let nodes = mesh.shells.nodes_of(loc.element);
+        return match nodes.len() {
+            6 => nodes.into_iter().zip(shape6(l)).collect(),
+            _ => nodes.into_iter().zip(l).collect(),
+        };
     }
     if mesh.is_quadratic() {
         let nodes = element_nodes10(mesh, loc.element);

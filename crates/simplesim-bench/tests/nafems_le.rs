@@ -133,6 +133,7 @@ fn le10_mesh(
         body: None,
         placement: None,
         file_geometry: None,
+        shell: None,
         id: simplesim_core::PartId(1),
         name: "le10".into(),
         step: simplesim_core::StepFile::new("nafems_le10_split.step", step.to_vec()),
@@ -148,6 +149,7 @@ fn le10_mesh(
         curvature: None,
         controls: Vec::new(),
         adaptive: None,
+        draft_shells: false,
     };
     simplesim_mesh::mesh_part(&part, &settings, &simplesim_core::run::RunControl::new()).unwrap()
 }

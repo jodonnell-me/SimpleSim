@@ -111,6 +111,7 @@ pub fn thinnest_wall(file_name: &str, bytes: &[u8]) -> Result<Option<f64>, MeshE
         let [(_, volume)] = volumes.as_slice() else {
             return Err(MeshError::Input("Expected exactly one solid body.".into()));
         };
+        crate::loose::without_lines(&mut s)?;
         let (lo, hi) = s.bounding_box(-1, -1)?;
         thickness::min_wall_thickness(&mut s, *volume, norm(sub(hi, lo)))
     })();
@@ -192,6 +193,10 @@ pub fn mesh_part_sized(
     sizes: Option<&SizeField>,
     control: &RunControl,
 ) -> Result<FeMesh, MeshError> {
+    // Never the solid of a part that is to be calculated as a shell.
+    if part.shell.is_some() {
+        return crate::mesh_shell(part, settings, sizes, control);
+    }
     check_cancel(control)?;
     set_progress(control, 0.0);
     let ext = cad_extension(&part.step.file_name, &part.step.bytes)?;
@@ -311,7 +316,7 @@ fn mesh_in_session(
 
     set_options(s, size, min_size, curvature, quadratic)?;
     check_cancel(control)?;
-    timing::time("mesh: Gmsh generate", || s.generate(3))?;
+    timing::time("mesh: Gmsh generate", || s.generate(3, &mut notes))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 

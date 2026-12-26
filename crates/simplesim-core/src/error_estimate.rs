@@ -48,7 +48,7 @@
 //! (it has the element shape functions); this module holds the results and everything
 //! built from them. Units: N·mm for energies, mm for sizes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{EdgeId, FaceId, PartId};
 use crate::run::{FeMesh, Point};
@@ -58,8 +58,12 @@ use crate::run::{FeMesh, Point};
 /// from the paper).
 pub const DEFAULT_TARGET_PERCENT: f64 = 5.0;
 
-/// The error estimate of one run, element by element (in `FeMesh` element order:
-/// `tets` for 3D, `tris` for 2D).
+/// The error estimate of one run, element by element: for 2D in the order of `FeMesh::tris`; for
+/// 3D first `FeMesh::tets`, then the shell elements, `ShellMesh::tris`
+/// ([`FeMesh::shell_number`]). Beam elements have none: [`ErrorEstimate::beams_left_out`].
+///
+/// Solids and shells in one study have one overall error: both are energies of the same model, so
+/// they add up.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ErrorEstimate {
     /// ‖e‖²_K of each element (N·mm): the squared energy-norm distance between the
@@ -75,6 +79,15 @@ pub struct ErrorEstimate {
     pub element_percent: Vec<f64>,
     /// The overall estimated error η as a percentage.
     pub overall_percent: f64,
+    /// How many beam elements the study has. **Their error is not known and not in here**, neither
+    /// as an error nor as energy, so every percentage is that of the solids and shells alone.
+    pub beams_left_out: usize,
+    /// The study has draft elements (three nodes) on shells: see [`DRAFT_SHELLS`].
+    pub draft_shells: bool,
+    /// The elements of shells whose error lies mostly in the thin layer at an edge of the sheet, with
+    /// their size there against the length over which the layer falls (about a third of the thickness).
+    /// It only becomes smaller once the elements are about as small as the sheet is thick.
+    pub in_edge_layer: BTreeMap<usize, f64>,
 }
 
 /// One element with a large error, for the "refine here" hint.
@@ -102,6 +115,10 @@ pub struct WorstElement {
 pub struct RefineHint {
     /// The overall estimated error (%).
     pub overall_percent: f64,
+    /// How many elements of beams are not in it ([`ErrorEstimate::beams_left_out`]).
+    pub beams_left_out: usize,
+    /// The study has draft elements on shells ([`ErrorEstimate::draft_shells`]).
+    pub draft_shells: bool,
     /// The error asked for (%).
     pub target_percent: f64,
     /// How many elements have a plotted error above `target_percent`.
@@ -151,7 +168,10 @@ impl ErrorEstimate {
             element_energy,
             element_volume,
             element_percent,
+            in_edge_layer: BTreeMap::new(),
             overall_percent,
+            beams_left_out: 0,
+            draft_shells: false,
         }
     }
 
@@ -167,13 +187,35 @@ impl ErrorEstimate {
         }
     }
 
+    /// Makes every error larger by the same: `by` times as an energy.
+    pub fn raise(&mut self, by: f64) {
+        let energies = std::mem::take(&mut self.element_error_energy);
+        let raised = Self::from_energies(
+            energies.into_iter().map(|e| by * e).collect(),
+            std::mem::take(&mut self.element_energy),
+            std::mem::take(&mut self.element_volume),
+        );
+        *self = Self {
+            beams_left_out: self.beams_left_out,
+            draft_shells: self.draft_shells,
+            in_edge_layer: std::mem::take(&mut self.in_edge_layer),
+            ..raised
+        };
+    }
+
     /// The one-line summary, e.g. "Estimated overall error: 4 %" (below 1 %, one decimal:
-    /// "Estimated overall error: 0.4 %").
+    /// "Estimated overall error: 0.4 %"). With beams in the study it says that they are not in it,
+    /// and with draft shells how large the real error can be.
     pub fn overall_line(&self) -> String {
-        format!(
+        let line = format!(
             "Estimated overall error: {} %",
             percent_text(self.overall_percent)
-        )
+        );
+        let remarks = remarks(self.beams_left_out, self.draft_shells);
+        if remarks.is_empty() {
+            return line;
+        }
+        format!("{line} ({})", remarks.join("; "))
     }
 
     /// The error at every node (%), for a smooth plot and for reading at points: the
@@ -209,7 +251,16 @@ impl ErrorEstimate {
                 .total_cmp(&self.element_percent[a])
                 .then(a.cmp(&b))
         });
-        let p = if mesh.is_quadratic() { 2.0 } else { 1.0 };
+        // Beside draft solids there can be shells of high quality.
+        let power = |e: usize| {
+            let shell = !mesh.is_2d() && e >= mesh.tets.len();
+            let quadratic = if shell {
+                !mesh.shells.tri_mid.is_empty()
+            } else {
+                mesh.is_quadratic()
+            };
+            if quadratic { 2.0 } else { 1.0 }
+        };
         let worst: Vec<WorstElement> = order
             .iter()
             .take(count)
@@ -220,7 +271,7 @@ impl ErrorEstimate {
                 let percent = self.element_percent[e];
                 let share_percent = self.share_percent(e);
                 let suggested_size = if target_percent > 0.0 && share_percent > target_percent {
-                    size / (share_percent / target_percent).powf(1.0 / p)
+                    size / (share_percent / target_percent).powf(1.0 / power(e))
                 } else {
                     size
                 };
@@ -257,6 +308,8 @@ impl ErrorEstimate {
             )
         };
         RefineHint {
+            beams_left_out: self.beams_left_out,
+            draft_shells: self.draft_shells,
             overall_percent: self.overall_percent,
             target_percent,
             elements_above_target,
@@ -265,6 +318,33 @@ impl ErrorEstimate {
             edges,
         }
     }
+}
+
+/// A percentage of the kind of [`ErrorEstimate::overall_percent`] once the error is `by` times as large as an
+/// energy.
+pub fn raised_percent(percent: f64, by: f64) -> f64 {
+    let share = (percent / 100.0).powi(2);
+    100.0 * (by * share / (1.0 - share + by * share)).sqrt()
+}
+
+/// What is said with an overall error that beams are not in.
+pub const WITHOUT_BEAMS: &str = "without the beams";
+
+/// What is said with the estimate of draft shell elements. Against the true error it is 0.55 to 1.0 on plates
+/// and as low as 0.32 on round ones and very thin tubes (docs/BENCHMARKS.md, section 18). Nothing is added to the number: how
+/// much is missing depends on the shape of the mesh and not on something that the results show.
+pub const DRAFT_SHELLS: &str =
+    "with draft shell elements the real error can be 2 times as large or more";
+
+/// What has to be said with an overall error, for a list in brackets.
+pub fn remarks(beams_left_out: usize, draft_shells: bool) -> Vec<&'static str> {
+    let both = [
+        (beams_left_out > 0, WITHOUT_BEAMS),
+        (draft_shells, DRAFT_SHELLS),
+    ];
+    (both.into_iter())
+        .filter_map(|(is, text)| is.then_some(text))
+        .collect()
 }
 
 /// A percentage as text: whole numbers from 1 % up, one decimal below.
@@ -296,6 +376,9 @@ fn element_nodes(mesh: &FeMesh, e: usize) -> Vec<usize> {
         if let Some(m) = mesh.mid.get(e) {
             v.extend_from_slice(m);
         }
+        if let Some(shell) = e.checked_sub(mesh.tets.len()) {
+            v = mesh.shells.nodes_of(shell);
+        }
     }
     v
 }
@@ -305,7 +388,10 @@ fn element_corners(mesh: &FeMesh, e: usize) -> Vec<Point> {
     let ids: Vec<usize> = if mesh.is_2d() {
         mesh.tris.get(e).map(|t| t.to_vec()).unwrap_or_default()
     } else {
-        mesh.tets.get(e).map(|t| t.to_vec()).unwrap_or_default()
+        let shell = || mesh.shells.tris.get(e.checked_sub(mesh.tets.len())?);
+        (mesh.tets.get(e).map(|t| t.to_vec()))
+            .or_else(|| shell().map(|t| t.to_vec()))
+            .unwrap_or_default()
     };
     ids.iter()
         .filter_map(|&n| mesh.nodes.get(n).copied())
@@ -448,6 +534,24 @@ mod tests {
             / v)
             .sqrt();
         assert!((rms - graded.overall_percent).abs() < 1e-12 * graded.overall_percent);
+    }
+
+    #[test]
+    fn the_line_says_what_is_not_in_it() {
+        let mut est = ErrorEstimate::from_energies(vec![4.0], vec![96.0], vec![1.0]);
+        assert_eq!(est.overall_line(), "Estimated overall error: 20 %");
+        est.draft_shells = true;
+        // Also when the estimate is raised.
+        est.raise(1.0);
+        assert_eq!(
+            est.overall_line(),
+            "Estimated overall error: 20 % (with draft shell elements the real error can be 2 times as large or more)"
+        );
+        est.beams_left_out = 3;
+        assert!(
+            est.overall_line()
+                .contains("(without the beams; with draft shell")
+        );
     }
 
     #[test]

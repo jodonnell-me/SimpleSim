@@ -3,7 +3,9 @@
 //! Nothing here is saved in `project.json`: a run lives in memory (see
 //! `docs/DATA_MODEL.md`, "Runs"). Units: mm, N, MPa; Z is up.
 
-use crate::ids::{EdgeId, FaceId, FixtureId, PartEdgeId, PartId, StudyId};
+use crate::ids::{
+    BeamId, BeamPointId, EdgeId, FaceId, FixtureId, FrameId, PartEdgeId, PartId, StudyId,
+};
 use crate::model::{Dimension, Fixture, FixtureKind, Load, LoadKind, Project, Section, Target};
 use crate::stress::{FosCriterion, MissingStrength, Strengths, principal_stresses};
 use serde::Serialize;
@@ -237,6 +239,203 @@ pub struct FeMesh {
     /// Studies with several parts: the triangles of joined faces that have the same nodes
     /// on both sides. Every part has nodes of its own, also there.
     pub matched: Vec<MatchedFaces>,
+    /// The shell elements of parts calculated as shells. Their nodes are in `nodes`, and
+    /// `face_tris` and `edge_lines` have their faces and edges too.
+    pub shells: ShellMesh,
+    /// The beam elements of frames. Their nodes are in `nodes`.
+    pub beams: BeamMesh,
+}
+
+/// Shell elements: triangles with 3 or 6 nodes on the CAD faces.
+///
+/// The nodes lie on the CAD face itself, which is the middle, the top or the bottom of the
+/// sheet ([`ShellFaceMesh::position`]). The **top** of a sheet is the side its normals point
+/// to, and the side from which the corners of every triangle run anticlockwise. All faces of
+/// one connected sheet have the same side as their top. For picked faces of a solid the top is
+/// the outside of the solid.
+///
+/// The normals are those of the CAD face, per element and node, so the faces on both sides of
+/// a fold keep their own. Every node between two corners lies halfway along the arc between
+/// them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShellMesh {
+    /// Corner nodes of each triangle.
+    pub tris: Vec<[usize; 3]>,
+    /// Nodes on the edges (0,1), (1,2), (2,0) of each triangle. Empty for elements with 3
+    /// nodes; otherwise one entry per triangle.
+    pub tri_mid: Vec<[usize; 3]>,
+    /// Unit normal at each corner of each triangle.
+    pub normals: Vec<[Point; 3]>,
+    /// Unit normal at each node on an edge; empty like `tri_mid`.
+    pub mid_normals: Vec<[Point; 3]>,
+    /// The elements of each CAD face, with its thickness, in order of the elements.
+    pub faces: Vec<ShellFaceMesh>,
+    /// The nodes and elements of each part, in order of the elements.
+    pub parts: Vec<ShellPartMesh>,
+}
+
+/// The elements of one CAD face of a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellFaceMesh {
+    /// The face: its key, as in [`FeMesh::face_tris`].
+    pub face: FaceId,
+    /// Its elements in [`ShellMesh::tris`].
+    pub elements: std::ops::Range<usize>,
+    /// Thickness of the sheet (mm).
+    pub thickness: f64,
+    /// Where the nodes are in the sheet.
+    pub position: crate::shell::SurfacePosition,
+}
+
+/// One part calculated as a shell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellPartMesh {
+    /// The part.
+    pub part: PartId,
+    /// Its nodes.
+    pub nodes: std::ops::Range<usize>,
+    /// Its elements in [`ShellMesh::tris`].
+    pub elements: std::ops::Range<usize>,
+}
+
+impl ShellMesh {
+    /// The nodes of an element: 3 corners, then the nodes on its edges if it has them.
+    pub fn nodes_of(&self, element: usize) -> Vec<usize> {
+        let mids = self.tri_mid.get(element);
+        let corners = self.tris.get(element).into_iter().flatten();
+        corners.chain(mids.into_iter().flatten()).copied().collect()
+    }
+
+    /// The normals at [`ShellMesh::nodes_of`].
+    pub fn normals_of(&self, element: usize) -> Vec<Point> {
+        let mids = self.mid_normals.get(element);
+        let corners = self.normals.get(element).into_iter().flatten();
+        corners.chain(mids.into_iter().flatten()).copied().collect()
+    }
+
+    /// The CAD face of an element.
+    pub fn face_of(&self, element: usize) -> Option<&ShellFaceMesh> {
+        let i = self.faces.partition_point(|f| f.elements.end <= element);
+        self.faces.get(i).filter(|f| f.elements.contains(&element))
+    }
+
+    /// Where the middle of the sheet is at [`ShellMesh::nodes_of`] (mm).
+    pub fn middle_of(&self, element: usize, nodes: &[Point]) -> Option<Vec<Point>> {
+        let face = self.face_of(element)?;
+        let by = face.position.middle_offset(face.thickness);
+        (self.nodes_of(element).into_iter())
+            .zip(self.normals_of(element))
+            .map(|(n, v)| {
+                let p = nodes.get(n)?;
+                Some(std::array::from_fn(|k| p[k] + by * v[k]))
+            })
+            .collect()
+    }
+
+    fn check(&self, nodes: &[Point]) -> Result<(), String> {
+        let n = self.tris.len();
+        let mids = self.tri_mid.len();
+        if self.normals.len() != n || self.mid_normals.len() != mids || !(mids == 0 || mids == n) {
+            return Err("The shell mesh is inconsistent: nodes or normals are missing.".into());
+        }
+        let mut next = 0;
+        for f in &self.faces {
+            if f.elements.start != next || f.elements.end < next {
+                return Err("The shell mesh is inconsistent: its faces are not in order.".into());
+            }
+            next = f.elements.end;
+            if !(f.thickness > 0.0 && f.thickness.is_finite()) {
+                return Err("A face of a shell has no thickness.".into());
+            }
+        }
+        if next != n {
+            return Err("The shell mesh has elements that are on no face.".into());
+        }
+        let mut turned = 0;
+        for (t, normals) in self.tris.iter().zip(&self.normals) {
+            let [Some(a), Some(b), Some(c)] = t.map(|i| nodes.get(i)) else {
+                return Err("The mesh refers to a node that does not exist.".into());
+            };
+            let (u, v): (Point, Point) = (
+                std::array::from_fn(|k| b[k] - a[k]),
+                std::array::from_fn(|k| c[k] - a[k]),
+            );
+            let facet = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let on_top = |n: &Point| (0..3).map(|k| n[k] * facet[k]).sum::<f64>() > 0.0;
+            turned += usize::from(!normals.iter().all(on_top));
+        }
+        if turned > 0 {
+            return Err(format!(
+                "The mesh has {turned} shell element(s) without area or turned over."
+            ));
+        }
+        let mut all = (self.normals.iter().flatten()).chain(self.mid_normals.iter().flatten());
+        let unit = |v: &Point| (v.iter().map(|x| x * x).sum::<f64>() - 1.0).abs() < 1e-9;
+        if !all.all(unit) || self.tri_mid.iter().flatten().any(|i| *i >= nodes.len()) {
+            return Err("The shell mesh has a wrong normal or node.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Beam elements: straight pieces between two nodes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BeamMesh {
+    /// The two nodes of each element, in the direction of its beam (from point `a` to `b`).
+    pub elements: Vec<[usize; 2]>,
+    /// The elements of each beam, in order along it. One element is exact for a beam with
+    /// loads at its ends or spread evenly along it.
+    pub beams: Vec<MeshBeam>,
+    /// The nodes and elements of each frame.
+    pub frames: Vec<MeshFrame>,
+}
+
+/// One beam of a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshBeam {
+    /// The frame.
+    pub frame: FrameId,
+    /// The beam.
+    pub beam: BeamId,
+    /// Its elements in [`BeamMesh::elements`].
+    pub elements: std::ops::Range<usize>,
+}
+
+/// One frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshFrame {
+    /// The frame.
+    pub frame: FrameId,
+    /// Its nodes: first those at its points, then those inside its beams.
+    pub nodes: std::ops::Range<usize>,
+    /// The node at each point where a beam ends.
+    pub points: BTreeMap<BeamPointId, usize>,
+    /// Its elements in [`BeamMesh::elements`].
+    pub elements: std::ops::Range<usize>,
+}
+
+impl BeamMesh {
+    /// The elements of a beam.
+    pub fn elements_of(&self, frame: FrameId, beam: BeamId) -> Option<std::ops::Range<usize>> {
+        let b = (self.beams.iter()).find(|b| b.frame == frame && b.beam == beam)?;
+        Some(b.elements.clone())
+    }
+
+    fn check(&self, nodes: &[Point]) -> Result<(), String> {
+        for [a, b] in &self.elements {
+            let (Some(a), Some(b)) = (nodes.get(*a), nodes.get(*b)) else {
+                return Err("The mesh refers to a node that does not exist.".into());
+            };
+            if a == b {
+                return Err("The mesh has a beam element without length.".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One part of a mesh of several parts.
@@ -246,7 +445,8 @@ pub struct MeshPart {
     pub keys: PartKeys,
     /// Its nodes.
     pub nodes: std::ops::Range<usize>,
-    /// Its elements.
+    /// Its elements in [`FeMesh::tets`]; none for a part calculated as a shell
+    /// ([`ShellMesh::parts`] has those).
     pub elements: std::ops::Range<usize>,
 }
 
@@ -312,8 +512,11 @@ pub struct CadAngles {
     /// 3D: one entry per piece of [`FeMesh::edge_lines`], in the same order; `None` where
     /// it is not known (for example on the seam of a round face).
     pub lines: BTreeMap<PartEdgeId, Vec<Option<f64>>>,
-    /// 2D: by corner node, where two different edges of the shape meet.
+    /// 2D: by corner node, where two different edges of the shape meet. Shells: the angle of the
+    /// sheet round a corner of its faces, all faces there together (360 inside the sheet).
     pub corners: BTreeMap<usize, f64>,
+    /// Shells: the share of each face (its key) in the angle at such a corner.
+    pub of_faces: BTreeMap<(usize, FaceId), f64>,
 }
 
 impl FeMesh {
@@ -359,10 +562,23 @@ impl FeMesh {
         Some(p.keys.part)
     }
 
-    /// The part an element belongs to; `None` for a mesh of one part.
+    /// The part an element belongs to (a tetrahedron, or a shell element by its
+    /// [`FeMesh::shell_number`]); `None` for a mesh of one part.
     pub fn part_of_element(&self, element: usize) -> Option<PartId> {
+        if let Some(e) = element.checked_sub(self.tets.len())
+            && !self.parts.is_empty()
+        {
+            let p = (self.shells.parts.iter()).find(|p| p.elements.contains(&e))?;
+            return Some(p.part);
+        }
         let p = self.parts.iter().find(|p| p.elements.contains(&element))?;
         Some(p.keys.part)
+    }
+
+    /// The number of a shell element where the elements of a study are counted together, as in
+    /// the error estimate: the tetrahedra come first.
+    pub fn shell_number(&self, element: usize) -> usize {
+        self.tets.len() + element
     }
 
     /// True for a 2D (triangle) mesh, i.e. one with a section plane.
@@ -370,17 +586,27 @@ impl FeMesh {
         self.plane.is_some()
     }
 
-    /// True for a Tet10 or Tri6 mesh.
+    /// True for a Tet10 or Tri6 mesh; for a mesh of shells only, whether those have 6 nodes.
     pub fn is_quadratic(&self) -> bool {
         if self.is_2d() {
             !self.tri_mid.is_empty()
+        } else if self.tets.is_empty() {
+            !self.shells.tri_mid.is_empty()
         } else {
             !self.mid.is_empty()
         }
     }
 
-    /// "Tet4", "Tet10", "Tri3" or "Tri6".
+    /// "Tet4", "Tet10", "Tri3" or "Tri6" (also for shells); "Beam" for beams only.
     pub fn element_name(&self) -> &'static str {
+        if !self.is_2d() && self.tets.is_empty() {
+            match (self.shells.tris.is_empty(), self.is_quadratic()) {
+                (false, true) => return "Tri6",
+                (false, false) => return "Tri3",
+                (true, _) if !self.beams.elements.is_empty() => return "Beam",
+                (true, _) => {}
+            }
+        }
         match (self.is_2d(), self.is_quadratic()) {
             (false, false) => "Tet4",
             (false, true) => "Tet10",
@@ -394,14 +620,22 @@ impl FeMesh {
         if self.is_2d() {
             self.tris.len()
         } else {
-            self.tets.len()
+            self.tets.len() + self.shells.tris.len() + self.beams.elements.len()
         }
     }
 
-    /// Number of equations (3 per node in 3D, 2 per node in 2D).
+    /// Whether some of it is shells or beams.
+    pub fn has_shells_or_beams(&self) -> bool {
+        !(self.shells.tris.is_empty() && self.beams.elements.is_empty())
+    }
+
+    /// Number of equations (3 per node in 3D, 2 per node in 2D; 6 for the nodes of shells and
+    /// beams, which can turn).
     pub fn equation_count(&self) -> usize {
         let per_node = if self.is_2d() { 2 } else { 3 };
-        per_node * self.nodes.len()
+        let shells = self.shells.parts.iter().map(|p| p.nodes.len());
+        let beams = self.beams.frames.iter().map(|f| f.nodes.len());
+        per_node * self.nodes.len() + 3 * shells.chain(beams).sum::<usize>()
     }
 
     /// Checks the mesh is usable: node indices in range, one mid-node set per element
@@ -413,9 +647,11 @@ impl FeMesh {
             return self.validate_2d(frame);
         }
         let n = self.nodes.len();
-        if self.tets.is_empty() {
+        if self.tets.is_empty() && self.shells.tris.is_empty() && self.beams.elements.is_empty() {
             return Err("The mesh has no elements.".into());
         }
+        self.shells.check(&self.nodes)?;
+        self.beams.check(&self.nodes)?;
         if !self.mid.is_empty() && self.mid.len() != self.tets.len() {
             return Err(format!(
                 "The mesh is inconsistent: {} elements but {} sets of mid-edge nodes.",
@@ -947,9 +1183,28 @@ pub struct RunResults {
     /// A study with several parts or connectors: the numbers per part, joint and connector,
     /// the areas where the stress is not reliable, and the notes. `None` for one part.
     pub assembly: Option<Box<crate::assembly_results::AssemblyResults>>,
+    /// A study with shells or frames of beams: turns, stress at both sides of every sheet,
+    /// forces and stress along every beam, warnings and notes. `None` for solids only.
+    pub thin: Option<Box<crate::thin_results::ThinResults>>,
 }
 
 impl RunResults {
+    /// The highest von Mises stress (MPa). For beams it can be between two nodes, where
+    /// `von_mises` does not have it.
+    pub fn highest_von_mises(&self) -> f64 {
+        let nodes = self.von_mises.iter().copied().fold(0.0, f64::max);
+        let place = self.thin.as_ref().and_then(|t| t.highest_stress());
+        place.map_or(nodes, |p| nodes.max(p.value))
+    }
+
+    /// The lowest factor of safety against yield anywhere, also between the nodes of beams;
+    /// `None` as for [`RunResults::factor_of_safety`], infinite without any stress.
+    pub fn lowest_factor_of_safety(&self) -> Option<f64> {
+        let nodes = (self.factor_of_safety()?.iter().copied()).fold(f64::INFINITY, f64::min);
+        let place = self.thin.as_ref().and_then(|t| t.lowest_factor_of_safety());
+        Some(place.map_or(nodes, |p| nodes.min(p.0)))
+    }
+
     /// Displacement magnitude at each node (mm).
     pub fn displacement_magnitude(&self) -> Vec<f64> {
         self.displacement
@@ -1014,23 +1269,47 @@ impl RunResults {
     }
 
     /// Principal stresses at each node, P1 ≥ P2 ≥ P3 (MPa), from `stress`. For 2D
-    /// results the out-of-plane stress is one of them (0 for plane stress).
+    /// results the out-of-plane stress is one of them (0 for plane stress). For shells and beams
+    /// P1 is the largest and P3 the smallest on both sides or round the section, and P2 that at
+    /// the place of the highest von Mises stress.
     pub fn principal_stresses(&self) -> Vec<[f64; 3]> {
-        self.stress.iter().map(principal_stresses).collect()
+        let mut out: Vec<[f64; 3]> = self.stress.iter().map(principal_stresses).collect();
+        if let Some(t) = &self.thin {
+            t.each_state(|node, p, _| {
+                if let Some(to) = out.get_mut(node) {
+                    to[0] = to[0].max(p[0]);
+                    to[2] = to[2].min(p[2]);
+                }
+            });
+        }
+        out
     }
 
-    /// Tresca stress P1 − P3 at each node (MPa): twice the maximum shear stress.
+    /// Tresca stress P1 − P3 at each node (MPa): twice the maximum shear stress. For shells and
+    /// beams the highest one on either side or round the section.
     pub fn tresca(&self) -> Vec<f64> {
-        self.principal_stresses()
-            .iter()
-            .map(|p| p[0] - p[2])
-            .collect()
+        let one = |p: [f64; 3]| p[0] - p[2];
+        let mut out: Vec<f64> = (self.stress.iter())
+            .map(|s| one(principal_stresses(s)))
+            .collect();
+        if let Some(t) = &self.thin {
+            t.each_state(|node, p, _| {
+                if let Some(to) = out.get_mut(node) {
+                    *to = to.max(one(p));
+                }
+            });
+        }
+        out
     }
 
     /// Whether `criterion` has every strength it needs, or the plain-English reason why not:
     /// true exactly when [`RunResults::factor_of_safety_by`] gives values. With several
-    /// parts each part's own strengths are checked, not [`RunResults::strengths`].
+    /// parts, shells or frames each one's own strengths are checked, not
+    /// [`RunResults::strengths`].
     pub fn check_strengths(&self, criterion: FosCriterion) -> Result<(), MissingStrength> {
+        if let Some(t) = &self.thin {
+            return (t.items.iter()).try_for_each(|item| criterion.check(&item.strengths));
+        }
         match self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
             Some(a) => a
                 .parts
@@ -1049,6 +1328,28 @@ impl RunResults {
         &self,
         criterion: FosCriterion,
     ) -> Result<Vec<f64>, MissingStrength> {
+        if let Some(t) = &self.thin {
+            // Every part and frame with its own strengths, by its nodes.
+            let mut out = vec![f64::INFINITY; self.von_mises.len()];
+            for item in &t.items {
+                criterion.check(&item.strengths)?;
+                for i in item.nodes.clone() {
+                    let vm = self.von_mises.get(i).copied().unwrap_or(f64::NAN);
+                    let p = self.stress.get(i).map_or([f64::NAN; 3], principal_stresses);
+                    if let Some(to) = out.get_mut(i) {
+                        *to = criterion.factor_of_safety_from(p, vm, &item.strengths)?;
+                    }
+                }
+            }
+            let mut of = vec![None; self.von_mises.len()];
+            for item in &t.items {
+                let own = of.get_mut(item.nodes.clone());
+                own.into_iter()
+                    .for_each(|own| own.fill(Some(&item.strengths)));
+            }
+            Self::count_all_states(t, criterion, |node| *of.get(node)?, &mut out)?;
+            return Ok(out);
+        }
         if let Some(a) = self.assembly.as_deref().filter(|a| a.parts.len() > 1) {
             let mut out = Vec::with_capacity(self.von_mises.len());
             for p in &a.parts {
@@ -1073,6 +1374,32 @@ impl RunResults {
             .collect()
     }
 
+    /// Lowers the factors of safety `out` of all nodes to that of the worst state on either side of
+    /// a sheet or round the section of a beam, at the nodes for which `strengths` gives some.
+    fn count_all_states<'s>(
+        t: &crate::thin_results::ThinResults,
+        criterion: FosCriterion,
+        strengths: impl Fn(usize) -> Option<&'s Strengths>,
+        out: &mut [f64],
+    ) -> Result<(), MissingStrength> {
+        if criterion == FosCriterion::VonMises {
+            // The von Mises stress of a node is the highest of all its states already.
+            return Ok(());
+        }
+        let mut wrong = None;
+        t.each_state(|node, p, vm| {
+            let (Some(to), Some(s)) = (out.get_mut(node), strengths(node)) else {
+                return;
+            };
+            match criterion.factor_of_safety_from(p, vm, s) {
+                Ok(v) if v < *to || v.is_nan() => *to = v,
+                Ok(_) => {}
+                Err(e) => wrong = Some(e),
+            }
+        });
+        wrong.map_or(Ok(()), Err)
+    }
+
     /// The factor of safety by `criterion` at the nodes of one part (`part.nodes`, in order)
     /// with that part's own strengths.
     pub fn part_factor_of_safety(
@@ -1081,8 +1408,7 @@ impl RunResults {
         criterion: FosCriterion,
     ) -> Result<Vec<f64>, MissingStrength> {
         criterion.check(&part.strengths)?;
-        part.nodes
-            .clone()
+        let mut out: Vec<f64> = (part.nodes.clone())
             .map(|i| {
                 let vm = self.von_mises.get(i).copied().unwrap_or(f64::NAN);
                 let principal = match criterion {
@@ -1091,7 +1417,15 @@ impl RunResults {
                 };
                 criterion.factor_of_safety_from(principal, vm, &part.strengths)
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if let Some(t) = &self.thin {
+            let mut all = vec![f64::INFINITY; self.von_mises.len()];
+            let own = |n: usize| part.nodes.contains(&n).then_some(&part.strengths);
+            Self::count_all_states(t, criterion, own, &mut all)?;
+            let own = all.get(part.nodes.clone()).unwrap_or_default();
+            out.iter_mut().zip(own).for_each(|(a, b)| *a = a.min(*b));
+        }
+        Ok(out)
     }
 
     /// Factor of safety at each node: yield strength / von Mises stress (the maximum
@@ -1099,7 +1433,7 @@ impl RunResults {
     /// the value is `f64::INFINITY`. With several parts: each part's own yield strength,
     /// `None` when one of them has none.
     pub fn factor_of_safety(&self) -> Option<Vec<f64>> {
-        if self.assembly.as_deref().is_some_and(|a| a.parts.len() > 1) {
+        if self.thin.is_some() || self.assembly.as_deref().is_some_and(|a| a.parts.len() > 1) {
             return self.factor_of_safety_by(FosCriterion::VonMises).ok();
         }
         let sy = self.yield_strength?;
@@ -1133,6 +1467,8 @@ enum TargetKey<'a> {
     Other(&'a Target),
     Edges(Vec<EdgeId>),
     PartEdges(Vec<PartEdgeId>),
+    Beams(FrameId, Vec<BeamId>),
+    BeamPoints(FrameId, Vec<BeamPointId>),
 }
 
 fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
@@ -1167,6 +1503,18 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
         e.dedup();
         return TargetKey::PartEdges(e);
     }
+    if let Target::Beams { frame, beams } = target {
+        let mut b = beams.clone();
+        b.sort();
+        b.dedup();
+        return TargetKey::Beams(*frame, b);
+    }
+    if let Target::BeamPoints { frame, points } = target {
+        let mut x = points.clone();
+        x.sort();
+        x.dedup();
+        return TargetKey::BeamPoints(*frame, x);
+    }
     match faces {
         Some(mut f) => {
             f.sort();
@@ -1182,9 +1530,10 @@ fn target_key<'a>(project: &Project, target: &'a Target) -> TargetKey<'a> {
 /// (with the orthotropic values), the material directions (orthotropic materials only), mesh settings and the
 /// unsuppressed fixtures and loads (face and edge groups resolved to their members), and the
 /// part's split lines and their pieces (3D studies); with several parts or connectors also
-/// every part's file, body, place and material, the joints and the connectors. Names do not
-/// change it, and neither do its fine models (`fine_model::fine_model_inputs_hash` has
-/// theirs). `None` if the study does not exist.
+/// every part's file, body, place and material, the joints and the connectors; for shells the
+/// faces with their thickness and position, and for frames their points, beams, cross-section
+/// sizes and material. Names do not change it, and neither do its fine models
+/// (`fine_model::fine_model_inputs_hash` has theirs). `None` if the study does not exist.
 pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
     struct Inputs<'a> {
@@ -1302,6 +1651,11 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
                 .map(|e| (e.id, e.fingerprint.as_str()))
                 .collect(),
         });
+    // Draft elements for shells change nothing in a study without a shell.
+    let mut mesh = std::borrow::Cow::Borrowed(&project.mesh_cell(s.mesh_cell)?.settings);
+    if mesh.draft_shells && !s.parts().iter().any(|id| project.is_shell(*id)) {
+        mesh.to_mut().draft_shells = false;
+    }
     let inputs = Inputs {
         systems,
         splits,
@@ -1313,7 +1667,7 @@ pub fn study_inputs_hash(project: &Project, study: StudyId) -> Option<String> {
         material,
         orthotropic,
         orientation,
-        mesh: &project.mesh_cell(s.mesh_cell)?.settings,
+        mesh: &mesh,
         fixtures: project
             .fixture_cell(s.fixture_cell)?
             .fixtures
@@ -1627,6 +1981,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,
@@ -1658,6 +2013,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             dimension: Dimension::Solid3d,

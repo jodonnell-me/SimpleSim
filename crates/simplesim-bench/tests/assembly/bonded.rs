@@ -56,7 +56,7 @@ fn two_blocks_of_one_material_are_one_solid() {
         assert_eq!(j.method, JointMethod::SharedMesh);
         near(j.area, 120.0, 1e-6, "joined area");
         near3(j.point, [30.0, 5.0, 6.0], 1e-6, "middle of the joint");
-        let sign = if j.parts[0] == two.p.parts[0].id {
+        let sign = if j.items[0] == StudyItem::Part(two.p.parts[0].id) {
             1.0
         } else {
             -1.0
@@ -190,7 +190,7 @@ fn a_tied_cantilever_moves_like_one_solid() {
     );
     let a = assembly(&r);
     let j = &a.joints[0];
-    let sign = if j.parts[0] == m.p.parts[0].id {
+    let sign = if j.items[0] == StudyItem::Part(m.p.parts[0].id) {
         1.0
     } else {
         -1.0
@@ -473,9 +473,9 @@ fn three_parts_that_meet_on_a_line_are_one_solid() {
         let id = three.p.parts[part].id;
         let mut sum = f.map(|v| v / area * side);
         for j in &res.joints {
-            if j.parts[0] == id {
+            if j.items[0] == StudyItem::Part(id) {
                 sum = add(sum, j.force);
-            } else if j.parts[1] == id {
+            } else if j.items[1] == StudyItem::Part(id) {
                 sum = sub(sum, j.force);
             }
         }

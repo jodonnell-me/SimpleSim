@@ -31,6 +31,7 @@ fn app_with_2d_results() -> SimpleSimApp {
         error_estimate: None,
         adaptive: None,
         assembly: None,
+        thin: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         dimension: Dimension::PlaneStress { thickness: 1.0 },

@@ -1132,6 +1132,9 @@ pub(crate) fn parse_command(args: &Value) -> Result<Command, String> {
                 .into(),
         );
     }
+    if let Some(why) = command.refused_from_json() {
+        return Err(why);
+    }
     Ok(command)
 }
 
@@ -1143,9 +1146,15 @@ fn apply_command(state: &mut State, args: &Value) -> ToolResult {
 /// Applies one command and shapes the reply.
 fn applied(state: &mut State, command: Command) -> ToolResult {
     let outcome = state.session.apply(command).map_err(command_error)?;
+    let mut text = format!("Done: {}.", outcome.description);
+    for note in &outcome.notes {
+        text.push(' ');
+        text.push_str(note);
+    }
     Ok((
-        format!("Done: {}.", outcome.description),
-        json!({"description": outcome.description, "created": outcome.created}),
+        text,
+        json!({"description": outcome.description, "created": outcome.created,
+            "notes": outcome.notes}),
     ))
 }
 
@@ -2151,9 +2160,8 @@ fn headline(summary: &Value) -> String {
 fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResults) -> Value {
     let max = |v: &[f64]| v.iter().copied().fold(0.0_f64, f64::max);
     let mesh = &r.mesh;
-    let (fos, fos_note) = match r.factor_of_safety() {
-        Some(fos) => {
-            let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+    let (fos, fos_note) = match r.lowest_factor_of_safety() {
+        Some(min) => {
             if min.is_finite() {
                 (
                     json!(min),
@@ -2257,7 +2265,7 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
             "nodes": mesh.nodes.len(),
             "notes": mesh.notes,
         },
-        "max_von_mises": shown(units, Quantity::Stress, max(&r.von_mises)),
+        "max_von_mises": shown(units, Quantity::Stress, r.highest_von_mises()),
         "max_displacement": shown(units, Quantity::Length, max(&r.displacement_magnitude())),
         "min_factor_of_safety": {"value": fos, "note": fos_note},
         "applied_total": shown_vec(units, Quantity::Force, r.applied_total),

@@ -22,6 +22,29 @@ fn export(
         .map_err(|e| MeshError::Input(format!("could not read back a test file: {e}")))
 }
 
+/// The bytes of a CAD file (`ext`: "step" or "iges") of a shape written in Gmsh's own script
+/// language with the OpenCASCADE kernel, in mm: for surfaces, lines and shapes that
+/// [`Solid`](crate::Solid) does not have. One statement a line.
+pub fn cad_of_script(script: &str, ext: &str) -> Result<Vec<u8>, MeshError> {
+    let input = TempFile::write(
+        "geo",
+        format!("SetFactory(\"OpenCASCADE\");\n{script}\n").as_bytes(),
+    )?;
+    let mut s = Session::new()?;
+    s.clear()?;
+    s.set_string("Geometry.OCCTargetUnit", "MM")?;
+    let result = (|| {
+        s.open(input.path())?;
+        s.occ_synchronize()?;
+        let file = TempFile::write(ext, b"")?;
+        s.write(file.path())?;
+        std::fs::read(file.path())
+            .map_err(|e| MeshError::Input(format!("could not read back a test file: {e}")))
+    })();
+    let _ = s.clear();
+    result
+}
+
 /// A STEP file with one box `size` (mm) with a corner at the origin.
 pub fn box_step(size: [f64; 3]) -> Result<Vec<u8>, MeshError> {
     export(|s| s.occ_add_box([0.0; 3], size).map(|_| ()), "MM")
@@ -191,6 +214,11 @@ fn split_in_session(
     s.write(out.path())?;
     std::fs::read(out.path())
         .map_err(|e| MeshError::Input(format!("could not read back the split file: {e}")))
+}
+
+/// Sets a numeric option of Gmsh for all meshes that this process makes from now on, to force what is rare.
+pub fn set_gmsh_option(name: &str, value: f64) -> Result<(), MeshError> {
+    Session::new()?.set_number(name, value)
 }
 
 #[cfg(test)]

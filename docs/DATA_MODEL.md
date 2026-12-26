@@ -19,7 +19,8 @@ Project { format_version, name, display_units }
 ├─ parts[]           Part { id, name, step (embedded file + hash), faces[], edges[],
 │                            split_lines[], division?,                (file version 9)
 │                            body? { index, name? }, placement?,
-│                            file_geometry? { faces[], edges[] } }    (file version 10)
+│                            file_geometry? { faces[], edges[] },     (file version 10)
+│                            shell? { source, faces[], edges[] } }    (file version 12)
 │                     Face { id, kind (plane | cylinder | cone | sphere | other),
 │                            area, centroid, normal or axis, radius, fingerprint }
 │                     PartEdge { id, kind (line | arc | other), length,
@@ -30,6 +31,7 @@ Project { format_version, name, display_units }
 │                               orthotropic? }
 ├─ material_cells[]  { id, name, material, orientation } ┐  Project-level "cells".
 │                     + own[] { part, material, orientation }        (file version 10)
+│                     + own_frames[] { frame, material }             (file version 12)
 ├─ mesh_cells[]      { id, name, MeshSettings }      │  A study points at one of each.
 ├─ fixture_cells[]   { id, name, fixtures[] }        │  Two studies pointing at the same
 ├─ load_cells[]      { id, name, loads[] }           ┘  cell are linked.
@@ -41,10 +43,13 @@ Project { format_version, name, display_units }
 ├─ studies[]         Study { id, name, kind, dimension, section?, part, material_cell,
 │                      mesh_cell, fixture_cell, load_cell, solver_settings, status,
 │                      assembly { more_parts[], joints[], connectors[],
-│                                 gap_limit?, search? },               (file version 10)
+│                                 gap_limit?, search?,                 (file version 10)
+│                                 frames[] },                          (file version 12)
 │                      fine_models[] }                                  (file version 11)
 ├─ links[]           CellLink { cell, from (study), to (study), colour 0–7 }   (file version 6)
 ├─ coordinate_systems[]  CoordinateSystem { id, name, definition, frame }     (file version 7)
+├─ frames[]          BeamFrame { id, name, points[], beams[], source? } (file version 12)
+├─ cross_sections[]  CrossSection { id, name, shape }                  (file version 12)
 ├─ design_studies[]  DesignStudy { id, name, study, parameter, values, table[] } (file version 7;
 │                                row.inputs_hash = base study inputs fingerprint, file version 8;
 │                                adaptive_in_each_run, file version 9)
@@ -176,7 +181,7 @@ them as they point now. An edge picked on a turned part is turned back first
 **Parts of a study.** `part` is the first and `assembly.more_parts` the others
 (`Study::parts()`). The study's material applies to all; `MaterialCell.own` holds the parts
 with their own (`Project::part_material`). Several parts need a 3D study, and are refused with
-split lines on a part or a design study of the study, whichever comes second.
+split lines on a part, whichever comes second.
 
 **Joints.** `Joint { id, name, a, b, kind (bonded | sliding | not_joined), suppressed, by_hand,
 edited, gap_limit?, facts? { area, gap, overlap } }`. They belong to the study: duplicating it
@@ -199,7 +204,7 @@ N·mm/rad, torque in N·mm:
 rigid_link { a, b }
 spring     { a, b? (absent = ground), stiffness, sideways_stiffness, turning_stiffness,
              start_force (above 0 pulls the ends together), direction? }
-pin        { holes[] (one per part), diameter? (absent = the smallest hole), material?,
+pin        { holes[] (one per part or sheet), diameter? (absent = the smallest hole), material?,
              stiff, hold_turning, hold_sliding }
 bolt       { head (round edge), end: nut { edge } | thread { hole },
              size: metric { m } | custom { diameter, head_diameter?, stress_area? },
@@ -222,6 +227,169 @@ numbers per part, joint and connector, the areas where the stress is not reliabl
 which are in `FeMesh.notes` too. With different materials `RunResults` has a strength for the
 whole study only when all parts share it; each `PartResult` has its own. Fingerprints of
 one-part studies without connectors are those of 0.9.3.
+A `JointResult` gives what its sides are on (`items`, parts or frames, and their `names`), the force
+on the first side and its moment about `point`, the joined `area` (faces) or `length` (edges, beams),
+and for sheets and beams the `distance` between the middles. Every joint with a sheet or beams has
+an `UnreliableArea`: `elements` are tetrahedra, `shells` elements of the shells. `AssemblyResults` is
+there too for a single shell whose sheets are joined.
+
+### Shells and beams (file version 12)
+Code: `simplesim_core::shell`, `beams`, `cross_section`; joints in `assembly`. Everything here is
+left out of the file while it is at its start value, so a project of solids is saved, and its
+studies keep their inputs fingerprint, exactly as before. 3D only: a 2D study, and split lines on
+a shell, are refused whichever comes second.
+
+**What runs:** any mix of solids, shells and frames in one 3D study, held by fixtures and joined by
+joints. Things that touch without a joint, or whose joint is switched off, are calculated as not
+joined: a note names the faces or beams and the place, for every place where a joint does not hold them,
+also between two places of one sheet; and a part that nothing holds stops the run. Refused before the mesh is
+made (`assembly::run_problems`) is a material that is stiffer in one direction on a shell or a frame;
+and by the solver beams that touch a solid (they cannot be joined yet) and adaptive meshing of a study
+with beams only. Connectors go on solids and shells, not on beams.
+
+**Error estimate** (`RunResults::error_estimate`): one percentage for the solids and shells together,
+as the energies of both add up. Its lists have the tetrahedra first and then the shell elements
+(`FeMesh::shell_number`). On a sheet it counts the stress over the whole thickness, so both sides,
+and never takes a mean over a fold, a step in the thickness or a joint. **Beams have no estimate:**
+`beams_left_out` gives their number and the text says "without the beams".
+At an edge where a sheet ends or folds it adds the error of the thin layer there, about a third of the
+thickness wide, which larger elements cannot show (`thin/rims.rs`); `in_edge_layer` names the elements in which
+that is the larger part, so that adaptive meshing makes them small enough at once. For curved sheets whose elements are
+too large at a held edge, adaptive meshing makes a second pass also when the first one meets the
+target, and raises the estimate if the energy of the second mesh shows that the first was too low. Without room
+for that pass (one pass, or the node limit) the target does not count as reached: the run stops at its limit and
+says that the estimate is within the target but not certain (`AdaptiveOutcome::meets_target_uncertainly`).
+**Draft shells** (`draft_shells` of the estimate): the real error can be 2 times the estimate or more, and
+the text beside the number says so. The number is not changed.
+
+**Shells.** `Part.shell` is absent for a solid:
+```
+Shell     { source: solid_faces | surface_file, faces[], edges[] (empty = not known) }
+ShellFace { face, measured? (mm), typed? (mm; wins), position?: middle | top | bottom }
+```
+`face` and `edges` are the numbers of the CAD file, so loads, fixtures, groups and mesh controls on
+them mean the same as on the solid. `Part.faces` keeps all faces of the file. The top of a sheet is
+the side that the face's normal points to. Picked faces of a solid are always the top (the shell is
+half the thickness below them); a surface from a file starts as the middle.
+`SurfacePosition::middle_offset` gives the distance from the CAD face to the middle.
+- `SetPartShell` makes a shell or changes it (it sends all faces); the measured thickness and the
+  edges come from the front end, as the core has no CAD kernel. Items on faces and edges that are
+  not in the shell lose them and "need faces" when none are left; `shell::plan` lists them
+  beforehand. `SetPartSolid` goes back; it is refused for a file with surfaces only
+  (`AddSurfacePart`), and while a load or a joint made by hand needs the shell.
+- A face without a thickness is allowed, is in `Project::warnings` and stops a run.
+- **A changed CAD file:** faces found again keep their typed thickness and position. Measured
+  thicknesses and the list of edges are cleared, and the front end measures again (a face can be the
+  same while the sheet is not). New faces of a surface file join the shell without a thickness, so
+  that a run cannot leave them out without a word; new faces of a solid do not.
+- `MeshSettings.draft_shells`: shells have high-quality elements unless this is set, whatever
+  `element` says for the solids (owner decision 2026-12-23).
+
+**Cross-sections** are shared by all frames. Sizes in mm, height along the section's first axis y,
+width along its second axis z, sharp corners:
+```
+round_bar { diameter }                 round_tube { diameter, wall }
+rectangle { height, width }            rectangular_tube { height, width, wall }
+i_section { height, width, web, flange }      channel { height, width, web, flange }
+angle     { height, width, thickness }        t_section { height, width, web, flange }
+```
+`SectionShape::outline` gives the outside and the hole as loops of (y, z) points about the centre of
+the area, where the beam's line goes. The stiffness values are the solver's.
+
+**Frames.** Points and beams have numbers of their own in the frame, given by the caller:
+```
+BeamFrame { id, name, points[] { id, position }, beams[], source? { step, lines[] } }
+Beam      { id, a, b (points), section?, direction?, hinge_a, hinge_b, line? }
+```
+- x runs from `a` to `b`, y is `direction` made square to x, z = x × y. Without a direction y points
+  up, and for an upright beam (within 1°) along X. The pieces of a curve that is upright somewhere
+  need a direction, or the rule changes along it.
+- Beams that share a point are joined stiffly. A hinge passes on no bending moment, about either
+  axis; twist, pull and shear go through.
+- A beam without a cross-section is allowed, is in `Project::warnings` and stops a run. Two
+  points at the same place, whose beams are therefore not joined, give a warning only.
+- **From a CAD file:** `source` has the embedded file and its lines (with the facts of a part's
+  edges) and `Beam.line` says which line a beam came from. A curve is a chain of straight beams, in
+  order along the line. Moving a point of a line, giving a beam other ends or deleting one beam of
+  a chain turns the beams of that line into drawn ones.
+- **A changed CAD file** (`ReplaceFrameFile`, `beams::plan`): lines are found again by the rules for
+  edges. Their beams keep section, direction and hinges, and their numbers when there are as many
+  as before; when not, a load on all beams of the line stays on all of them, and one on some of
+  them "needs beams" and a hinge inside the line is gone (the report names it). Beams of a line that is gone are removed, new lines become beams without a
+  section, and lines whose beams were deleted or redrawn stay out. Drawn beams stay.
+
+**Studies.** `Study.assembly.frames` holds the frames beside the parts, or alone
+(`Study::items()` gives both). The study's material applies to a frame unless
+`MaterialCell.own_frames` has its own (`Project::frame_material`). Copies and links of the geometry
+take the frames along. The inputs fingerprint has the points that a beam, a load, a fixture or a
+joint uses, not the others, and `draft_shells` only in a study with a shell.
+
+**What loads and fixtures can be on.** Besides faces (as for solids):
+
+| Target | Loads | Fixtures |
+|---|---|---|
+| `part_edges` of a shell | force with a direction, torque | fixed, set movement |
+| `beams { frame, beams[] }` (along their length) | force with a direction | fixed, set movement |
+| `beam_points { frame, points[] }` | force with a direction, torque (a moment at the point) | fixed, set movement |
+
+Everything else is refused with the reason (`validate::load_target_problem`,
+`beam_fixture_problem`). Fixed also stops turning on a shell or a beam; a set movement never does,
+so 0 in all three directions is "held in place, free to turn". A total force is shared by length on
+edges and beams and equally on points; "per face" means per edge, beam or point. A torque is always
+the total. Mesh controls do not go on beams.
+
+**Joints** (`assembly::joint_problem`). Besides faces of two parts, a joint can join edges of a shell
+with faces or edges of another part or of the same shell, two sheets of one shell part, and beams or
+points of a frame with faces of a shell. Refused: beams on a solid, edges of a solid, beams on beams
+(they share a point), beams on edges. Only faces on faces can slide. `JointFacts` has the `length`
+along which edges and beams touch and the `distance` between what is calculated on the two sides
+(middle surface, beam line or solid face). There can be many such joints between two parts: a search
+gives them in `FoundJoints.sheets`, they are found again by their picks (the same parts and kinds of
+pick, at least one pick in common on each side), so a joint that was switched off stays off, and
+they are named after them ("Bracket: edge 7 – face 3").
+
+*How they are found* (`simplesim_mesh::sheet_joints`): the search compares the **material**, not the
+middles that are calculated. A sheet reaches as far as the solid it was picked on is thick, or the
+typed thickness; two surfaces that are drawn touching count too. Found are edges on faces (T), edges
+on edges (corner, butt), faces on faces (lap), edges and faces on solids, beams along a sheet, their
+ends on one, and two sheets of one part that touch although they share no edge. A study is searched as
+soon as it has several parts, a shell of several faces, or a shell and a frame, and again after a
+change of a thickness, a position, a cross-section or a place (`joints_key`). `SHEET_SEARCH` is the
+version of the search in that key: studies saved by a build that could not search sheets are
+searched once more. Not found, but named in the notes of the run: a face that touches itself, a fold
+that lies on another sheet, the line where a sheet goes through another one, and a beam that goes
+through a sheet between its ends.
+
+*How they are calculated* (`simplesim_solver`, `thin/joints.rs`, with the formulas): a stiff arm between
+the two middles that carries force and moment, for any two meshes. The joint holds the mean opening
+under each hat function of one side, so even forces pass exactly and the joint does not stiffen the
+sheets along it. A sheet on a solid passes its bending moment on spread over its thickness. The
+end of a beam holds the sheet below its cross-section as if that were rigid, and the mesh is made finer
+there by itself (`adaptive::FootToMesh`), with any mesh settings.
+
+*Held edges of curved sheets* (owner decision 2026-12-23): `StudyToMesh::held` lists the edges and faces of
+shells that fixtures and joints hold, edges that a force pushes, and the round edges of other sheets that stand on a shell. The
+**automatic** mesh has elements of 0.3 √(R t) there if the sheet is curved along the edge
+(`simplesim_mesh`, `held.rs`), also where a curved sheet meets another one of its part at a fold. A typed element size, a
+smallest size or a mesh control on the face, and a sphere or a box inside it, win if the control is finer than the
+overall size, and then a note tells when the elements there are too
+large (`ThinResults::coarse_edges`).
+
+**Connectors on shells** (`simplesim_core::sheet_holes`; `simplesim_solver`, `thin/holes.rs`, with the
+method). They join sheets to sheets and to solids, also two sheets of one shell part (bolts and pins):
+
+| Kind | On a shell |
+|---|---|
+| Bolt | the round edge of a hole in a flat sheet, for the head and for the nut. The bolt goes from the outside of one sheet to the outside of the other, through the real thicknesses; `bolt_place` gives these places. A thread needs the wall of a hole, so on a shell it is refused |
+| Pin | the round edge of a hole in a flat sheet. The faces of a round shell are refused |
+| Rigid link, spring | faces, as on solids. A spring acts on the CAD face that was picked. A rigid link holds the turns too, so its faces must not touch a fixture that stops turning |
+
+Refused as well: a round edge whose sheet is not flat or not square to the hole, that is the outside of a
+sheet, or that lies between sheets of different thicknesses. What lies on each other is held by a
+**Sliding** joint, as with solids: it presses and cannot open, without friction; contact is not
+calculated, and the results say so. Without a joint the sheets are held by the bolt or pin alone.
+`bonded_joints_of` names the Bonded joints of faces that a bolt or pin goes through, also between two
+sheets of one part, and not those along edges, which cannot slide.
 
 ### Fine models (file version 11)
 Code: `simplesim_core::fine_model`. A small area of a part with its own fine mesh; its cut faces
@@ -529,12 +697,15 @@ DesignStudy { id, name, study, parameter, values, table[] }
 parameter = load { load, field: size | angular_acceleration }
           | fixture { fixture, field: x | y | z | stiffness | radial | tangential | axial }
           | material | mesh_size
+          | thickness { part, faces[]? }                         (file version 12)
+          | cross_section { cross_section, size: diameter | height | width | side | wall |
+                            web | flange | thickness }           (file version 12)
 values = range { from, to, steps (number of runs, 2–50) } | list { values[] (1–50) }
        | materials { materials[] }   (only for parameter material)
 DesignRow { value: number { value } | material { material },
             state: not_run | done | failed { message } | cancelled,
             max_von_mises?, max_displacement?, min_factor_of_safety?, pass?,
-            stress_unreliable? }
+            stress_unreliable?, note? }
 ```
 Code: `simplesim_core::design`. Only the set-up and the table are saved; each run's full
 results stay in memory. `design::expand` gives the values (a range ends exactly at `to`);
@@ -542,8 +713,8 @@ the table has one row per value, in that order. `design::apply(scratch, ds, valu
 value on a scratch copy of the project for a run (never the user's project). Values are in
 internal units (N, MPa, N·mm, rpm, multiples of g, rad/s², mm, degrees, N/mm³). The load,
 fixture or materials must still be in the base study (`Project::warnings` says when not);
-deleting the base study, the load, fixture or a listed material is refused while a design
-study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
+deleting the base study, the load, fixture, part, cross-section or a listed material is refused
+while a design study uses it. Commands: `AddDesignStudy`, `UpdateDesignStudy` (the table starts again),
 `RecordDesignRow { id, index, row }` (undoable; a runner may group a whole run of rows),
 `ClearDesignTable`; `Rename`/`Delete` as for any object.
 `adaptive_in_each_run` (file version 9, on unless turned off, left out of the file while on;
@@ -552,6 +723,17 @@ uses its starting mesh. Changing it clears the table when the study uses adaptiv
 `stress_unreliable` of a row (file version 9, left out of the file unless true; set by the
 run): the largest stress is at a sharp corner, so the stress, factor of safety and pass of the
 row are not reliable. The CSV and the CLI/MCP table say so in the State column.
+
+**Sheets, beams and several parts** (file version 12, issue #370). `thickness` sets the typed
+thickness (mm) of a part calculated as a shell, on all its faces or on `faces`; these follow a changed CAD
+file, and an empty list must be picked again. `cross_section` sets one size (mm) of a cross-section; `side` is
+height and width together, while they are the same. A design study works for any 3D study, also with several
+parts, shells and beams. Where a value moves what touches what (`joints_key`), the runner has the joints
+found again on the scratch copy before the run (`design_run::run_design` takes the search,
+`simplesim_mesh::joints_for_row`), so a row is to the last bit the run that the user gets by typing the
+value. `note` of a row names joints that are gone or new with its value. A value that makes no section,
+or a sheet or beam below the limit of 3, gives a failed row with the reason. Another material is refused when
+everything in the study has its own.
 
 ### Report settings (file version 7)
 `ReportSettings { title, author, company, notes, plots[] }` (`simplesim_core::report`),
@@ -573,7 +755,16 @@ is large, run again, until the estimated error of the whole model is at most `ta
 or a limit is reached. The other settings are the mesh the first pass starts from.
 `SetAdaptiveMeshing` turns it on or off; turning it on also sets high-quality elements in the
 same undo step (draft can be chosen afterwards). Allowed: target above 0 and up to 50 %, 1 to
-20 passes, 1000 to 10 000 000 nodes.
+20 passes, 1000 to 10 000 000 nodes. It also turns the draft elements of shells off, and `SetMeshSettings`
+refuses them while it is on (`adaptive::NO_DRAFT_SHELLS`; the solver refuses such a project too), because
+their estimate can be too low. Shells and
+solids are made finer together, each kind at the rate of its own elements; the elements of beams stay
+as they are, and a message says so. On shells the sharp places are inside corners, corners and
+borders of fixtures, folds and the borders of loads inside a sheet: they are left out only when the
+passes show that the stress there does not settle. The areas at joints of sheets are always left out
+of the target, and named, but may become finer.
+A control only makes a mesh finer: one that is not finer than the overall size does nothing, and a note says so. Where two
+sizes meet the smaller one holds, except at the held edges of curved sheets (above), where the control wins.
 A control finer than the overall size lowers the smallest allowed element size for the whole
 mesh when no `min_size` is typed (a typed `min_size` is kept, and a finer control is held to it
 with a note on the mesh).
@@ -594,6 +785,79 @@ since #157 (`simplesim_solver::free_parts`); a run with either says so in its ch
 `SetSolverSettings { study, settings }` (per study, not a shared cell).
 Other study kinds (thermal, frequency, …) appear greyed "coming soon" in the New study menu.
 
+### Reading CAD files with surfaces and lines, and their mesh (0.9.6)
+Code: `simplesim_mesh` (`read_cad`, `pick_shell`, `mesh_shell`, `mesh_frames`, `mesh_study`),
+types in `simplesim_core::run` (`ShellMesh`, `BeamMesh`).
+
+**`read_cad`** gives a `CadFile`: solids (`bodies`), all loose surfaces as one part (`surfaces`) and
+all loose lines as one frame (`lines`); `items()` is the list for the import window. With a solid in
+the file only the solids are ticked at the start. Surfaces or lines that cannot be read are left out
+with a note (`CadFile::notes`); that is an error only when nothing else is in the file. A closed skin of surfaces is offered both as a
+solid (as before) and as surfaces (`sewn`), but not when it has no volume. A solid that shares its
+file with other solids or loose surfaces gets `Part.body`, so it is taken out of the file; loose
+lines do not change how a solid is read, nor any mesh (owner decision 2026-12-23): they are taken out of
+the model before a part is meshed or its thickness is measured. The measuring tool still offers them.
+- *Touching:* edges of surfaces and ends of lines within 0.01 mm, or 1/10 000 of the size of what is
+  read when that is less, are joined (`TOUCHING_LINES`, `TOUCHING_SHARE`). A surface that stands in
+  the middle of another one is not joined. Where a line ends on the middle of another (measured to the
+  curve itself), that one is divided there and the beams share the point (`CadLines::joined`). Lines
+  that only cross are not joined, and of lines on each other one is kept; notes tell both.
+  Joints on a line that are nearer to each other than 0.1 mm (`SHORTEST_BEAM`; 1/500 of the size in a small
+  frame) become one point, and shorter lines are left out; notes tell both. No point moves by more
+  than that; the longest line there keeps its end. So `AddFrame` takes every
+  frame that is read.
+  A note tells ends that miss a line by up to 1 mm.
+- *Curved lines* become straight beams that turn by at most 7.5° each (`MOST_TURN_DEG`; 0.0022 of the
+  radius away from the curve at most). `CadLines::deviation` has the measured distance. Where the
+  automatic section direction would jump along the curve, the beams get directions of their own.
+
+**`pick_shell`** measures the sheet below picked faces at about 10 000 points a flat face (2 500 a curved
+one) and beside every edge of its back. The triangles of the part's skin find the back quickly, and
+curved backs are then measured on the exact CAD surface. The result is one of:
+- *constant:* the thinnest places agree within 1 % (`SAME_THICKNESS`), and everything else is a wall or rib
+  that stands behind, like the side walls of a box, or a chamfer, rounding or countersink of the back
+  along a hole or the border. In a wall no circle wider than 3 thicknesses fits (`NARROW`),
+  and it has two different faces as its sides, where the material really ends (a curved back is no side);
+  in doubt there is no number. A round boss (a welded stud, a press-in nut) of at most that width counts
+  too, but only on a flat sheet. Notes say how much of the face that is and between which faces, as the
+  shell leaves it out; not for a wall of which a side is picked too;
+- *varies* (smallest and largest value): a step, a pad, a boss, a pocket. It stays open and must be typed;
+- *varies, because walls cover most of the face:* more than half (`COVERED`), counted with the clear strips
+  that are narrower than the walls beside them. A block with grooves is no sheet with ribs;
+- *unknown:* the part has too many details to be measured in a sensible time. The thickness must be typed;
+- *no opposite face*, *the rim of a sheet*, or *too thick to be a sheet*: refused in words.
+
+Both sides of one sheet, and one arm of a bracket from outside with the other from inside, are refused
+too; the message names the face to pick instead. When picked faces are parts of one sheet but not what
+is between them, like the bend of a bracket, a note names that. Both functions take a `RunControl` for
+Cancel.
+
+**`FeMesh.shells`:** triangles with 6 nodes (3 with `draft_shells`) on the CAD faces. The nodes stay on
+the picked face; `ShellFaceMesh` has the thickness and the position, and `ShellMesh::middle_of` gives the
+middle of the sheet. Normals are the exact ones of the CAD face at every node of every element, so a
+fold keeps both. Corners run anticlockwise seen from the top. For a solid the top is the outside; a
+connected sheet of surfaces has one top, that of its lowest numbered face, or the outside when it is
+closed. Where three or more surfaces share an edge, the sheet goes on into the one that runs straight on
+(within about 30°); a wall standing there is a sheet of its own. When none runs straight on, or a sheet
+has no one top side, a note says so, and a position other than the middle is refused. A node between two corners is at the
+same distance from both to a millionth of the edge (`SLIP`).
+- *Size:* the automatic size of the shape, and on bends 4 elements in 90° (`curvature` changes it), but
+  none below a quarter of the thickness (`LEAST_ON_BENDS`) and in total up to about 40 000 elements with
+  the automatic size; a note says when a bend gets less.
+  Mesh controls come on top: they do not count in that limit and do not make other bends finer. A tube gets
+  at least about 6 elements round it. A mesh of more than about 80 000 elements gets a note with the number.
+- *Tight bends:* with an inside radius below half the thickness a note says that a shell does not give the
+  real stress inside the bend. A sheet thicker than the outside radius of its bend is refused. At the tip
+  of a cone that always happens on a small spot, so there it is a note.
+- `face_tris` and `edge_lines` have the faces and edges of shells too, for loads and fixtures.
+
+**`FeMesh.beams`:** a node at each point where a beam ends, and one element for each beam unless
+`StudyToMesh::beam_elements` asks for more.
+
+**Several items** (`mesh_study`): `FeMesh.parts` lists solids and shells in the order of the study (tets
+only in `MeshPart::elements`; `ShellMesh::parts` and `BeamMesh::frames` have the others). Every item has
+nodes of its own. A study of solids only gets exactly the mesh of `mesh_part` or `mesh_assembly`.
+
 ### Runs (results)
 Code: `simplesim_core::run` (`FeMesh`, `PlaneFrame`, `RunResults`, `RunControl`,
 `study_inputs_hash`).
@@ -612,6 +876,49 @@ Run { inputs_hash, mesh, displacement, stress, strain, reactions, checks[], timi
   out-of-plane component along the section normal (σzz of plane strain, the hoop stress
   σθθ of axisymmetric, 0 for plane stress). `section_components()` gives (σuu or σrr,
   σvv or σaa, σnn or σθθ, τuv) per node; `hoop_stress()` gives σθθ (axisymmetric only).
+- **Shells and beams:** `RunResults.thin` (`simplesim_core::thin_results::ThinResults`, never saved;
+  absent in a study of solids only, whose results are as before).
+  - Movements are those of the middle of the sheet or of the beam's line, with `rotation` for the
+    turns of every node. The nodes of the mesh stay on the CAD face. A load on a face acts on the
+    picked face, a load on an edge and every fixture act in the middle of the sheet.
+  - `RunResults::stress` and `von_mises` have at each node the side, sheet or place in the section
+    with the highest von Mises stress. The highest one of a beam can be between nodes: ask
+    `RunResults::highest_von_mises`, `lowest_factor_of_safety` and `ThinResults::items`, which has
+    the numbers and the place for each part and frame, solids too.
+  - `shells[]`: for every node **and sheet** the stress at the top, middle and bottom, the forces and
+    moments per length, the normal and the thickness. Values are averaged only over elements of the
+    same smooth sheet: not over a fold, a line where sheets meet or a change of thickness.
+    `value_of` gives the value of each corner of an element.
+  - *Pressure on a sheet* counts in its stress: along the normal −p at the side it pushes on, 0 or its own
+    pressure at the other, and the mean in the middle. A pressure above zero pushes from the top, one
+    below zero from the bottom (a sheet has one face for both sides). So does the part along the normal of any
+    force spread over a face; bearing and remote loads do not. A support on the same face takes its share.
+    At the edge of the loaded area a node has the mean of the elements round it. `membrane`, `moment`,
+    `shear`, the movements and the error estimate do not have it (solver, `thin/push.rs`). The strain at a
+    node of a sheet is that of its whole stress by Hooke's law, so it includes the stress of the pressure.
+  - *The force of a pressure on a sheet* is the pressure times the area of the real side that it pushes on, with the
+    thickness (owner decision 2026-12-24; solver, `thin/sides.rs`). A force per area with a direction d is that on
+    the drawn surface times 1 + (real area/drawn area − 1) |n·d|, along d. `pushed_sides[]`: for each part where the
+    load differs from that on the drawn area by more than 1 %, by how much, and a note; not for Simple mode. An
+    equation counts with its value on that side.
+  - `frames[]`: for each beam the forces and moments at its stations, their
+    extremes with the place, and the highest stress with its place. Where a joint along the beam acts on a node
+    there are two stations at one place, the forces before and after it; at an end they are what a fixture or load puts
+    on the beam (nothing at a free end) and what is inside. Such a beam has 96 elements, others up to 12
+    (`thin/frames.rs`). `FrameResult::picture` has the
+    stress round the section for a picture of the real shape. Peaks in inside corners count, for a
+    rounding as large as the thinner wall.
+  - `warnings[]`: stress that is higher than shown (held warping), with the beams, the estimate and
+    `in_simple_mode`, the 10 % rule of `docs/UI.md`.
+  - `items[].highest_stress_elsewhere` is the highest stress away from joints and connectors.
+  - `slenderness[]`: for every smooth sheet its length (middle diameter if it closes round, `across`: its
+    width beside a fold or joint) against its thickness, for every member of a frame its length against its
+    height, one entry per cross-section; a member goes on through steps, smooth curves and past other
+    beams. Below `WARN_BELOW` (10) there is a warning, one per part or frame, with the worst; below
+    `STOP_BELOW` (3) the run stops. `detail`: less than a tenth of a part or frame that is thin enough
+    otherwise, one note for all. `soft_corners[]`: frames of thin-walled beams whose corners give way, with an
+    estimate (`share`), and the points of joints that have none (`without_number`). `simple_mode_warnings()` has
+    all that Simple mode shows too. How it is worked out is in the module `limits` of the solver.
 - `inputs_hash` tells whether results still match the setup. After any change: re-run
   automatically in the background if the last run took 10 s or less; otherwise grey the
   results and show "Out of date – Run to update".
@@ -623,6 +930,15 @@ Every change is a **Command** (e.g. `AddFixture`, `SetMaterial`, `LinkCell`) run
 session. The GUI, MCP and command line all use the same commands. Unlimited undo/redo,
 including AI changes. In the app, AI changes arrive as **pending** commands that the user
 applies or rejects. Commands are serializable so they can be logged and tested.
+
+`Outcome::notes` says in plain sentences what else a command changed that the user made, for
+example a load that lost some of its faces, or beams that no longer follow their CAD file. Every
+front end shows them with the result (the app's status line and suggestion card, the CLI's `Note:`
+lines, `notes` in MCP). The commands of version 12 fill it; older ones have a plan to show
+beforehand instead.
+
+A command that brings in a CAD file cannot come from JSON, because the contents of the file are not
+in it (`Command::refused_from_json`, asked by MCP and the CLI).
 
 Undo uses snapshots of the project (cheap: faces and STEP bytes are `Arc`-shared). Commands
 carry no new ids; ids are allocated on apply and returned in `Outcome::created`. One user
@@ -636,6 +952,8 @@ that would leave the project invalid is refused and changes nothing.
 | Geometry | `AddPart`, `ReplacePartGeometry`, `AddFaceGroup`, `SetFaceGroupFaces`, `AddSection`, `UpdateSection`, `AddEdgeGroup`, `SetEdgeGroupEdges` |
 | Assemblies (v10) | `AddBodies`, `ReplaceBodies`, `SetPartPlacement`, `SetStudyParts`, `SetPartMaterial`, `SetGapLimit`, `SetFoundJoints`, `AddJoint`, `UpdateJoint`, `AddConnector`, `UpdateConnector` (`Rename`, `Delete` and `SetSuppressed` work on both; an automatic joint of parts that touch cannot be deleted) |
 | Splits (v9) | `AddSplitLine`, `UpdateSplitLine`, `DeleteSplitLine`, `AddSplitPoint`, `UpdateSplitPoint`, `DeleteSplitPoint` (`Delete` works for the last split of a part or section) |
+| Shells (v12) | `AddSurfacePart`, `SetPartShell`, `SetPartSolid` |
+| Beams (v12) | `AddFrame`, `AddBeams`, `MoveBeamPoints`, `UpdateBeams`, `DeleteBeams`, `ReplaceFrameFile`, `SetStudyFrames`, `SetFrameMaterial`, `AddCrossSection`, `UpdateCrossSection` (`Rename` and `Delete` work on frames and cross-sections) |
 | Materials | `AddMaterial`, `UpdateMaterial`, `SetStudyMaterial`, `SetMaterialOrientation` |
 | Studies | `NewStudy`, `NewStudy2d`, `SetStudyDimension`, `SetStudyPart`, `SetMeshSettings`, `SetAdaptiveMeshing` (v9), `SetSolverSettings` |
 | Fixtures and loads | `AddFixture`, `UpdateFixture`, `AddLoad`, `UpdateLoad`, `SetSuppressed` |
@@ -652,6 +970,7 @@ A zip file:
 ```
 project.json            readable setup: everything above except mesh and results
 parts/<part-id>.step    original CAD files, embedded; each file once, under its first part
+frames/<frame-id>.step  the CAD file of a frame, unless a part has the same file (version 12)
 runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in Save As/Export
 ```
 - Mesh and results are **not saved by default** (small files; draft re-runs are quick).
@@ -684,6 +1003,10 @@ runs/<study-id>/…       ONLY if the user ticks "Include mesh and results" in S
   Version 11 (0.9.5) adds `Study.fine_models`; opening a version 10 file gives none, so its
   studies keep their fingerprints. Frozen sample
   `crates/simplesim-core/tests/data/format_v10_sample.ssim`, tests `tests/fine_model.rs`.
+  Version 12 (0.9.6) adds shells and beams (above); opening an older
+  file gives none, so its studies keep their fingerprints. Frozen sample
+  `crates/simplesim-core/tests/data/format_v10_bodies_sample.ssim` and
+  `format_v11_sample.ssim`, tests `tests/shells_and_beams.rs`.
 - Crash safety: write to a temporary file, then rename. Autosave keeps a recovery copy and
   offers to restore it after a crash. The app asks before closing with unsaved changes.
 

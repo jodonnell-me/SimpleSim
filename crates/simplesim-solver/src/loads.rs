@@ -354,7 +354,7 @@ pub(crate) fn add_body_force_field(
 
 /// The offset of `x` from the axis (perpendicular to the unit direction `axis`) and its
 /// squared length.
-fn perp_offset(x: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> ([f64; 3], f64) {
+pub(crate) fn perp_offset(x: [f64; 3], origin: [f64; 3], axis: [f64; 3]) -> ([f64; 3], f64) {
     let d = [x[0] - origin[0], x[1] - origin[1], x[2] - origin[2]];
     let along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2];
     let r = [

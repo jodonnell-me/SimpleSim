@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use crate::assembly::JointKind;
+use crate::assembly::{JointKind, StudyItem};
 use crate::ids::{ConnectorId, JointId, PartId};
 use crate::run::{FeMesh, Point};
 use crate::stress::Strengths;
@@ -89,16 +89,23 @@ pub struct JointResult {
     pub kind: JointKind,
     /// How it was connected.
     pub method: JointMethod,
-    /// The parts of its two sides.
-    pub parts: [PartId; 2],
+    /// What its two sides are on: parts, or a frame of beams.
+    pub items: [StudyItem; 2],
+    /// Their names.
+    pub names: [String; 2],
     /// Force on the first side (N).
     pub force: Point,
     /// Moment on the first side about `point` (N·mm).
     pub moment: Point,
     /// The middle of the joined area (mm).
     pub point: Point,
-    /// The joined area (mm²).
+    /// The joined area (mm²); 0 for edges and beams.
     pub area: f64,
+    /// The joined length (mm) of edges on something and of beams along a sheet.
+    pub length: Option<f64>,
+    /// Distance between what is calculated on the two sides (mm), when a sheet or beams are on
+    /// one: the calculation bridges it with a stiff arm.
+    pub distance: Option<f64>,
     /// The largest gap between the faces (mm), as the search for joints measured it.
     pub gap: f64,
     /// Sliding joints: where the faces pull on each other (real faces would open there).
@@ -238,7 +245,7 @@ impl ConnectorResult {
 pub enum AreaCause {
     /// The edge of a joint: the exact stress there may have no limit.
     JointEdge(JointId),
-    /// The elements at a joint of two meshes tied by calculation.
+    /// The elements at a joint of two meshes tied by calculation, or of sheets or beams.
     TiedJoint(JointId),
     /// Near a pin or bolt, or at the faces of a rigid link or spring.
     Connector(ConnectorId),
@@ -249,8 +256,10 @@ pub enum AreaCause {
 pub struct UnreliableArea {
     /// Why.
     pub cause: AreaCause,
-    /// Its elements (indices into `FeMesh::tets`), in order.
+    /// Its elements of solids (indices into `FeMesh::tets`), in order.
     pub elements: Vec<usize>,
+    /// Its elements of shells (indices into `ShellMesh::tris`), in order.
+    pub shells: Vec<usize>,
     /// For a joint edge its line pieces (mm), to draw a mark; else empty.
     pub pieces: Vec<[Point; 2]>,
     /// What it is, for a sentence: "the edge of joint 'Plate – Lid'", "bolt 'M8'".
@@ -309,7 +318,7 @@ impl AssemblyResults {
                 a.elements.iter().any(|&e| {
                     let corner = mesh.tets.get(e).is_some_and(|t| t.contains(&node));
                     corner || mesh.mid.get(e).is_some_and(|m| m.contains(&node))
-                })
+                }) || (a.shells.iter()).any(|&e| mesh.shells.nodes_of(e).contains(&node))
             })
             .collect()
     }

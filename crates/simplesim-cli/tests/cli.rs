@@ -1223,3 +1223,88 @@ fn results_prints_section_forces_points_and_hot_spots() {
         "Study 1"
     );
 }
+
+/// A project with part 1 "Plate" (faces 1 and 2) and study 2 with a pressure on both.
+fn plate_project(dir: &Path) -> PathBuf {
+    use simplesim_core::*;
+    let face = |id: u32| Face {
+        id: FaceId(id),
+        kind: FaceKind::Plane,
+        area: 100.0,
+        centroid: Vec3::new(0.0, 0.0, f64::from(id)),
+        normal: Some(Vec3::new(0.0, 0.0, 1.0)),
+        axis: None,
+        radius: None,
+        fingerprint: format!("plane {id}"),
+    };
+    let mut session = Session::new(Project::new("Plate"));
+    let commands = [
+        Command::AddPart {
+            name: "Plate".into(),
+            step: StepFile::new("plate.step", b"STEP".to_vec()),
+            faces: vec![face(1), face(2)],
+            edges: Vec::new(),
+        },
+        Command::NewStudy {
+            name: "S".into(),
+            dimension: Dimension::Solid3d,
+            part: Some(PartId(1)),
+            section: None,
+        },
+        Command::AddLoad {
+            study: StudyId(2),
+            name: "Push".into(),
+            target: Target::Faces {
+                part: PartId(1),
+                faces: vec![FaceId(1), FaceId(2)],
+            },
+            kind: LoadKind::Pressure { value: 1.0.into() },
+        },
+    ];
+    for c in commands {
+        session.apply(c).unwrap();
+    }
+    let path = dir.join("plate.ssim");
+    file::save(session.project(), &path).unwrap();
+    path
+}
+
+#[test]
+fn a_cad_file_cannot_come_from_a_script() {
+    let dir = TempDir::new().unwrap();
+    let project_file = plate_project(dir.path());
+    let step = json!({"file_name": "new.step", "sha256": "00", "size_bytes": 4});
+    let commands = [
+        json!({"command": "add_part", "name": "P", "step": step, "faces": []}),
+        json!({"command": "replace_part_geometry", "part": 1, "step": step, "faces": []}),
+        json!({"command": "add_bodies", "step": step, "bodies": [{"name": "B", "faces": []}]}),
+        json!({"command": "replace_bodies", "step": step, "parts": []}),
+        json!({"command": "add_surface_part", "name": "P", "step": step, "faces": []}),
+        json!({"command": "add_frame", "name": "F", "points": [], "beams": [],
+            "source": {"step": step, "lines": []}}),
+        json!({"command": "replace_frame_file", "frame": 1,
+            "file": {"step": step, "lines": [], "points": [], "beams": []}}),
+    ];
+    for command in commands {
+        let script = write_script(dir.path(), &json!([command]));
+        let output = cli(&["run", s(&project_file), s(&script)]);
+        assert_eq!(code(&output), 1);
+        let text = stderr(&output);
+        // Said for the step, before anything runs, and not as a damaged file at the end.
+        assert!(text.contains("Step 1") && text.contains("JSON"), "{text}");
+    }
+}
+
+#[test]
+fn a_script_says_what_else_a_command_changed() {
+    let dir = TempDir::new().unwrap();
+    let project_file = plate_project(dir.path());
+    let script = write_script(
+        dir.path(),
+        &json!([{"command": "set_part_shell", "part": 1, "faces": [{"face": 1, "typed": 2}]}]),
+    );
+    let output = cli(&["run", s(&project_file), s(&script)]);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let line = "\n  Note: Load 'Push' loses 1 of its 2 faces, which are not in the shell.";
+    assert!(stdout(&output).contains(line), "{}", stdout(&output));
+}

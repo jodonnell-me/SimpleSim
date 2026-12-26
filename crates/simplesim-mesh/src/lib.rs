@@ -10,15 +10,20 @@
 
 mod angles;
 mod assembly;
+mod beam_mesh;
 pub mod bodies;
 mod build;
+mod cad_file;
 mod controls;
 mod estimate;
 mod ffi;
 mod fine;
 mod fit;
+mod held;
 mod import;
 pub mod joints;
+mod lines;
+mod loose;
 mod measure;
 mod open_parts;
 mod quality;
@@ -26,9 +31,16 @@ mod reimport;
 mod section;
 mod section_size;
 mod session;
+mod sheet;
+mod sheet_joints;
+mod shell_adaptive;
+mod shell_mesh;
+mod sides;
+mod skin;
 pub mod split;
 mod split_points;
 mod stdio;
+mod study_mesh;
 mod study_mesher;
 mod thickness;
 mod volume;
@@ -37,15 +49,19 @@ mod volume;
 pub mod testing;
 
 pub use assembly::mesh_assembly;
+pub use beam_mesh::mesh_frames;
 pub use bodies::{BodiesUpdate, CadBody, new_bodies, parts_of_file, read_bodies, replace_file};
 pub use build::{Solid, build_step, build_step_bodies};
+pub use cad_file::{CadFile, CadItem, CadItemKind, CadSurfaces, draw_lines, read_cad};
 pub use estimate::estimate_element_count;
 pub use fine::{
     BoxSide, CUT_FACES_FROM, CutFace, FaceInBox, FaceShare, FineArea, FineAreaMesh, LIMITED_NOTE,
     mesh_fine_area,
 };
 pub use import::{ImportedPart, import_cad};
-pub use joints::{JointUpdate, apply_with_joints, find_joints, with_joints};
+pub use joints::{JointUpdate, apply_with_joints, find_joints, joints_for_row, with_joints};
+pub use lines::{CadLines, MOST_TURN_DEG, SHORTEST_BEAM};
+pub use loose::{TOUCHING_LINES, TOUCHING_SHARE};
 pub use measure::{
     CadEdge, CadTopology, CadVertex, Circle, EdgeKind, ItemFacts, Measurement, PairFacts,
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, solid_topology, topology,
@@ -61,8 +77,18 @@ pub use section::{
     plane_from_axis, section_shape, suggest_axes,
 };
 pub use section_size::COARSE_NOTE_2D;
-pub use session::{is_available, library_path, wait_idle};
+pub use session::{FOLDED_ELEMENTS, POOR_SHAPES_NOTE, is_available, library_path, wait_idle};
+pub use sheet::{
+    COVERED, FaceThickness, NARROW, PickedShell, SAME_THICKNESS, SAMPLES, SAMPLES_CURVED,
+    SheetThickness, WallBehind, measure_thickness, pick_shell,
+};
+pub use shell_mesh::{
+    COARSE_BENDS_NOTE, FLAT_ELEMENTS_NOTE, LEAST_ON_BENDS, LONG_AND_THIN_NOTE, MOST_ELEMENTS,
+    ONE_SIDED_NOTE, SHELL_CURVATURE, SLIP, TIGHT_BENDS_NOTE, TIP_NOTE, UNCLEAR_SIDES_NOTE,
+    mesh_shell,
+};
 pub use stdio::reserve_stdout;
+pub use study_mesh::mesh_study;
 pub use study_mesher::GmshMesher;
 pub use volume::{
     COARSE_NOTE, UNMEASURED_NOTE, auto_size, auto_size_for_wall, automatic_element_size, mesh_part,

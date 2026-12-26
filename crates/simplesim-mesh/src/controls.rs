@@ -210,6 +210,121 @@ pub(crate) fn add_fields(
     Ok(fields)
 }
 
+/// The places in the settings of the controls that [`controls_on`] kept.
+pub(crate) struct Kept(Vec<usize>);
+
+impl Kept {
+    /// A message about a control with the number it has in the user's settings.
+    pub(crate) fn old(&self, message: &str) -> String {
+        let numbered = split_number(message).and_then(|(number, rest)| {
+            let place = self.0.get(number.checked_sub(1)?)?;
+            Some(format!("Mesh control {}{rest}", place + 1))
+        });
+        numbered.unwrap_or_else(|| message.to_owned())
+    }
+}
+
+/// The number of the control that a message is about, and what comes after it.
+fn split_number(message: &str) -> Option<(usize, &str)> {
+    let rest = message.strip_prefix("Mesh control ")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let (number, rest) = rest.split_at(digits);
+    Some((number.parse().ok()?, rest))
+}
+
+/// The number of the control that a message is about, from 1.
+pub(crate) fn control_number(message: &str) -> Option<usize> {
+    split_number(message).map(|x| x.0)
+}
+
+/// The settings for some parts of a study: without the controls on faces of other parts.
+pub(crate) fn controls_on(
+    settings: &MeshSettings,
+    is_own: impl Fn(PartId) -> bool,
+) -> (MeshSettings, Kept) {
+    let concerns = |c: &MeshControl| match &c.region {
+        MeshRegion::Target {
+            target: Target::Faces { part, .. },
+        } => is_own(*part),
+        _ => true,
+    };
+    let kept: Vec<usize> = (0..settings.controls.len())
+        .filter(|i| concerns(&settings.controls[*i]))
+        .collect();
+    let mut own = settings.clone();
+    own.controls.retain(concerns);
+    (own, Kept(kept))
+}
+
+/// [`Kept::old`] for an error.
+pub(crate) fn old_numbers(e: MeshError, kept: &Kept) -> MeshError {
+    match e {
+        MeshError::Input(m) => MeshError::Input(kept.old(&m)),
+        other => other,
+    }
+}
+
+/// How fast sizes grow away from a fine line on a shell: size per distance, that of the adaptive passes.
+pub(crate) const GROWTH: f64 = 0.3;
+
+/// A field with the size `inner` at some curves, given with their lengths, and sizes that grow from there
+/// to `outer`.
+pub(crate) fn add_growing(
+    s: &mut Session,
+    curves: &[(i32, f64)],
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let far = s.field_add("Distance")?;
+    let tags: Vec<f64> = curves.iter().map(|c| f64::from(c.0)).collect();
+    s.field_set_numbers(far, "CurvesList", &tags)?;
+    // Places closer together than the elements.
+    let longest = curves.iter().map(|c| c.1).fold(0.0, f64::max);
+    let sampling = (3.0 * longest / inner).ceil().clamp(20.0, 20_000.0);
+    s.field_set_number(far, "Sampling", sampling)?;
+    add_threshold(s, far, inner, outer)
+}
+
+/// The sizes of [`add_growing`] by the distance that the field `far` gives.
+pub(crate) fn add_threshold(
+    s: &mut Session,
+    far: i32,
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let f = s.field_add("Threshold")?;
+    s.field_set_number(f, "InField", f64::from(far))?;
+    s.field_set_number(f, "SizeMin", inner)?;
+    s.field_set_number(f, "SizeMax", outer)?;
+    s.field_set_number(f, "DistMin", 0.0)?;
+    s.field_set_number(f, "DistMax", (outer - inner).max(0.0) / GROWTH)?;
+    Ok(f64::from(f))
+}
+
+/// A field with the size `inner` on a surface (`dim` 2) or curve (1) and its border, and `outer`
+/// everywhere else. The mesh grows from there by itself.
+pub(crate) fn add_constant(
+    s: &mut Session,
+    dim: i32,
+    tag: i32,
+    inner: f64,
+    outer: f64,
+) -> Result<f64, MeshError> {
+    let f = s.field_add("Constant")?;
+    let list = if dim == 2 {
+        "SurfacesList"
+    } else {
+        "CurvesList"
+    };
+    s.field_set_numbers(f, list, &[f64::from(tag)])?;
+    s.field_set_number(f, "IncludeBoundary", 1.0)?;
+    s.field_set_number(f, "VIn", inner)?;
+    s.field_set_number(f, "VOut", outer)?;
+    Ok(f64::from(f))
+}
+
 /// Make the smallest of `fields` Gmsh's background size. Nothing is set without fields.
 pub(crate) fn set_background(s: &mut Session, fields: &[f64]) -> Result<(), MeshError> {
     if fields.is_empty() {
@@ -289,6 +404,9 @@ fn entity_tags(scope: &Scope, target: &Target, label: &str) -> Result<(i32, Vec<
         }
         (_, Target::PartEdges { .. }) => Err(MeshError::Input(format!(
             "{label} is on edges of the part. A mesh control goes on faces, a sphere or a box."
+        ))),
+        (_, Target::Beams { .. } | Target::BeamPoints { .. }) => Err(MeshError::Input(format!(
+            "{label} is on beams. A mesh control goes on faces, a sphere or a box."
         ))),
         (
             Scope::Volume { .. } | Scope::Volumes(_),

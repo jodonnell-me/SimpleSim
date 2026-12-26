@@ -62,7 +62,7 @@ Usage:
         --faces N,N                   (suggested round these faces)
         --hot-spot N                  (suggested round hot spot N of the study, 1 is the
                                       highest; the study is run to find it)
-      only 3D studies with one part and no connectors; quality high, size automatic and
+      only 3D studies with one solid part and no connectors; quality high, size automatic and
       cut check limit 5 % unless given
   simplesim-cli fine change <file.ssim> <fine model> [the options of fine add]
       --name renames; with --centre or --size alone the other stays
@@ -775,7 +775,7 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     let _ = writeln!(
         text,
         "Maximum von Mises stress: {:.6} MPa",
-        max(&results.von_mises)
+        results.highest_von_mises()
     );
     if p1.is_finite() && p3.is_finite() {
         let _ = writeln!(text, "Largest principal stress P1: {p1:.6} MPa");
@@ -803,7 +803,11 @@ fn results_text(study_name: &str, results: &RunResults, criterion: FosCriterion)
     match results.factor_of_safety_by(criterion) {
         Ok(fos) => {
             let label = criterion.label();
-            let min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            let mut min = fos.iter().copied().fold(f64::INFINITY, f64::min);
+            if criterion == FosCriterion::VonMises {
+                // Beams can have their lowest value between two nodes.
+                min = results.lowest_factor_of_safety().unwrap_or(min);
+            }
             if fos.iter().any(|v| v.is_nan()) {
                 let _ = writeln!(
                     text,
@@ -1445,12 +1449,18 @@ fn read_script(path: &Path) -> Result<Vec<Step>, CliError> {
         .into_iter()
         .enumerate()
         .map(|(index, value)| {
-            parse_step(value).map_err(|reason| {
-                CliError::Failed(format!(
-                    "Step {} is not a known command: {reason}",
-                    index + 1
-                ))
-            })
+            let number = index + 1;
+            let step = parse_step(value).map_err(|reason| {
+                CliError::Failed(format!("Step {number} is not a known command: {reason}"))
+            })?;
+            if let Step::Core(command) = &step
+                && let Some(why) = command.refused_from_json()
+            {
+                return Err(CliError::Failed(format!(
+                    "Step {number} cannot be used. {why} The step import_step reads a part's file."
+                )));
+            }
+            Ok(step)
         })
         .collect()
 }
@@ -1471,7 +1481,8 @@ fn parse_step(value: Value) -> Result<Step, String> {
             args: value,
         });
     }
-    if value.get("step").is_some() {
+    // Some commands have a field called "step" (a CAD file).
+    if value.get("command").is_none() && value.get("step").is_some() {
         let step = serde_json::from_value::<CliStep>(value).map_err(|e| e.to_string())?;
         Ok(match step {
             CliStep::ImportStep { name, path } => Step::Import { name, path },
@@ -1620,7 +1631,10 @@ fn apply_step(
     match step {
         Step::Core(command) => {
             let outcome = session.apply(*command).map_err(|e| e.to_string())?;
-            Ok((outcome.description, outcome.created))
+            let notes: String = (outcome.notes.iter())
+                .map(|n| format!("\n  Note: {n}"))
+                .collect();
+            Ok((format!("{}{notes}", outcome.description), outcome.created))
         }
         Step::Import { name, path } => {
             let file_path = script_dir.join(&path);
@@ -1698,6 +1712,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: StudyId(1),

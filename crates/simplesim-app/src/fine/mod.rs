@@ -186,8 +186,8 @@ pub(crate) fn shown(
 }
 
 /// Why this study cannot have a new fine model, in plain English; `None` when it can.
-pub fn refusal(study: &Study) -> Option<String> {
-    fine_model::refusal(study).or_else(|| {
+pub fn refusal(project: &Project, study: &Study) -> Option<String> {
+    fine_model::refusal(project, study).or_else(|| {
         study.part.is_none().then(|| {
             format!(
                 "Study '{}' has no part yet. Choose its part first.",
@@ -393,7 +393,7 @@ fn face_bounds(app: &SimpleSimApp, part: PartId, faces: &[FaceId]) -> Vec<(Point
 /// status line.
 fn able_study(app: &mut SimpleSimApp) -> Option<StudyId> {
     let study = app.doc.active_study()?;
-    match refusal(study) {
+    match refusal(app.doc.project(), study) {
         Some(why) => {
             app.status_note = why;
             None

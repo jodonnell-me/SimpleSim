@@ -44,6 +44,7 @@ pub struct Model {
 /// `verification/models/`).
 pub fn step_bytes(case: &Case) -> Result<Vec<u8>, String> {
     match &case.geometry {
+        Geometry::Surfaces { .. } => Err("FieldCraft has no shells".into()),
         Geometry::Built(solid) => simplesim_mesh::build_step(solid).map_err(|e| e.to_string()),
         Geometry::StepFile(name) => {
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -206,6 +207,7 @@ fn bracket() -> Model {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     };
     let (e, nu, rho) = material(&case);

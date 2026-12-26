@@ -216,7 +216,7 @@ pub fn replace(app: &mut SimpleSimApp, pending: Pending) -> Result<(), CommandEr
         sections: read.sections.edges,
     };
     let done = crate::part_edits::apply(&mut app.doc, vec![command])?;
-    let description = done.into_iter().next().map(|o| o.description);
+    let description = done.into_iter().next().map(|o| o.text());
     // The drawing read from the file is at the file's place; a moved part is read again.
     let moved = app
         .doc

@@ -228,7 +228,7 @@ fn hot_spots_section(app: &mut SimpleSimApp, ui: &mut Ui) {
         .then(|| app.results.results())
         .flatten()
         .and_then(|r| app.doc.project().study(r.study))
-        .map(crate::fine::refusal);
+        .map(|s| crate::fine::refusal(app.doc.project(), s));
     let mut look: Option<usize> = None;
     folded(
         ui,
@@ -532,6 +532,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             study: simplesim_core::StudyId(1),
             dimension: Dimension::Solid3d,
             inputs_hash: String::new(),

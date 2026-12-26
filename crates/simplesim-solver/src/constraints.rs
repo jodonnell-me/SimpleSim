@@ -111,6 +111,12 @@ impl Constraints {
         Ok(())
     }
 
+    /// Adds nodes without constraints behind the others, up to `n_nodes`.
+    pub fn grow(&mut self, n_nodes: usize) {
+        self.nodes
+            .resize(n_nodes.max(self.nodes.len()), NodeBuilder::default());
+    }
+
     /// Holds the directions of `node` that nothing holds yet at the movement `u` (mm), so
     /// that the node is held completely. The conditions already there stay as they are.
     /// Returns how far `u` is from them (mm: the length of the difference within the held

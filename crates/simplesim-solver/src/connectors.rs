@@ -41,6 +41,8 @@
 //!   under the head to the ring under the nut, or to the middle of the thread. The rings have
 //!   the inside of the hole and the outside of the head; the shank does not touch the hole.
 //!
+//! **On sheets** a hole is given by its round edge; `thin`, `holes` has the places.
+//!
 //! The bar is a beam with shear (Timoshenko). Its stiffness is the inverse of the movement of
 //! the end of a cantilever of length L under a force P and a moment M there,
 //! u = P (L³/3EI + L/κGA) + M L²/2EI and θ = P L²/2EI + M L/EI (beam theory: integrate
@@ -48,11 +50,12 @@
 //! round section (G. R. Cowper, J. Appl. Mech. 33 (1966) 335–340 — to be checked).
 
 use crate::coupling::cross;
-use crate::patches::{Axes, Patch, Shape, axes_along, ring_share};
+use crate::patches::{Axes, Patch, Shape, axes_along, ring_share, round_share};
 use crate::rigid::{Measure, Movements};
 use crate::solve::{Assembled, Factor, LinearSystem, SolveError, check_cancel};
 use crate::springs::Spring as Stiffness;
-use crate::surface::{add_scaled, dot, norm, sub};
+use crate::surface::{add_scaled, dot, norm, sub, unit};
+use crate::thin::{Grips, SheetHole, Thin};
 use crate::ties::TieMesh;
 use faer::Mat;
 use faer::prelude::Solve;
@@ -120,6 +123,9 @@ pub(crate) fn small_solve(a: &mut [f64], n: usize, b: &mut [f64], columns: usize
 struct Hold {
     /// Place of the part in `FeMesh::parts`.
     part: usize,
+    /// What it is of all that can move by itself: for a solid its part, for a sheet its piece
+    /// (`thin::Pieces`).
+    piece: usize,
     /// Which of the connector's targets.
     target: usize,
     /// The point its movements and forces are given for.
@@ -165,6 +171,8 @@ pub(crate) struct Connected<'a> {
     /// Bolts: "head" or "nut" and the share of its ring that is on the part, when clearly
     /// less than all of it.
     pub short_rings: Vec<(&'static str, f64)>,
+    /// Holes of a pin that are only a part of a circle: the number of the hole, and the share.
+    pub short_walls: Vec<ShortWall>,
     /// x: forces on the parts, one per movement held.
     x: Vec<f64>,
     q: Vec<f64>,
@@ -289,51 +297,97 @@ fn corners(project: &Project, mesh: &FeMesh, t: &Target) -> Vec<[usize; 3]> {
     list.into_iter().map(|t| t.0).collect()
 }
 
-/// The springs, pins and bolts of the study that are not switched off, in its order.
+/// The springs, pins and bolts of the study that are not switched off, in its order. `thin`: its
+/// sheets; `piece_of`: the piece of every node.
 pub(crate) fn build<'a>(
     project: &Project,
     study: &'a Study,
     tm: &TieMesh,
+    thin: &Thin,
+    piece_of: &[usize],
 ) -> Result<Vec<Connected<'a>>, SolveError> {
     let mut out = Vec::new();
+    let at = &mut Places {
+        project,
+        tm,
+        grips: Grips::new(thin),
+        piece_of,
+    };
     for c in study.assembly.connectors.iter().filter(|c| !c.suppressed) {
         out.push(match &c.kind {
             ConnectorKind::RigidLink(_) => continue,
-            ConnectorKind::Spring(s) => spring(project, tm, c, s)?,
-            ConnectorKind::Pin(p) => pin(project, tm, c, p)?,
-            ConnectorKind::Bolt(b) => bolt(project, tm, c, b)?,
+            ConnectorKind::Spring(s) => spring(at, c, s)?,
+            ConnectorKind::Pin(p) => pin(at, c, p)?,
+            ConnectorKind::Bolt(b) => bolt(at, c, b)?,
         });
     }
     Ok(out)
 }
 
-/// The place `target` (number `index`) of a connector, on the triangles `tris`.
-#[allow(clippy::too_many_arguments)]
-fn hold(
-    project: &Project,
-    tm: &TieMesh,
-    c: &Connector,
-    (index, target): (usize, &Target),
-    tris: &[[usize; 3]],
-    point: Point,
-    axes: &Axes,
-    shape: Shape,
-) -> Result<Hold, SolveError> {
-    let part = (project.target_part(target))
-        .and_then(|p| tm.mesh.parts.iter().position(|m| m.keys.part == p))
-        .ok_or_else(|| SolveError::EmptyTarget(c.name.clone()))?;
-    if tris.is_empty() {
-        return Err(SolveError::EmptyTarget(c.name.clone()));
+/// What the places of connectors are made from.
+struct Places<'p> {
+    project: &'p Project,
+    tm: &'p TieMesh<'p>,
+    grips: Grips<'p>,
+    piece_of: &'p [usize],
+}
+
+const TOO_THIN: &str = "its faces are too small or too thin to hold it";
+
+impl Places<'_> {
+    fn part(&self, c: &Connector, target: &Target) -> Result<usize, SolveError> {
+        (self.project.target_part(target))
+            .and_then(|p| self.tm.mesh.parts.iter().position(|m| m.keys.part == p))
+            .ok_or_else(|| SolveError::EmptyTarget(c.name.clone()))
     }
-    let patch = Patch::new(&tm.mesh.nodes, tris, tm.edges, point, axes, shape)?
-        .ok_or_else(|| refuse(c, "its faces are too small or too thin to hold it"))?;
-    Ok(Hold {
-        part,
-        target: index,
-        point,
-        patch,
-        held: (0..6).collect(),
-    })
+
+    /// The place `target` (number `index`) of a connector, on the triangles `tris` of a solid.
+    fn hold(
+        &self,
+        c: &Connector,
+        (index, target): (usize, &Target),
+        tris: &[[usize; 3]],
+        point: Point,
+        axes: &Axes,
+        shape: Shape,
+    ) -> Result<Hold, SolveError> {
+        let part = self.part(c, target)?;
+        if tris.is_empty() {
+            return Err(SolveError::EmptyTarget(c.name.clone()));
+        }
+        let (mesh, edges) = (self.tm.mesh, self.tm.edges);
+        let patch = Patch::new(&mesh.nodes, tris, edges, point, axes, shape)?
+            .ok_or_else(|| refuse(c, TOO_THIN))?;
+        Ok(Hold {
+            part,
+            piece: part,
+            target: index,
+            point,
+            patch,
+            held: (0..6).collect(),
+        })
+    }
+
+    /// The same on a sheet.
+    fn hold_sheet(
+        &self,
+        c: &Connector,
+        (index, target): (usize, &Target),
+        patch: Option<Patch>,
+        point: Point,
+    ) -> Result<Hold, SolveError> {
+        let patch = patch.ok_or_else(|| refuse(c, TOO_THIN))?;
+        let first = patch.nodes.first();
+        let first = first.ok_or_else(|| SolveError::EmptyTarget(c.name.clone()))?;
+        Ok(Hold {
+            part: self.part(c, target)?,
+            piece: self.piece_of[*first],
+            target: index,
+            point,
+            patch,
+            held: (0..6).collect(),
+        })
+    }
 }
 
 impl<'a> Connected<'a> {
@@ -365,6 +419,7 @@ impl<'a> Connected<'a> {
             section: None,
             hole: None,
             short_rings: Vec::new(),
+            short_walls: Vec::new(),
             x: vec![0.0; movements.len()],
             q: vec![0.0; n],
             pull: 0.0,
@@ -382,29 +437,21 @@ impl<'a> Connected<'a> {
     }
 }
 
-fn spring<'a>(
-    project: &Project,
-    tm: &TieMesh,
-    c: &'a Connector,
-    s: &Spring,
-) -> Result<Connected<'a>, SolveError> {
+fn spring<'a>(at: &mut Places, c: &'a Connector, s: &Spring) -> Result<Connected<'a>, SolveError> {
+    let project = at.project;
     let d = spring_direction(project, s).map_err(|why| refuse(c, &why))?;
     let axes = axes_along(d.to_array());
     let mut holds = Vec::new();
     for (i, t) in std::iter::once(&s.a).chain(&s.b).enumerate() {
         let empty = || SolveError::EmptyTarget(c.name.clone());
         let point = target_centre(project, t).ok_or_else(empty)?.to_array();
-        let tris = corners(project, tm.mesh, t);
-        holds.push(hold(
-            project,
-            tm,
-            c,
-            (i, t),
-            &tris,
-            point,
-            &axes,
-            Shape::Whole,
-        )?);
+        holds.push(if at.grips.on_sheet(project, t) {
+            let on = at.grips.faces(project, t, point, &axes)?;
+            at.hold_sheet(c, (i, t), on, point)?
+        } else {
+            let tris = corners(project, at.tm.mesh, t);
+            at.hold(c, (i, t), &tris, point, &axes, Shape::Whole)?
+        });
     }
     let points: Vec<Point> = holds.iter().map(|h| h.point).collect();
     let mut out = Connected::new(c, axes, holds, points.len());
@@ -440,12 +487,55 @@ fn spring<'a>(
     Ok(out)
 }
 
-fn pin<'a>(
+/// A wall of a pin that goes only partly round.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShortWall {
+    /// Which of its holes.
+    pub hole: usize,
+    /// The share of a full circle.
+    pub share: f64,
+    /// The hole itself goes all round: the rest of its wall is not picked.
+    pub goes_on: bool,
+}
+
+/// Whether the round edges of the part at a hole make a full circle, picked or not. `ends`: where the
+/// hole is along the line of the pin.
+fn goes_all_round(
     project: &Project,
-    tm: &TieMesh,
-    c: &'a Connector,
-    p: &Pin,
-) -> Result<Connected<'a>, SolveError> {
+    t: &Target,
+    (origin, d): (Point, Point),
+    ends: [f64; 2],
+) -> bool {
+    let Some(part) = project.target_part(t).and_then(|p| project.part(p)) else {
+        return false;
+    };
+    let near = assembly::GAP_LIMIT_MIN;
+    let radius = (project.target_faces(t).iter())
+        .find_map(|f| f.radius)
+        .or_else(|| simplesim_core::bolt_holes::circle_of(project, t).map(|(_, c)| c.radius));
+    // Arcs with one middle: how far along the pin, and their lengths together.
+    let mut rounds: Vec<(f64, f64)> = Vec::new();
+    for e in part.edges.iter() {
+        let Some(c) = e.circle else { continue };
+        let from = sub(c.centre.to_array(), origin);
+        let z = dot(from, d);
+        let beside = norm(add_scaled(from, -z, d));
+        let square = dot(c.normal.to_array(), d).abs() > 1.0 - 1e-6;
+        let same = radius.is_some_and(|r| (r - c.radius).abs() < near);
+        if !(square && same && beside < near && z > ends[0] - near && z < ends[1] + near) {
+            continue;
+        }
+        match rounds.iter_mut().find(|r| (r.0 - z).abs() < near) {
+            Some(r) => r.1 += e.length,
+            None => rounds.push((z, e.length)),
+        }
+    }
+    let whole = radius.map_or(f64::INFINITY, |r| 2.0 * PI * r);
+    rounds.iter().any(|r| r.1 > WHOLE_RING * whole)
+}
+
+fn pin<'a>(at: &mut Places, c: &'a Connector, p: &Pin) -> Result<Connected<'a>, SolveError> {
+    let (project, tm) = (at.project, at.tm);
     let axis = pin_axis(project, p).map_err(|why| refuse(c, &why))?;
     let diameter = pin_diameter(project, p)
         .ok_or_else(|| refuse(c, "the diameter of its holes is not known"))?;
@@ -454,7 +544,30 @@ fn pin<'a>(
     let along = |x: Point| dot(sub(x, origin), d);
     // Every separate hole is a place of its own: a fork has two.
     let mut found: Vec<(f64, Hold)> = Vec::new();
+    let mut short_walls: Vec<ShortWall> = Vec::new();
+    // `ends`: where the wall is along the pin.
+    let mut check_wall = |hole: usize, share: f64, ends: [f64; 2]| {
+        if share < WHOLE_RING && short_walls.iter().all(|w| w.hole != hole) {
+            let goes_on = goes_all_round(project, &p.holes[hole], (origin, d), ends);
+            short_walls.push(ShortWall {
+                hole,
+                share,
+                goes_on,
+            });
+        }
+    };
     for (i, t) in p.holes.iter().enumerate() {
+        if at.grips.on_sheet(project, t) {
+            let hole = at.grips.hole(project, &c.name, t)?;
+            let z = along(hole.middle);
+            let point = add_scaled(origin, z, d);
+            let pieces = hole.around.iter().map(|p| p.as_slice());
+            let half = 0.5 * hole.thickness;
+            check_wall(i, round_share(pieces, point, &axes), [z - half, z + half]);
+            let on = at.grips.wall(&hole, point, &axes)?;
+            found.push((z, at.hold_sheet(c, (i, t), on, point)?));
+            continue;
+        }
         let mut tris = corners(project, tm.mesh, t);
         let ends = |t: &[usize; 3]| {
             let z = t.map(|n| along(tm.mesh.nodes[n]));
@@ -472,7 +585,10 @@ fn pin<'a>(
             let z = 0.5 * (lo + hi);
             let point = add_scaled(origin, z, d);
             let own = &tris[from..to];
-            let h = hold(project, tm, c, (i, t), own, point, &axes, Shape::Wall)?;
+            let pieces: Vec<[Point; 3]> = own.iter().map(|t| t.map(|n| tm.mesh.nodes[n])).collect();
+            let pieces = pieces.iter().map(|p| p.as_slice());
+            check_wall(i, round_share(pieces, point, &axes), [lo, hi]);
+            let h = at.hold(c, (i, t), own, point, &axes, Shape::Wall)?;
             found.push((z, h));
             from = to;
         }
@@ -485,9 +601,9 @@ fn pin<'a>(
     let mut z: Vec<f64> = Vec::new();
     let mut node = Vec::new();
     let mut holds = Vec::new();
-    for (i, (at, mut h)) in found.into_iter().enumerate() {
-        if z.last().is_none_or(|l| at - l > 0.01 * diameter) {
-            z.push(at);
+    for (i, (level, mut h)) in found.into_iter().enumerate() {
+        if z.last().is_none_or(|l| level - l > 0.01 * diameter) {
+            z.push(level);
         }
         node.push(z.len() - 1);
         h.held = (0..6)
@@ -520,11 +636,16 @@ fn pin<'a>(
             add_between(&mut out.k, n, (i, &arm(&axes, w[0], w[1])), i + 1, &tip);
         }
     }
+    out.short_walls = short_walls;
     out.stations = stations;
     out.section = Some((area, material.and_then(|m| m.yield_strength)));
     let largest = (p.holes.iter())
         .flat_map(|t| project.target_faces(t))
         .filter_map(|f| f.radius);
+    let round = (p.holes.iter())
+        .filter_map(|t| simplesim_core::bolt_holes::circle_of(project, t))
+        .map(|(_, c)| c.radius);
+    let largest = largest.chain(round);
     out.hole = Some(largest.fold(0.5 * diameter, f64::max) * 2.0);
     Ok(out)
 }
@@ -544,14 +665,20 @@ fn seat(
     let Some(p) = project.part(*part) else {
         return Vec::new();
     };
+    // Two holes on one bolt may be a little off one line, which tilts a short bolt. The face is then
+    // square to its own hole, and level with the edge along its own normal: its middle can be far away.
+    let axis = simplesim_core::bolt_holes::circle_of(project, t)
+        .and_then(|(_, c)| unit(c.normal.to_array()));
+    let edge = axis.map(|a| if dot(a, out) < 0.0 { a.map(|v| -v) } else { a });
     (p.faces.iter())
         .filter(|f| f.kind == FaceKind::Plane)
         .filter(|f| {
-            let square = f
-                .normal
-                .is_some_and(|n| dot(n.to_array(), out) > 1.0 - 1e-6);
-            let off = dot(sub(f.centroid.to_array(), centre), out).abs();
-            square && off < assembly::GAP_LIMIT_MIN
+            let level = |way: Point| {
+                let square = (f.normal).is_some_and(|n| dot(n.to_array(), way) > 1.0 - 1e-6);
+                let off = dot(sub(f.centroid.to_array(), centre), way).abs();
+                square && off < assembly::GAP_LIMIT_MIN
+            };
+            level(out) || edge.is_some_and(level)
         })
         .filter_map(|f| mesh.face_tris.get(&mesh.face_key(*part, f.id)?))
         .flatten()
@@ -559,21 +686,47 @@ fn seat(
         .collect()
 }
 
-/// A ring under a head or nut with less than this share of its area on the part is reported.
+/// A ring under a head or nut with less than this share of its area on the part is reported, and a hole
+/// of a pin that goes less far round.
 /// A whole one is measured within about half a percent ([`ring_share`]).
 const WHOLE_RING: f64 = 0.95;
 
-fn bolt<'a>(
-    project: &Project,
-    tm: &TieMesh,
-    c: &'a Connector,
-    b: &Bolt,
-) -> Result<Connected<'a>, SolveError> {
+fn bolt<'a>(at: &mut Places, c: &'a Connector, b: &Bolt) -> Result<Connected<'a>, SolveError> {
+    let (project, tm) = (at.project, at.tm);
     let place = bolt_place(project, b).map_err(|why| refuse(c, &why))?;
-    let (head, end) = (place.head.to_array(), place.end.to_array());
-    let d = place.direction.to_array();
+    let (mut head, mut end) = (place.head.to_array(), place.end.to_array());
+    let mut d = place.direction.to_array();
+    // The CAD data does not always say how thick the sheet round an edge is; the mesh does.
+    let sheet = |t: &Target| -> Result<Option<SheetHole>, SolveError> {
+        let on = at.grips.on_sheet(project, t);
+        on.then(|| at.grips.hole(project, &c.name, t)).transpose()
+    };
+    let sheets = [
+        sheet(&b.head)?,
+        match &b.end {
+            BoltEnd::Nut { edge } => sheet(edge)?,
+            BoltEnd::Thread { .. } => None,
+        },
+    ];
+    if sheets.iter().any(Option::is_some) {
+        let from = sheets[0].as_ref().map_or(head, |s| s.middle);
+        let to = sheets[1].as_ref().map_or(end, |s| s.middle);
+        // Along the hole of a sheet, not from one middle to the other: the holes may be a little off
+        // one line, which on thin sheets would tilt the bolt a lot.
+        let way = sub(to, from);
+        let axis = (sheets.iter().flatten()).find_map(|s| unit(s.axis));
+        let far = axis.map(|a| dot(way, a));
+        (d, _) = (axis.zip(far))
+            .filter(|(_, far)| far.abs() > assembly::GAP_LIMIT_MIN)
+            .map(|(a, far)| (a.map(|v| v * far.signum()), far))
+            .ok_or_else(|| refuse(c, "its head and its other end are at the same place"))?;
+        let half = |s: &Option<SheetHole>| s.as_ref().map_or(0.0, |s| 0.5 * s.thickness);
+        head = add_scaled(from, -half(&sheets[0]), d);
+        end = add_scaled(from, dot(way, d) + half(&sheets[1]), d);
+    }
     let axes = axes_along(d);
-    let ring = Shape::Ring(0.5 * b.size.head_diameter());
+    let radius = 0.5 * b.size.head_diameter();
+    let ring = Shape::Ring(radius);
     let flat = |tris: Vec<[usize; 3]>, what: &str| {
         if tris.is_empty() {
             return Err(refuse(
@@ -594,27 +747,35 @@ fn bolt<'a>(
             short_rings.push((what, share));
         }
     };
-    let tris = flat(seat(project, tm.mesh, &b.head, head, d.map(|v| -v)), "head")?;
-    check_ring("head", &tris, head, place.head_hole);
-    let mut holds = vec![hold(
-        project,
-        tm,
-        c,
-        (0, &b.head),
-        &tris,
-        head,
-        &axes,
-        ring,
+    let mut clamp = |at: &mut Places,
+                     (i, t, what): (usize, &Target, &'static str),
+                     (point, out): (Point, Point),
+                     hole: f64|
+     -> Result<Hold, SolveError> {
+        let Some(own) = &sheets[i] else {
+            let tris = flat(seat(project, tm.mesh, t, point, out), what)?;
+            check_ring(what, &tris, point, hole);
+            return at.hold(c, (i, t), &tris, point, &axes, ring);
+        };
+        let found = at
+            .grips
+            .ring(project, t, own, (out, radius), point, &axes)?;
+        let (on, tris) = found.ok_or_else(|| refuse(c, TOO_THIN))?;
+        check_ring(what, &tris, point, hole);
+        at.hold_sheet(c, (i, t), Some(on), point)
+    };
+    let up = d.map(|v| -v);
+    let mut holds = vec![clamp(
+        at,
+        (0, &b.head, "head"),
+        (head, up),
+        place.head_hole,
     )?];
     holds.push(match &b.end {
-        BoltEnd::Nut { edge } => {
-            let tris = flat(seat(project, tm.mesh, edge, end, d), "nut")?;
-            check_ring("nut", &tris, end, place.end_hole);
-            hold(project, tm, c, (1, edge), &tris, end, &axes, ring)?
-        }
+        BoltEnd::Nut { edge } => clamp(at, (1, edge, "nut"), (end, d), place.end_hole)?,
         BoltEnd::Thread { hole } => {
             let tris = corners(project, tm.mesh, hole);
-            hold(project, tm, c, (1, hole), &tris, end, &axes, Shape::Whole)?
+            at.hold(c, (1, hole), &tris, end, &axes, Shape::Whole)?
         }
     });
     let (e, nu) =
@@ -673,7 +834,7 @@ impl Connected<'_> {
 
     fn measure(&self, h: &Hold, component: usize) -> Measure {
         Measure {
-            part: h.part,
+            part: h.piece,
             point: h.point,
             dir: self.axes[component % 3],
             turn: component > 2,

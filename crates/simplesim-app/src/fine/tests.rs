@@ -811,7 +811,7 @@ fn a_study_that_cannot_have_fine_models_says_why_and_stays_unchanged() {
     let _idle = WaitForGmsh;
     let mut w = Window::three();
     let study = study_id(&w);
-    let why = crate::fine::refusal(w.app.doc.active_study().unwrap()).unwrap();
+    let why = crate::fine::refusal(w.app.doc.project(), w.app.doc.active_study().unwrap()).unwrap();
     assert!(why.contains("several parts"), "{why}");
     let before = w.app.doc.project().clone();
     crate::fine::add(&mut w.app, study);
@@ -829,6 +829,6 @@ fn a_study_that_cannot_have_fine_models_says_why_and_stays_unchanged() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plate-2d.ssim");
     w.app.open_path(&flat);
     w.frames(3);
-    let why = crate::fine::refusal(w.app.doc.active_study().unwrap()).unwrap();
+    let why = crate::fine::refusal(w.app.doc.project(), w.app.doc.active_study().unwrap()).unwrap();
     assert!(why.contains("is 2D"), "{why}");
 }

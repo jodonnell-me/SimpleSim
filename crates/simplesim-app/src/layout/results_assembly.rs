@@ -102,23 +102,32 @@ fn part_block(ui: &mut Ui, units: DisplayUnits, p: &PartResult) {
     ui.add_space(4.0);
 }
 
-fn joint_block(ui: &mut Ui, units: DisplayUnits, a: &AssemblyResults, j: &JointResult) {
+fn joint_block(ui: &mut Ui, units: DisplayUnits, j: &JointResult) {
     ui.label(RichText::new(&j.name).strong());
     let how = match j.method {
         JointMethod::SharedMesh => "one shared mesh",
         JointMethod::Tied => "two meshes tied by calculation",
     };
     row(ui, "Kind", format!("{}, {how}", j.kind.label()));
-    let first = a
-        .part(j.parts[0])
-        .map_or("the first side", |p| p.name.as_str());
+    let first = &j.names[0];
     row(
         ui,
         &format!("Force on '{first}'"),
         vector(units, Quantity::Force, j.force),
     );
     row(ui, "Moment", vector(units, Quantity::Moment, j.moment));
-    row(ui, "Joined area", units.value_text(Quantity::Area, j.area));
+    match j.length {
+        Some(l) => row(ui, "Joined length", units.value_text(Quantity::Length, l)),
+        None if j.area > 0.0 => row(ui, "Joined area", units.value_text(Quantity::Area, j.area)),
+        None => {}
+    }
+    if let Some(d) = j.distance {
+        row(
+            ui,
+            "Distance of the middles",
+            units.value_text(Quantity::Length, d),
+        );
+    }
     row(ui, "Largest gap", units.value_text(Quantity::Length, j.gap));
     if let Some(p) = j.pulls {
         ui.label(format!(
@@ -223,7 +232,7 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
     if !a.joints.is_empty() {
         group(ui, format!("Joints ({})", a.joints.len()), &mut |ui| {
             for j in &a.joints {
-                joint_block(ui, units, a, j);
+                joint_block(ui, units, j);
             }
         });
     }

@@ -211,7 +211,7 @@ fn not_invertible() -> SolveError {
 
 /// Monomials of degree ≤ 2 in `dim` (2 or 3) coordinates at `x`: 1, x, y, x², xy, y²
 /// (6 terms) or 1, x, y, z, x², y², z², xy, yz, zx (10 terms). Returns the count.
-fn quadratic_basis(dim: usize, x: [f64; 3]) -> ([f64; 10], usize) {
+pub(crate) fn quadratic_basis(dim: usize, x: [f64; 3]) -> ([f64; 10], usize) {
     let mut p = [0.0; 10];
     if dim == 2 {
         p[..6].copy_from_slice(&[1.0, x[0], x[1], x[0] * x[0], x[0] * x[1], x[1] * x[1]]);
@@ -236,7 +236,7 @@ fn quadratic_basis(dim: usize, x: [f64; 3]) -> ([f64; 10], usize) {
 /// Solves the `n × n` system `a x = b` (each of `C` right-hand sides) by Gaussian
 /// elimination with partial pivoting; `None` when a pivot is not above 1e-10 × the
 /// largest diagonal entry (the patch's points do not fix a quadratic).
-fn solve_small<const C: usize>(
+pub(crate) fn solve_small<const C: usize>(
     n: usize,
     mut a: [[f64; 10]; 10],
     mut b: [[f64; C]; 10],

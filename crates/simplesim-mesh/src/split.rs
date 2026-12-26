@@ -1011,6 +1011,10 @@ fn open_one(s: &mut Session, file: &TempFile, part: &Part) -> Result<i32, MeshEr
 /// divided faces, under the ids of `Part::faces` and `Part::edges`. Everything that draws
 /// or picks on a part of a project uses this.
 pub fn import_part(part: &Part) -> Result<ImportedPart, MeshError> {
+    let source = part.shell.as_ref().map(|s| s.source);
+    if source == Some(simplesim_core::ShellSource::SurfaceFile) {
+        return crate::cad_file::import_surface_part(part);
+    }
     if part.split_lines.is_empty() {
         if part.body.is_none() && part.placement.is_none() {
             return crate::import_cad(&part.step.file_name, &part.step.bytes);

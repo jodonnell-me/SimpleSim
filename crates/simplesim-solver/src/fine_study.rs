@@ -136,7 +136,7 @@ fn run(
 ) -> Result<FineModelResults, RunError> {
     let (s, model) = (project.fine_model(request.model)).ok_or(RunError::NoFineModel)?;
     let refuse = |why: String| RunError::Solve(SolveError::NotSupported(why));
-    if let Some(why) = fine_model::refusal(s) {
+    if let Some(why) = fine_model::refusal(project, s) {
         return Err(refuse(why));
     }
     if let Some(why) = model.problems().into_iter().next() {
@@ -332,6 +332,7 @@ fn put_together(project: &Project, s: &Study, area: AreaMesh, fine: FineRun) -> 
         error_estimate,
         adaptive: None,
         assembly: None,
+        thin: None,
     };
     Together { results, outcome }
 }

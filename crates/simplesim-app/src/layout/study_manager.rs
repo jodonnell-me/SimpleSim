@@ -517,7 +517,7 @@ fn add_fine_entry(ui: &mut Ui, project: &Project, study: StudyId, g: &mut Gestur
     let Some(s) = project.study(study) else {
         return;
     };
-    let why = crate::fine::refusal(s);
+    let why = crate::fine::refusal(project, s);
     let button = ui.add_enabled(why.is_none(), egui::Button::new("Add fine model…"));
     let button = match why {
         Some(why) => button.on_disabled_hover_text(why),

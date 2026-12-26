@@ -21,6 +21,7 @@ mod nafems_le10;
 mod nafems_le1_2d;
 mod nafems_le3;
 mod nafems_le5;
+mod nafems_shells;
 mod orthotropic_hole;
 mod remote;
 mod sphere;
@@ -51,6 +52,7 @@ pub use nafems_le1_2d::nafems_le1_2d;
 pub use nafems_le3::nafems_le3;
 pub use nafems_le5::nafems_le5;
 pub use nafems_le10::{line_ee, line_support, nafems_le10};
+pub use nafems_shells::{nafems_le3_shell, nafems_le5_shell};
 pub use orthotropic_hole::orthotropic_hole_2d;
 pub use remote::{bearing_plate, remote_cantilever, torsion_remote};
 pub use sphere::sphere;
@@ -86,6 +88,8 @@ pub fn all() -> Vec<Case> {
         torsion(),
         nafems_le5(),
         nafems_le3(),
+        nafems_le5_shell(),
+        nafems_le3_shell(),
         nafems_le1_2d(),
         lame_axisym(),
         lame_plane_strain(),

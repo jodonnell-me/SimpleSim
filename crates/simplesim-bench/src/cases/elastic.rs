@@ -101,6 +101,7 @@ pub fn elastic_bar() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }
@@ -137,6 +138,7 @@ pub fn elastic_bar_2d() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: t },
             section: SectionSpec {
@@ -193,6 +195,7 @@ pub fn elastic_rod_axisym() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::Axisymmetric,
             section: SectionSpec {

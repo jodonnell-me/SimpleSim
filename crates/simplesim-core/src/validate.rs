@@ -15,7 +15,9 @@
 //! none until it is updated). Likewise edges of a 3D part (`Target::PartEdges`) must be
 //! CAD edges of the part when its edges are known (a part from a version 4 file has
 //! none), and only fixed supports and prescribed movements may hold them (see
-//! [`edge_kind_problem`]); loads and mesh controls go on faces.
+//! [`edge_kind_problem`]); loads and mesh controls go on faces. On a part calculated as a
+//! shell a load may go on edges too, and beams and points of a frame take some fixtures and
+//! loads: see [`load_target_problem`] and [`beam_fixture_problem`].
 //!
 //! [`Project::warnings`] lists things that leave the project valid (it can still be
 //! saved and changed) but must be fixed before a study runs: a face group or a face
@@ -58,6 +60,8 @@ impl Project {
         }
         self.check_format7(&mut out);
         crate::assembly::check(self, &mut out);
+        crate::shell::check(self, &mut out);
+        crate::beams::check(self, &mut out);
         crate::split::check_splits(self, &mut out);
         crate::fine_model::check(self, &mut out);
         out.into_iter().map(|message| Problem { message }).collect()
@@ -84,11 +88,23 @@ impl Project {
                 out.push(needs_edges(&format!("Edge group '{}'", g.name)));
             }
         }
+        for p in &self.parts {
+            out.extend(crate::shell::problems(p));
+        }
+        for f in &self.frames {
+            out.extend(crate::beams::problems(f));
+            out.extend(crate::beams::double_points(f));
+        }
         let empty = |t: &Target| matches!(t, Target::Faces { faces, .. } if faces.is_empty());
         let no_edges = |t: &Target| match t {
             Target::PartEdges { edges, .. } => edges.is_empty(),
             Target::Edges { edges, .. } => edges.is_empty(),
             _ => false,
+        };
+        let no_beams = |who: &str, t: &Target| match t {
+            Target::Beams { beams, .. } if beams.is_empty() => Some(needs(who, "beams")),
+            Target::BeamPoints { points, .. } if points.is_empty() => Some(needs(who, "points")),
+            _ => None,
         };
         for c in &self.fixture_cells {
             for f in c.fixtures.iter().filter(|f| !f.suppressed) {
@@ -97,6 +113,7 @@ impl Project {
                 } else if no_edges(&f.target) {
                     out.push(needs_edges(&format!("Fixture '{}'", f.name)));
                 }
+                out.extend(no_beams(&format!("Fixture '{}'", f.name), &f.target));
             }
         }
         for study in &self.studies {
@@ -110,6 +127,7 @@ impl Project {
                 } else if no_edges(&l.target) {
                     out.push(needs_edges(&format!("Load '{}'", l.name)));
                 }
+                out.extend(no_beams(&format!("Load '{}'", l.name), &l.target));
             }
         }
         for c in &self.mesh_cells {
@@ -178,7 +196,9 @@ impl Project {
             edge_groups,
             studies,
             coordinate_systems,
-            design_studies
+            design_studies,
+            frames,
+            cross_sections
         );
         for c in &self.fixture_cells {
             all.extend(c.fixtures.iter().map(|f| (f.id.0, f.name.as_str())));
@@ -280,6 +300,12 @@ impl Project {
             for m in &c.settings.controls {
                 if let MeshRegion::Target { target } = &m.region {
                     self.check_target(target, &format!("A mesh control in '{}'", c.name), out);
+                    if matches!(target, Target::Beams { .. } | Target::BeamPoints { .. }) {
+                        out.push(format!(
+                            "A mesh control in '{}' is on beams. Mesh controls go on faces.",
+                            c.name
+                        ));
+                    }
                 }
             }
         }
@@ -291,16 +317,18 @@ impl Project {
                 {
                     out.push(format!("Fixture '{}' is on edges, but {why}", f.name));
                 }
+                if matches!(f.target, Target::Beams { .. } | Target::BeamPoints { .. })
+                    && let Some(why) = beam_fixture_problem(&f.kind)
+                {
+                    out.push(format!("Fixture '{}' is on beams, but {why}", f.name));
+                }
             }
         }
         for c in &self.load_cells {
             for l in &c.loads {
                 self.check_target(&l.target, &format!("Load '{}'", l.name), out);
-                if matches!(l.target, Target::PartEdges { .. }) {
-                    out.push(format!(
-                        "Load '{}' is on edges of the part. Loads go on faces: pick faces instead.",
-                        l.name
-                    ));
+                if let Some(why) = load_target_problem(self, &l.kind, &l.target) {
+                    out.push(format!("Load '{}' {why}", l.name));
                 }
             }
         }
@@ -317,6 +345,8 @@ impl Project {
                                 "{who} uses face {}, which is not on part '{}'.",
                                 f.0, p.name
                             ));
+                        } else if p.shell.as_ref().is_some_and(|s| s.face(*f).is_none()) {
+                            out.push(crate::shell::not_in_shell(who, "face", f.0, &p.name));
                         }
                     }
                 }
@@ -359,10 +389,34 @@ impl Project {
                                 "{who} uses edge {}, which is not on part '{}'.",
                                 e.0, p.name
                             ));
+                        } else if p.shell.as_ref().is_some_and(|s| !s.has_edge(*e)) {
+                            out.push(crate::shell::not_in_shell(who, "edge", e.0, &p.name));
                         }
                     }
                 }
                 Some(_) => {}
+            },
+            Target::Beams { frame, beams } => match self.frame(*frame) {
+                None => out.push(format!("{who} uses frame {frame}, which does not exist.")),
+                Some(f) => {
+                    for b in beams.iter().filter(|b| f.beam(**b).is_none()) {
+                        out.push(format!(
+                            "{who} uses beam {}, which is not in frame '{}'.",
+                            b.0, f.name
+                        ));
+                    }
+                }
+            },
+            Target::BeamPoints { frame, points } => match self.frame(*frame) {
+                None => out.push(format!("{who} uses frame {frame}, which does not exist.")),
+                Some(f) => {
+                    for x in points.iter().filter(|x| f.point(**x).is_none()) {
+                        out.push(format!(
+                            "{who} uses point {}, which is not in frame '{}'.",
+                            x.0, f.name
+                        ));
+                    }
+                }
             },
         }
     }
@@ -634,13 +688,18 @@ impl Project {
         out: &mut Vec<String>,
     ) {
         let bad = match t {
-            Target::Faces { .. } | Target::FaceGroup { .. } | Target::PartEdges { .. } => two_d,
+            Target::Faces { .. }
+            | Target::FaceGroup { .. }
+            | Target::PartEdges { .. }
+            | Target::Beams { .. }
+            | Target::BeamPoints { .. } => two_d,
             Target::Edges { .. } | Target::EdgeGroup { .. } => !two_d,
             Target::Body => false,
         };
         if bad {
             let (is, wants) = match (two_d, t) {
                 (true, Target::PartEdges { .. }) => ("edges of the 3D part", "edges"),
+                (true, Target::Beams { .. } | Target::BeamPoints { .. }) => ("beams", "edges"),
                 (true, _) => ("faces", "edges"),
                 (false, _) => ("edges", "faces"),
             };
@@ -671,6 +730,86 @@ pub fn edge_kind_problem(kind: &FixtureKind) -> Option<&'static str> {
             "a cylindrical fixture holds a round face about its axis, so it needs faces. On edges use Fixed or Set movement.",
         ),
     }
+}
+
+/// Why a fixture of `kind` cannot hold beams or points of a frame, or `None` when it can.
+/// Fixed stops moving and turning; a set movement never stops turning, so 0 in all three
+/// directions holds a point in place and leaves it free to turn.
+pub fn beam_fixture_problem(kind: &FixtureKind) -> Option<&'static str> {
+    match kind {
+        FixtureKind::Fixed | FixtureKind::Displacement { .. } => None,
+        FixtureKind::Roller => Some(
+            "a roller slides along a face, so it needs faces. On beams use Fixed or Set movement.",
+        ),
+        FixtureKind::Hinge => Some(
+            "a hinge turns about the axis of a round face, so it needs faces. On beams use Set movement with 0 in every direction, which leaves the beam free to turn.",
+        ),
+        FixtureKind::Elastic { .. } => Some(
+            "an elastic support has a stiffness per area, so it needs faces. On beams use Fixed or Set movement.",
+        ),
+        FixtureKind::Cylindrical { .. } => Some(
+            "a cylindrical fixture holds a round face about its axis, so it needs faces. On beams use Fixed or Set movement.",
+        ),
+    }
+}
+
+/// Why a load of `kind` cannot act on `target`, as the rest of a sentence that starts with
+/// the load, or `None` when it can. This decides for edges of a part, beams and points of a
+/// frame (faces and the whole model are as before):
+///
+/// | Target | Loads |
+/// |---|---|
+/// | edges of a solid | none |
+/// | edges of a shell | a force with a direction, a torque |
+/// | beams, along their length | a force with a direction |
+/// | points of a frame | a force with a direction, a torque (a moment at the point) |
+pub fn load_target_problem(p: &Project, kind: &LoadKind, target: &Target) -> Option<String> {
+    let (on, one, torque) = match target {
+        Target::PartEdges { part, .. } if p.is_shell(*part) => ("edges", "edge", true),
+        Target::PartEdges { .. } => {
+            return Some("is on edges of the part. Loads go on faces: pick faces instead.".into());
+        }
+        Target::Beams { .. } => ("beams", "beam", false),
+        Target::BeamPoints { .. } => ("points of a frame", "point", true),
+        _ => return None,
+    };
+    let why = match kind {
+        LoadKind::Force {
+            direction: ForceDirection::Vector { .. },
+            ..
+        } => return None,
+        LoadKind::Torque { .. } if torque => return None,
+        LoadKind::Force { .. } => {
+            return Some(format!(
+                "is on {on}, and a force square to a face needs a face. Give the force a \
+                 direction."
+            ));
+        }
+        LoadKind::Torque { .. } => {
+            return Some(
+                "is a torque on beams. Put a torque on points of the frame instead.".into(),
+            );
+        }
+        LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
+            format!(
+                "acts on an area, and {} {one} has none",
+                if one == "edge" { "an" } else { "a" }
+            )
+        }
+        LoadKind::Bearing { .. } => "presses on a round face".into(),
+        LoadKind::Remote { .. } => "is joined to faces".into(),
+        LoadKind::Gravity { .. } | LoadKind::Centrifugal { .. } => {
+            return Some(format!(
+                "is on {on}, but it acts on the whole model. Do not pick anything for it."
+            ));
+        }
+    };
+    Some(format!("is on {on}, but it {why}. Use a force there."))
+}
+
+/// The "needs beams" and "needs points" messages (as [`needs_faces`]).
+fn needs(who: &str, what: &str) -> String {
+    format!("{who} needs {what}: it has none. Pick its {what} again, or delete it.")
 }
 
 /// The "needs faces" message for an item with an empty face list (for example after a
@@ -924,7 +1063,8 @@ impl Project {
                 Some(g) => (g.part, g.faces.clone()),
                 None => return, // reported as a missing group
             },
-            Target::PartEdges { .. } => return, // reported by edge_kind_problem
+            // Reported by `edge_kind_problem` and `beam_fixture_problem`.
+            Target::PartEdges { .. } | Target::Beams { .. } | Target::BeamPoints { .. } => return,
             _ => {
                 out.push(format!(
                     "{who} is a cylindrical fixture, so it needs round faces."

@@ -29,7 +29,6 @@
 use crate::ids::EdgeId;
 use crate::model::Dimension;
 use crate::run::{FeMesh, PlaneFrame, Point, RunResults, TET_EDGES};
-use crate::stress::principal_stresses;
 use crate::units::Quantity;
 
 /// How far outside an element (as a fraction of its height, in barycentric terms) a point
@@ -700,7 +699,7 @@ impl ResultField {
     pub fn values(self, r: &RunResults) -> Result<Vec<f64>, String> {
         let comp = |k: usize| r.stress.iter().map(|s| s[k]).collect();
         let disp = |k: usize| r.displacement.iter().map(|u| u[k]).collect();
-        let principal = |k: usize| r.stress.iter().map(|s| principal_stresses(s)[k]).collect();
+        let principal = |k: usize| r.principal_stresses().iter().map(|p| p[k]).collect();
         Ok(match self {
             Self::Displacement => r.displacement_magnitude(),
             Self::DisplacementX => disp(0),
@@ -761,6 +760,14 @@ pub struct FieldSampler<'a> {
 impl<'a> FieldSampler<'a> {
     /// A sampler of `field` in `results`, or the reason the field is not available.
     pub fn new(results: &'a RunResults, field: ResultField) -> Result<Self, String> {
+        let mesh = &results.mesh;
+        if mesh.tets.is_empty() && !mesh.is_2d() && mesh.has_shells_or_beams() {
+            return Err(
+                "Values at points and along lines do not work for shells and beams yet. Look at \
+                 the values at the nodes of the mesh."
+                    .into(),
+            );
+        }
         let (values, yield_strength) = match field {
             ResultField::FactorOfSafety => {
                 // Checks the strength is there (and gives the plain-English reason).
@@ -1235,6 +1242,7 @@ pub(crate) mod test_meshes {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: Vec::new(),
             reactions: Vec::new(),
             study: crate::ids::StudyId(1),
@@ -1460,6 +1468,34 @@ mod tests {
         );
         let fos = sample_points(&r, ResultField::FactorOfSafety, &[[1.0; 3]]).unwrap();
         assert!((fos[0].unwrap().value - 2.5).abs() < 1e-12);
+        // Two parts with different yield strengths: the results have none for all, each has its own.
+        let mut two = r.clone();
+        let part = |id: u32, sy: f64, nodes| crate::assembly_results::PartResult {
+            part: crate::ids::PartId(id.into()),
+            name: String::new(),
+            material: String::new(),
+            strengths: crate::stress::Strengths {
+                yield_strength: Some(sy),
+                ..Default::default()
+            },
+            mass: 0.0,
+            volume: 0.0,
+            nodes,
+            elements: 0..0,
+            highest_stress: None,
+            highest_stress_elsewhere: None,
+            lowest_factor_of_safety: None,
+            lowest_factor_of_safety_elsewhere: None,
+            largest_displacement: None,
+            error_percent: None,
+        };
+        two.yield_strength = None;
+        two.assembly = Some(Box::new(crate::assembly_results::AssemblyResults {
+            parts: vec![part(1, 400.0, 0..n), part(2, 300.0, n..n)],
+            ..Default::default()
+        }));
+        let fos = sample_points(&two, ResultField::FactorOfSafety, &[[1.0; 3]]).unwrap();
+        assert!((fos[0].unwrap().value - 4.0).abs() < 1e-12);
         // Just outside a face: the nearest element's value, marked not inside.
         let near = sample_points(
             &r,

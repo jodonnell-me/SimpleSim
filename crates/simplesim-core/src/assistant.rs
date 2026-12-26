@@ -116,6 +116,9 @@ pub struct Suggestion {
     pub reason: String,
     /// What it does.
     pub change: SuggestedChange,
+    /// What else it changes that the user made ([`crate::Outcome::notes`] of its commands
+    /// when it was suggested), to show before Apply.
+    pub notes: Vec<String>,
     /// Name of the AI program that suggested it (from its `initialize`).
     pub client: String,
     /// When it was suggested.
@@ -326,13 +329,15 @@ impl Assistant {
         if reason.is_empty() {
             return Err("Give a reason for the suggestion (one line).".into());
         }
+        let mut notes = Vec::new();
         let (default_summary, trial_created) = match &change {
             SuggestedChange::Commands(commands) => {
                 if commands.is_empty() {
                     return Err("The suggestion has no changes.".into());
                 }
-                let (_, descriptions, created) = try_commands(project, commands)?;
-                (descriptions.join("; "), created)
+                let trial = try_commands(project, commands)?;
+                notes = trial.notes;
+                (trial.descriptions.join("; "), trial.created)
             }
             SuggestedChange::Run { study } => {
                 let Some(s) = project.study(*study) else {
@@ -392,6 +397,7 @@ impl Assistant {
             summary,
             reason,
             change,
+            notes,
             client: client.trim().to_string(),
             created: SystemTime::now(),
             trial_created,
@@ -417,7 +423,7 @@ impl Assistant {
         let s = self.get(id).ok_or_else(|| not_pending(id))?;
         match &s.change {
             SuggestedChange::Commands(commands) => {
-                try_commands(project, commands).map(|(p, _, _)| p)
+                try_commands(project, commands).map(|t| t.project)
             }
             SuggestedChange::Run { .. }
             | SuggestedChange::RunFine { .. }
@@ -661,18 +667,25 @@ fn not_pending(id: SuggestionId) -> String {
     format!("There is no pending suggestion {id}.")
 }
 
-/// Tries `commands` in order on a copy of `project`, exactly as one undo group. Returns the
-/// changed copy, each command's description and the ids each created.
-#[allow(clippy::type_complexity)]
-fn try_commands(
-    project: &Project,
-    commands: &[Command],
-) -> Result<(Project, Vec<String>, Vec<Vec<u64>>), String> {
+/// What commands do to a copy of the project.
+struct Trial {
+    project: Project,
+    /// Each command's description.
+    descriptions: Vec<String>,
+    /// The ids each created.
+    created: Vec<Vec<u64>>,
+    /// Their notes, all together.
+    notes: Vec<String>,
+}
+
+/// Tries `commands` in order on a copy of `project`, exactly as one undo group.
+fn try_commands(project: &Project, commands: &[Command]) -> Result<Trial, String> {
     let mut trial = Session::new(project.clone());
-    let (descriptions, created) = trial
+    let (descriptions, created, notes) = trial
         .apply_group("trial", |g| {
             let mut descriptions = Vec::new();
             let mut created = Vec::new();
+            let mut notes = Vec::new();
             for cmd in commands {
                 let before = g.project().clone();
                 let outcome = g.apply(cmd.clone())?;
@@ -683,11 +696,17 @@ fn try_commands(
                     &outcome,
                 ));
                 created.push(outcome.created);
+                notes.extend(outcome.notes);
             }
-            Ok((descriptions, created))
+            Ok((descriptions, created, notes))
         })
         .map_err(|e| e.to_string())?;
-    Ok((trial.project().clone(), descriptions, created))
+    Ok(Trial {
+        project: trial.project().clone(),
+        descriptions,
+        created,
+        notes,
+    })
 }
 
 /// Applies a commands suggestion as one undo step. When a suggestion of several commands
@@ -710,6 +729,7 @@ fn apply_commands(
     let check_ids = commands.len() > 1 && s.trial_created.iter().any(|c| !c.is_empty());
     session
         .apply_group(s.summary.clone(), |g| {
+            let mut notes = Vec::new();
             for (i, cmd) in commands.iter().enumerate() {
                 let outcome = g.apply(cmd.clone())?;
                 if check_ids && s.trial_created.get(i) != Some(&outcome.created) {
@@ -717,11 +737,12 @@ fn apply_commands(
                         "The project changed since this suggestion was made.".into(),
                     ));
                 }
+                notes.extend(outcome.notes);
             }
-            Ok(())
+            Ok(notes)
         })
-        .map(|()| Applied::Changed {
-            description: s.summary.clone(),
+        .map(|notes| Applied::Changed {
+            description: crate::command::with_notes(&s.summary, &notes),
         })
         .map_err(|e| e.to_string())
 }

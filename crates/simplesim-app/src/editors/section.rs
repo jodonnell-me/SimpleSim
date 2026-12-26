@@ -874,7 +874,7 @@ fn new_study_3d(app: &mut SimpleSimApp) {
             if let Some(id) = outcome.created.first() {
                 app.doc.set_active_study(StudyId(*id));
             }
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
         }
         Err(e) => app.error = Some(e.to_string()),
     }

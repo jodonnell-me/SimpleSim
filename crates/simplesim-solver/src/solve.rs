@@ -19,10 +19,12 @@ use crate::ordering::{self, NodeGraph};
 use crate::springs::{self, Spring};
 use crate::submodel::CutReaction;
 use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::ldlt::factor::LdltError;
 use faer::linalg::cholesky::llt::factor::LltError;
 use faer::sparse::linalg::LltError as SparseLltError;
 use faer::sparse::linalg::cholesky::{
-    LltRef, SymbolicCholesky, SymmetricOrdering, factorize_symbolic_cholesky,
+    LdltRef, LltRef, SymbolicCholesky, SymbolicCholeskyRaw, SymmetricOrdering,
+    factorize_symbolic_cholesky,
 };
 use faer::sparse::{FaerError, SparseColMatRef, SymbolicSparseColMatRef};
 use faer::{Conj, MatMut, Side};
@@ -194,6 +196,9 @@ impl SymCsc {
         let mut col_ptr = Vec::with_capacity(n_eq + 1);
         col_ptr.push(0);
         let mut row_idx: Vec<usize> = Vec::new();
+        // In one piece if there is room, so that it does not grow by copying.
+        let free: Vec<usize> = eq.chunks(3).map(|e| e.iter().flatten().count()).collect();
+        let _ = row_idx.try_reserve_exact(entries_of(graph, &free) + extra_cols.len());
         let mut rows: Vec<usize> = Vec::new();
         let mut merged: Vec<usize> = Vec::new();
         let mut x = 0;
@@ -369,6 +374,67 @@ impl SymCsc {
     }
 }
 
+/// How many entries the lower triangle of K has, from the node graph and the free equations of every node.
+fn entries_of(graph: &NodeGraph, n_free: &[usize]) -> usize {
+    let row = |v: usize| {
+        let near = &graph.adj[graph.xadj[v]..graph.xadj[v + 1]];
+        let others: usize = near.iter().map(|w| n_free[*w]).sum();
+        // Half of the entries with other nodes, and the own triangle.
+        n_free[v] * others + n_free[v] * (n_free[v] + 1)
+    };
+    (0..graph.len()).map(row).sum::<usize>() / 2
+}
+
+/// Memory of one entry of K while it is made and its factor is looked at: its row twice and its value.
+const BYTES_PER_ENTRY: usize = 24;
+/// What must stay free for everything else (bytes).
+const SPARE: usize = 200 << 20;
+/// What each thread of the matrix library asks for at least (bytes): twice the largest cache of the
+/// processor, without looking whether it is there. It uses little of it.
+const PER_THREAD: usize = 128 << 20;
+
+/// Refuses a model for which the computer cannot give this much more memory. A failed request in the
+/// middle of the work would end the whole program, and Linux grants every request and ends the program
+/// when it uses the memory; so this asks beforehand.
+fn room_for(bytes: usize) -> Result<(), SolveError> {
+    let bytes = bytes.saturating_add(SPARE);
+    let threads = faer::get_global_parallelism().degree();
+    let work = threads.saturating_mul((2 * largest_cache().unwrap_or(0)).max(PER_THREAD));
+    let mut probe: Vec<u8> = Vec::new();
+    probe
+        .try_reserve_exact(bytes.saturating_add(work))
+        .map_err(|_| SolveError::TooBig)?;
+    drop(probe);
+    match free_memory() {
+        Some(free) if free < bytes => Err(SolveError::TooBig),
+        _ => Ok(()),
+    }
+}
+
+/// The largest cache of the processor (bytes), if Linux tells it.
+fn largest_cache() -> Option<usize> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let path = "/sys/devices/system/cpu/cpu0/cache/index3/size";
+    let text = std::fs::read_to_string(path).ok()?;
+    let kib: usize = text.trim().strip_suffix('K')?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+/// The memory that Linux can still give (bytes); `None` elsewhere, where a request that cannot be met fails.
+fn free_memory() -> Option<usize> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let of = |name: &str| -> Option<usize> {
+        let line = text.lines().find(|l| l.starts_with(name))?;
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    Some((of("MemAvailable:")? + of("SwapFree:").unwrap_or(0)) << 10)
+}
+
 /// How often (in elements) the assembly loops look at the Cancel flag.
 pub(crate) const CANCEL_STRIDE: usize = 256;
 
@@ -411,7 +477,7 @@ pub(crate) fn target_faces(
 /// moved by its value, along the axes of the movement's coordinate system (the world
 /// axes without one; see `local_axes`). Empty for the other kinds, which are not
 /// per-node conditions.
-fn point_conditions(
+pub(crate) fn point_conditions(
     kind: &FixtureKind,
     systems: &[CoordinateSystem],
     name: &str,
@@ -658,6 +724,7 @@ pub(crate) fn solve_with_cut(
             slave_of: &slave_of,
             ties: None,
             held: &[],
+            turning_from: usize::MAX,
         },
         |e, nodes, ke| {
             element::stiffness(nn, &coords(nodes), &d, ke).ok_or_else(|| {
@@ -1144,33 +1211,8 @@ pub(crate) fn nodal_loads(
                 )?;
                 continue;
             }
-            LoadKind::Remote {
-                point,
-                force,
-                moment,
-                mass,
-                connection,
-            } => {
-                let p = [point.x, point.y, point.z];
-                let mut fv = [force.x, force.y, force.z];
-                let mv = [moment.x, moment.y, moment.z];
-                if let Some(m_remote) = mass {
-                    if !(*m_remote >= 0.0 && m_remote.is_finite()) {
-                        return Err(SolveError::NotSupported(format!(
-                            "'{}': the remote mass must be zero or more.",
-                            load.name
-                        )));
-                    }
-                    for k in 0..3 {
-                        fv[k] += m_remote * gravity[k];
-                    }
-                }
-                if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the remote load has a value that is not a number.",
-                        load.name
-                    )));
-                }
+            LoadKind::Remote { connection, .. } => {
+                let (p, fv, mv) = remote_values(load, gravity)?;
                 let tris = face_tris(load)?;
                 if connection.is_rigid() {
                     let mut nodes = Vec::new();
@@ -1258,80 +1300,8 @@ pub(crate) fn nodal_loads(
             continue;
         }
         // An equation's compiled form, borrowed by `FaceLoad::Field` below.
-        let compiled = match &load.kind {
-            LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => Some(
-                field_loads::compile_magnitude(value, input.coordinate_systems, &load.name)?,
-            ),
-            _ => None,
-        };
-        let (load_of, per_face) = match &load.kind {
-            LoadKind::Force {
-                direction,
-                distribution,
-            } => {
-                let l = match direction {
-                    ForceDirection::Vector { force, system } => {
-                        let frame = local_axes::system_frame(
-                            input.coordinate_systems,
-                            *system,
-                            &load.name,
-                        )?;
-                        FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
-                    }
-                    ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
-                };
-                (l, *distribution == ForceDistribution::PerFace)
-            }
-            LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
-                let direction = match &load.kind {
-                    LoadKind::ForcePerArea { direction, .. } => field_loads::area_direction(
-                        direction,
-                        input.coordinate_systems,
-                        &load.name,
-                    )?,
-                    _ => None,
-                };
-                match (&compiled, direction) {
-                    // A plain pressure (or an equation that uses no position) keeps the
-                    // uniform pressure's rule, so it is solved exactly as before.
-                    (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
-                    (Some(c), direction) => (
-                        FaceLoad::Field {
-                            value: c,
-                            direction,
-                        },
-                        false,
-                    ),
-                    (None, _) => {
-                        return Err(SolveError::Numerical("a load was not prepared".into()));
-                    }
-                }
-            }
-            LoadKind::Torque { value, axis } => {
-                let d = [axis.direction.x, axis.direction.y, axis.direction.z];
-                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                if !(len > 0.0 && len.is_finite()) {
-                    return Err(SolveError::NotSupported(format!(
-                        "'{}': the torque axis has no direction.",
-                        load.name
-                    )));
-                }
-                (
-                    FaceLoad::Torque {
-                        origin: [axis.origin.x, axis.origin.y, axis.origin.z],
-                        axis: [d[0] / len, d[1] / len, d[2] / len],
-                        value: *value,
-                    },
-                    false,
-                )
-            }
-            _ => {
-                return Err(SolveError::NotSupported(format!(
-                    "'{}': this kind of load cannot be solved in this version.",
-                    load.name
-                )));
-            }
-        };
+        let compiled = compiled_magnitude(load, input.coordinate_systems)?;
+        let (load_of, per_face) = area_load(load, input.coordinate_systems, compiled.as_ref())?;
         let faces = target_faces(&load.target, input.face_groups, &load.name)?;
         let faces: BTreeSet<FaceId> = faces.into_iter().collect();
         let groups: Vec<Vec<[usize; 3]>> = if per_face {
@@ -1362,6 +1332,128 @@ pub(crate) fn nodal_loads(
         f,
         couplings,
         coupling_names,
+    })
+}
+
+/// The point, force (with the weight of a remote mass in `gravity`) and moment of a remote load.
+pub(crate) fn remote_values(
+    load: &Load,
+    gravity: Point,
+) -> Result<(Point, Point, Point), SolveError> {
+    let LoadKind::Remote {
+        point,
+        force,
+        moment,
+        mass,
+        ..
+    } = &load.kind
+    else {
+        return Err(SolveError::Numerical("a load is not a remote load".into()));
+    };
+    let p = [point.x, point.y, point.z];
+    let mut fv = [force.x, force.y, force.z];
+    let mv = [moment.x, moment.y, moment.z];
+    if let Some(m_remote) = mass {
+        if !(*m_remote >= 0.0 && m_remote.is_finite()) {
+            return Err(SolveError::NotSupported(format!(
+                "'{}': the remote mass must be zero or more.",
+                load.name
+            )));
+        }
+        for k in 0..3 {
+            fv[k] += m_remote * gravity[k];
+        }
+    }
+    if !p.iter().chain(&fv).chain(&mv).all(|v| v.is_finite()) {
+        return Err(SolveError::NotSupported(format!(
+            "'{}': the remote load has a value that is not a number.",
+            load.name
+        )));
+    }
+    Ok((p, fv, mv))
+}
+
+/// The compiled value of a pressure or force per area; `None` for the other kinds.
+pub(crate) fn compiled_magnitude(
+    load: &Load,
+    systems: &[CoordinateSystem],
+) -> Result<Option<CompiledMagnitude>, SolveError> {
+    Ok(match &load.kind {
+        LoadKind::Pressure { value } | LoadKind::ForcePerArea { value, .. } => {
+            Some(field_loads::compile_magnitude(value, systems, &load.name)?)
+        }
+        _ => None,
+    })
+}
+
+/// What a force, pressure, force per area or torque does to the faces it is on, and whether each
+/// face gets all of it. `compiled`: from [`compiled_magnitude`].
+pub(crate) fn area_load<'c>(
+    load: &Load,
+    systems: &[CoordinateSystem],
+    compiled: Option<&'c CompiledMagnitude>,
+) -> Result<(FaceLoad<'c>, bool), SolveError> {
+    Ok(match &load.kind {
+        LoadKind::Force {
+            direction,
+            distribution,
+        } => {
+            let l = match direction {
+                ForceDirection::Vector { force, system } => {
+                    let frame = local_axes::system_frame(systems, *system, &load.name)?;
+                    FaceLoad::Vector(local_axes::to_world(&frame, force.to_array()))
+                }
+                ForceDirection::Normal { magnitude } => FaceLoad::Normal(*magnitude),
+            };
+            (l, *distribution == ForceDistribution::PerFace)
+        }
+        LoadKind::Pressure { .. } | LoadKind::ForcePerArea { .. } => {
+            let direction = match &load.kind {
+                LoadKind::ForcePerArea { direction, .. } => {
+                    field_loads::area_direction(direction, systems, &load.name)?
+                }
+                _ => None,
+            };
+            match (compiled, direction) {
+                // A plain pressure (or an equation that uses no position) keeps the
+                // uniform pressure's rule, so it is solved exactly as before.
+                (Some(CompiledMagnitude::Value(v)), None) => (FaceLoad::Pressure(*v), false),
+                (Some(c), direction) => (
+                    FaceLoad::Field {
+                        value: c,
+                        direction,
+                    },
+                    false,
+                ),
+                (None, _) => {
+                    return Err(SolveError::Numerical("a load was not prepared".into()));
+                }
+            }
+        }
+        LoadKind::Torque { value, axis } => {
+            let d = [axis.direction.x, axis.direction.y, axis.direction.z];
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if !(len > 0.0 && len.is_finite()) {
+                return Err(SolveError::NotSupported(format!(
+                    "'{}': the torque axis has no direction.",
+                    load.name
+                )));
+            }
+            (
+                FaceLoad::Torque {
+                    origin: [axis.origin.x, axis.origin.y, axis.origin.z],
+                    axis: [d[0] / len, d[1] / len, d[2] / len],
+                    value: *value,
+                },
+                false,
+            )
+        }
+        _ => {
+            return Err(SolveError::NotSupported(format!(
+                "'{}': this kind of load cannot be solved in this version.",
+                load.name
+            )));
+        }
     })
 }
 
@@ -1419,6 +1511,9 @@ pub(crate) struct LinearSystem<'a> {
     /// For every entry of `couplings` which of its movements a fixture stops (see
     /// `coupling::RefFrame`); empty: none.
     pub held: &'a [RefFrame],
+    /// Nodes from this one on are turning nodes: their three unknowns are the turns (rad) of a
+    /// node of a shell or beam (see `thin`). `usize::MAX`: none.
+    pub turning_from: usize,
 }
 
 /// Takes the nodes of a matrix and the matrix, by rows.
@@ -1431,6 +1526,45 @@ pub(crate) trait MoreStiffness {
     fn groups(&self) -> Vec<Vec<usize>>;
     /// Hands over every matrix.
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError>;
+    /// Conditions that get unknowns of their own.
+    fn openings(&self) -> Vec<Opening<'_>> {
+        Vec::new()
+    }
+}
+
+/// Stiff conditions over many nodes: ½ k (c·u)² of energy for every row c, with one more unknown for
+/// each of them, its opening g = c·u.
+///
+/// As a matrix k c cᵀ every node below a condition would be a neighbour of every other one. Where many
+/// conditions lie over each other, as in a joint of two faces, that makes the factor many times as large.
+/// Instead g is an unknown, with the equations
+///
+/// ```text
+///   K u + Σ cᵀ k g = f          k c·u − k g = 0
+/// ```
+///
+/// Taking g out again gives K + Σ k cᵀ c, so the movements are the same but for the round-off. Now the
+/// nodes are neighbours of the condition only. The matrix is not positive definite any more: it is
+/// *quasi-definite*, as long as K alone is positive definite, and then it has an LDLᵀ factor in every
+/// order, with D below zero at every g and above zero everywhere else (R. J. Vanderbei, "Symmetric
+/// quasi-definite matrices", SIAM J. Optim. 5, 1995 — from memory, to be checked; the signs are checked
+/// in every run, see [`Factor`]).
+pub(crate) struct Opening<'a> {
+    /// The nodes below the conditions. None may follow a rigid remote load.
+    pub nodes: Vec<usize>,
+    /// For every condition its numbers for all unknowns of the nodes.
+    pub rows: &'a [Vec<f64>],
+    /// For every condition its stiffness.
+    pub k: &'a [f64],
+    /// About where it is.
+    pub at: Point,
+}
+
+impl Opening<'_> {
+    /// How many places its unknowns take, three in each.
+    fn places(&self) -> usize {
+        self.rows.len().div_ceil(3)
+    }
 }
 
 impl LinearSystem<'_> {
@@ -1442,7 +1576,11 @@ impl LinearSystem<'_> {
     /// Movement of `node` for a unit value of each of the six unknowns of coupling `c`, and
     /// its movement when they are all zero.
     fn columns(&self, c: usize, node: usize) -> ([[f64; 3]; 6], [f64; 3]) {
-        let cols = crate::coupling::columns(&self.couplings[c], self.positions[node]);
+        let cols = if node >= self.turning_from {
+            crate::coupling::TURNING_COLUMNS
+        } else {
+            crate::coupling::columns(&self.couplings[c], self.positions[node])
+        };
         match self.held.get(c) {
             Some(frame) => frame.apply(&cols),
             None => (cols, [0.0; 3]),
@@ -1479,8 +1617,10 @@ pub(crate) struct Assembled {
     pub rhs: Vec<f64>,
     /// The equation of every degree of freedom.
     eq: Vec<Option<usize>>,
-    /// Number of equations of nodes; those of the couplings follow, six each.
+    /// Number of equations of nodes and openings; those of the couplings follow, six each.
     n_own: usize,
+    /// The equations of the openings (see [`Opening`]) and their stiffness, in rising order.
+    openings: Vec<(usize, f64)>,
 }
 
 /// Numbers the free equations and assembles K (element matrices from `element_matrix`,
@@ -1496,12 +1636,11 @@ pub(crate) fn assemble(
 ) -> Result<Assembled, SolveError> {
     let (conn, nn, frames) = (sys.conn, sys.nn, sys.frames);
     let nd = 3 * nn;
-    let n_nodes = sys.positions.len();
     // Equation numbering: the free local columns of every node's frame, node after node
     // in the fill-reducing elimination order (see `ordering`), so K is assembled in the
     // order it is factorised and is never copied into another order.
     let slave = |node: usize| sys.slave(node);
-    let n_free: Vec<usize> = frames
+    let mut n_free: Vec<usize> = frames
         .iter()
         .enumerate()
         .map(|(node, fr)| {
@@ -1512,15 +1651,32 @@ pub(crate) fn assemble(
             }
         })
         .collect();
+    // The openings come as more places behind the nodes.
+    let openings = sys.ties.map_or_else(Vec::new, MoreStiffness::openings);
+    let mut positions = std::borrow::Cow::Borrowed(sys.positions);
+    let mut first_place = Vec::with_capacity(openings.len());
+    for o in &openings {
+        first_place.push(n_free.len());
+        for i in 0..o.places() {
+            n_free.push((o.rows.len() - 3 * i).min(3));
+            positions.to_mut().push(o.at);
+        }
+    }
+    let n_places = n_free.len();
     let active: Vec<bool> = n_free.iter().map(|&f| f > 0).collect();
     let order_stage = timing::Stage::begin("solve: equation order (nested dissection)");
     // The node graph orders the equations and then gives the matrix pattern.
-    let mut graph = NodeGraph::from_elements(conn, nn, n_nodes);
+    let mut graph = NodeGraph::from_elements(conn, nn, n_places);
     let tied = sys.ties.map_or_else(Vec::new, MoreStiffness::groups);
     if !tied.is_empty() {
         graph = graph.joined(tied.iter().map(Vec::as_slice));
     }
-    let node_order = ordering::nested_dissection(&graph, sys.positions, &active);
+    if !openings.is_empty() {
+        let own = |(o, first): (&Opening, &usize)| *first..*first + o.places();
+        let stars = openings.iter().zip(&first_place);
+        graph = graph.starred(stars.map(|(o, first)| (own((o, first)), o.nodes.as_slice())));
+    }
+    let node_order = ordering::nested_dissection(&graph, &positions, &active);
     let (eq, n_eq) = ordering::number_equations(&node_order, &n_free).ok_or_else(|| {
         SolveError::Numerical("internal error: the equation order is incomplete".into())
     })?;
@@ -1573,6 +1729,10 @@ pub(crate) fn assemble(
         extra.sort_unstable();
         extra.dedup();
     }
+
+    // Before the pattern is made: with too little memory the program would stop without a word.
+    let entries = entries_of(&graph, &n_free) + extra.len();
+    room_for(entries.saturating_mul(BYTES_PER_ENTRY))?;
 
     // Assembly.
     let mut k = timing::time("solve: matrix pattern", || {
@@ -1640,6 +1800,33 @@ pub(crate) fn assemble(
         ties.matrices(&mut add_matrix)?;
     }
 
+    let mut signs = Vec::new();
+    for (o, first) in openings.iter().zip(&first_place) {
+        for (i, (row, stiff)) in o.rows.iter().zip(o.k).enumerate() {
+            let Some(g) = eq[3 * first + i] else {
+                continue;
+            };
+            signs.push((g, *stiff));
+            k.add(g, g, -stiff)?;
+            for (node, c) in o.nodes.iter().zip(row.as_chunks::<3>().0) {
+                let c = [stiff * c[0], stiff * c[1], stiff * c[2]];
+                for kk in 0..3 {
+                    let (v, known) = match &frames[*node] {
+                        Some(fr) => (dot3(fr.t[kk], c), fr.g[kk]),
+                        None => (c[kk], 0.0),
+                    };
+                    match eq[3 * node + kk] {
+                        Some(e) if v != 0.0 => k.add(g.max(e), g.min(e), v)?,
+                        Some(_) => {}
+                        None if known != 0.0 => rhs[g] -= v * known,
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    signs.sort_unstable_by_key(|s| s.0);
+
     // Right-hand side.
     check_cancel(control)?;
     set_stage(control, Stage::Solving, 0.50);
@@ -1657,6 +1844,7 @@ pub(crate) fn assemble(
         rhs: Vec::new(),
         eq,
         n_own,
+        openings: signs,
     };
     out.add_nodal(sys, sys.f, &mut rhs);
     out.rhs = rhs;
@@ -1698,7 +1886,7 @@ impl Assembled {
 
     /// The factor of K.
     pub fn factor(&self, sys: &LinearSystem) -> Result<Factor, SolveError> {
-        Factor::new(&self.k).map_err(|e| {
+        Factor::new(&self.k, &self.openings).map_err(|e| {
             factor_error(e, |row| {
                 // The equation of a failed pivot -> its node, to say where.
                 let dof = self.eq.iter().position(|&e| e == Some(row))?;
@@ -1707,9 +1895,49 @@ impl Assembled {
         })
     }
 
+    /// A right-hand side for the equations of the nodes alone, with the openings taken out:
+    ///
+    /// ```text
+    ///   K u + Σ cᵀ k g = f,  k c·u − k g = r   →   (K + Σ k cᵀ c) u = f + Σ cᵀ r
+    /// ```
+    ///
+    /// r is not zero where a movement is prescribed at a node below the condition: with c₀ the part of c
+    /// for the prescribed movements u₀, it is −k c₀·u₀. The sum is what a full matrix of the condition puts
+    /// on the right-hand side. The entries of the openings themselves are 0.
+    pub fn without_openings(&self, rhs: &[f64]) -> Vec<f64> {
+        let mut out = rhs.to_vec();
+        if self.openings.iter().all(|(e, _)| rhs[*e] == 0.0) {
+            return out;
+        }
+        // The column of an opening in K is k cᵀ.
+        let mut g = vec![0.0; rhs.len()];
+        for (e, k) in &self.openings {
+            g[*e] = rhs[*e] / k;
+        }
+        (out.iter_mut().zip(self.k.mul_vec(&g))).for_each(|(o, v)| *o += v);
+        for (e, _) in &self.openings {
+            out[*e] = 0.0;
+        }
+        out
+    }
+
+    /// K x. The openings are taken from the movements first, so that what is left over is that of the
+    /// equations of the nodes with the full stiffness of the conditions.
+    fn product(&self, x: &[f64], rhs: &[f64]) -> Vec<f64> {
+        let kx = self.k.mul_vec(x);
+        if self.openings.is_empty() {
+            return kx;
+        }
+        let mut x = x.to_vec();
+        for (e, k) in &self.openings {
+            x[*e] += (kx[*e] - rhs[*e]) / k;
+        }
+        self.k.mul_vec(&x)
+    }
+
     /// Solver accuracy: |K x - b| / |b| on the free equations.
     pub fn residual(&self, x: &[f64], rhs: &[f64]) -> f64 {
-        let kx = self.k.mul_vec(x);
+        let kx = self.product(x, rhs);
         let r_norm = kx
             .iter()
             .zip(rhs)
@@ -1718,6 +1946,85 @@ impl Assembled {
             .sqrt();
         let b_norm = rhs.iter().map(|b| b * b).sum::<f64>().sqrt();
         checks::relative_residual(r_norm, b_norm)
+    }
+
+    /// [`Self::residual`] with forces and moments measured by `size` ([`Self::size_with_turns`]).
+    pub fn residual_in(&self, size: impl Fn(&[f64]) -> f64, x: &[f64], rhs: &[f64]) -> f64 {
+        let kx = self.product(x, rhs);
+        let left: Vec<f64> = kx.iter().zip(rhs).map(|(a, b)| a - b).collect();
+        checks::relative_residual(size(&left), size(rhs))
+    }
+
+    /// The size of a list of forces and moments, one per equation. Turning nodes make the units mixed,
+    /// so the equations of turning node `turning_from + i` are divided by the length `arms[i]`: a
+    /// moment counts as a force on that arm.
+    pub fn size_with_turns(
+        &self,
+        turning_from: usize,
+        arms: &[f64],
+    ) -> impl Fn(&[f64]) -> f64 + use<> {
+        let mut scale = vec![1.0; self.k.n];
+        for (i, arm) in arms.iter().enumerate() {
+            for e in self.eq[3 * (turning_from + i)..][..3].iter().flatten() {
+                scale[*e] = 1.0 / arm;
+            }
+        }
+        move |v| {
+            let sum = v.iter().zip(&scale).map(|(v, s)| (v * s) * (v * s));
+            sum.sum::<f64>().sqrt()
+        }
+    }
+
+    /// The movement x that K resists least, if that is with less than `limit` of its own diagonal:
+    /// xᵀ K x < limit xᵀ D x. By inverse iteration, x ← (K + σD)⁻¹ D x, where the shift σ makes a
+    /// singular K fit for the factorisation (G. H. Golub and C. F. Van Loan, *Matrix
+    /// Computations*, 4th ed., sec. 8.2.2 — to be checked).
+    pub fn weakest(&self, limit: f64) -> Result<Option<Vec<f64>>, SolveError> {
+        let k = &self.k;
+        let d: Vec<f64> = (0..k.n).map(|c| k.val[k.col_ptr[c]]).collect();
+        if let Some(i) = d.iter().position(|v| *v <= 0.0) {
+            // Nothing at all is joined to this unknown.
+            let mut x = vec![0.0; k.n];
+            x[i] = 1.0;
+            return Ok(Some(x));
+        }
+        for shift in [1e-12, 1e-10, 1e-8] {
+            let mut val = k.val.clone();
+            for c in 0..k.n {
+                val[k.col_ptr[c]] *= 1.0 + shift;
+            }
+            let shifted = SymCsc {
+                n: k.n,
+                col_ptr: k.col_ptr.clone(),
+                row_idx: k.row_idx.clone(),
+                val,
+            };
+            // Round-off can still spoil it; then with a larger shift.
+            let Ok(factor) = Factor::new(&shifted, &[]) else {
+                continue;
+            };
+            // Any start that is not square to the wanted movement; always the same one.
+            let mut seed = 1_u64;
+            let mut x: Vec<f64> = (d.iter())
+                .map(|d| {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695);
+                    ((seed >> 33) as f64 / f64::from(1_u32 << 31) - 0.5) / d.sqrt()
+                })
+                .collect();
+            let mut share = f64::INFINITY;
+            for _ in 0..8 {
+                x.iter_mut().zip(&d).for_each(|(x, d)| *x *= d);
+                factor.solve(&mut x, 1)?;
+                let size = x.iter().zip(&d).map(|(x, d)| x * x * d).sum::<f64>().sqrt();
+                x.iter_mut().for_each(|x| *x /= size);
+                let kx = k.mul_vec(&x);
+                share = x.iter().zip(&kx).map(|(a, b)| a * b).sum();
+            }
+            return Ok((share.is_nan() || share < limit).then_some(x));
+        }
+        Err(SolveError::FreeToMove)
     }
 
     /// The nodal displacements (3 per node) of a solution, prescribed movements included.
@@ -2252,15 +2559,20 @@ fn factor_error(e: FactorError, location: impl Fn(usize) -> Option<Point>) -> So
 /// lower triangle as it is. The symbolic analysis without a permutation reads the upper
 /// triangle (faer 0.24 `factorize_symbolic_cholesky`), so it is given the transposed
 /// pattern, indices only, which is dropped before the factor is allocated.
+///
+/// With openings (see [`Opening`]) it is LDLᵀ, D on the diagonal of L. Its signs show whether the matrix
+/// is what it should be: below zero at the openings only.
 pub(crate) struct Factor {
     n: usize,
     symbolic: SymbolicCholesky<usize>,
     l_values: Vec<f64>,
+    with_signs: bool,
 }
 
 impl Factor {
-    fn new(k: &SymCsc) -> Result<Self, FactorError> {
+    fn new(k: &SymCsc, openings: &[(usize, f64)]) -> Result<Self, FactorError> {
         let n = k.n;
+        let with_signs = !openings.is_empty();
         let symbolic_stage = timing::Stage::begin("solve: symbolic factorisation");
         let symbolic = {
             let (col_ptr, row_idx) = k.upper_pattern();
@@ -2276,13 +2588,40 @@ impl Factor {
         let _numeric_stage = timing::Stage::begin("solve: numeric factorisation (all cores)");
         let lower = SymbolicSparseColMatRef::new_checked(n, n, &k.col_ptr, None, &k.row_idx);
         let mat = SparseColMatRef::new(lower, &k.val);
+        room_for(symbolic.len_val().saturating_mul(size_of::<f64>()))
+            .map_err(|_| FactorError::OutOfMemory)?;
         let mut l_values: Vec<f64> = Vec::new();
         l_values
             .try_reserve_exact(symbolic.len_val())
             .map_err(|_| FactorError::OutOfMemory)?;
         l_values.resize(symbolic.len_val(), 0.0);
         let par = faer::get_global_parallelism();
-        {
+        if with_signs {
+            let mut mem = MemBuffer::try_new(
+                symbolic.factorize_numeric_ldlt_scratch::<f64>(par, Default::default()),
+            )
+            .map_err(|_| FactorError::OutOfMemory)?;
+            let done = symbolic.factorize_numeric_ldlt(
+                &mut l_values,
+                mat,
+                Side::Lower,
+                Default::default(),
+                par,
+                MemStack::new(&mut mem),
+                Default::default(),
+            );
+            if let Err(LdltError::ZeroPivot { index }) = done {
+                return Err(FactorError::NotPositive { row: index });
+            }
+            let d = pivots(&symbolic, &l_values);
+            let mut next = openings.iter().map(|o| o.0).peekable();
+            for (row, d) in d.into_iter().enumerate() {
+                let opening = next.next_if_eq(&row).is_some();
+                if !(if opening { d < 0.0 } else { d > 0.0 }) {
+                    return Err(FactorError::NotPositive { row });
+                }
+            }
+        } else {
             let mut mem = MemBuffer::try_new(
                 symbolic.factorize_numeric_llt_scratch::<f64>(par, Default::default()),
             )
@@ -2301,6 +2640,7 @@ impl Factor {
             n,
             symbolic,
             l_values,
+            with_signs,
         })
     }
 
@@ -2308,16 +2648,38 @@ impl Factor {
     pub fn solve(&self, x: &mut [f64], columns: usize) -> Result<(), SolveError> {
         let _solve_stage = timing::Stage::begin("solve: forward and back substitution");
         let par = faer::get_global_parallelism();
-        let llt = LltRef::new(&self.symbolic, &self.l_values);
         let mut mem = MemBuffer::try_new(self.symbolic.solve_in_place_scratch::<f64>(columns, par))
             .map_err(|_| SolveError::TooBig)?;
-        llt.solve_in_place_with_conj(
-            Conj::No,
-            MatMut::from_column_major_slice_mut(x, self.n, columns),
-            par,
-            MemStack::new(&mut mem),
-        );
+        let x = MatMut::from_column_major_slice_mut(x, self.n, columns);
+        let stack = MemStack::new(&mut mem);
+        if self.with_signs {
+            let ldlt = LdltRef::new(&self.symbolic, &self.l_values);
+            ldlt.solve_in_place_with_conj(Conj::No, x, par, stack);
+        } else {
+            let llt = LltRef::new(&self.symbolic, &self.l_values);
+            llt.solve_in_place_with_conj(Conj::No, x, par, stack);
+        }
         Ok(())
+    }
+}
+
+/// The diagonal of a factor.
+fn pivots(symbolic: &SymbolicCholesky<usize>, values: &[f64]) -> Vec<f64> {
+    match symbolic.raw() {
+        SymbolicCholeskyRaw::Simplicial(s) => {
+            let first = &s.col_ptr()[..s.ncols()];
+            first.iter().map(|p| values[*p]).collect()
+        }
+        SymbolicCholeskyRaw::Supernodal(s) => {
+            let mut out = Vec::with_capacity(s.nrows());
+            for i in 0..s.n_supernodes() {
+                let columns = s.supernode_end()[i] - s.supernode_begin()[i];
+                let own = &values[s.col_ptr_for_val()[i]..s.col_ptr_for_val()[i + 1]];
+                let rows = own.len() / columns.max(1);
+                out.extend((0..columns).map(|j| own[j * rows + j]));
+            }
+            out
+        }
     }
 }
 
@@ -2408,7 +2770,7 @@ mod tests {
                 rhs[e.expect("free")] = b[dof];
             }
             let mut x = rhs.clone();
-            let factor = Factor::new(&k).expect("factors");
+            let factor = Factor::new(&k, &[]).expect("factors");
             factor.solve(&mut x, 1).expect("solves");
             // It is the solution: K x = b.
             for (p, q) in k.mul_vec(&x).iter().zip(&rhs) {
@@ -2509,6 +2871,31 @@ mod tests {
             eq,
             n_own,
         }
+    }
+
+    /// Large moments (N·mm) do not hide an error in the forces (N) when both are measured as forces.
+    #[test]
+    fn moments_do_not_hide_an_error_in_the_forces() {
+        let system = Assembled {
+            k: SymCsc {
+                n: 6,
+                col_ptr: (0..=6).collect(),
+                row_idx: (0..6).collect(),
+                val: vec![1.0; 6],
+            },
+            rhs: Vec::new(),
+            eq: (0..6).map(Some).collect(),
+            n_own: 6,
+            openings: Vec::new(),
+        };
+        // The second node is a turning node.
+        let rhs = [1.0, 0.0, 0.0, 1e6, 0.0, 0.0];
+        let mut x = rhs;
+        x[0] += 1e-3;
+        let size = system.size_with_turns(1, &[1000.0]);
+        let found = system.residual_in(size, &x, &rhs);
+        assert!((found - 1e-6).abs() < 1e-11, "{found:e}");
+        assert!(system.residual(&x, &rhs) < 1e-8);
     }
 
     #[test]
@@ -2632,6 +3019,204 @@ mod tests {
         lower.sort_unstable();
         upper.sort_unstable();
         assert_eq!(lower, upper);
+    }
+
+    /// Two plates of springs, the second one held only by stiff conditions over patches of both, as in a
+    /// joint of two faces. `every`: every so many conditions stay full matrices, the rest are openings.
+    struct Plates {
+        side: usize,
+        every: usize,
+        holds: Vec<Patch>,
+    }
+
+    /// Conditions over some nodes: their rows and stiffness.
+    struct Patch {
+        nodes: Vec<usize>,
+        rows: Vec<Vec<f64>>,
+        k: Vec<f64>,
+    }
+
+    impl Plates {
+        fn new(side: usize, every: usize) -> Self {
+            let mut rng = Lcg(5);
+            let mut holds = Vec::new();
+            // As wide as four elements with nodes halfway, so every node is in up to nine of them.
+            for i in (0..side - 4).step_by(2) {
+                for j in (0..side - 4).step_by(2) {
+                    let nodes: Vec<usize> = (0..50)
+                        .map(|n| (n / 25 * side + i + n % 25 / 5) * side + j + n % 5)
+                        .collect();
+                    // Four conditions, so that they do not fill their second place.
+                    let mut row = |c: usize| -> Vec<f64> {
+                        (0..150)
+                            .map(|a| {
+                                let sign = if a < 75 { 1.0 } else { -1.0 };
+                                let own = if a % 3 == c % 3 { 1.0 } else { 0.0 };
+                                sign * own * (0.5 + if c == 3 { rng.unit() } else { 0.5 })
+                            })
+                            .collect()
+                    };
+                    let rows = (0..4).map(&mut row).collect();
+                    let k = vec![1e4, 1e4, 1e4, 3e3];
+                    holds.push(Patch { nodes, rows, k });
+                }
+            }
+            Self { side, every, holds }
+        }
+
+        fn springs(&self) -> Vec<[usize; 2]> {
+            let n = self.side;
+            let at = |p: usize, i: usize, j: usize| (p * n + i) * n + j;
+            let mut out = Vec::new();
+            for (p, i, j) in (0..2 * n * n).map(|k| (k / n / n, k / n % n, k % n)) {
+                if i + 1 < n {
+                    out.push([at(p, i, j), at(p, i + 1, j)]);
+                }
+                if j + 1 < n {
+                    out.push([at(p, i, j), at(p, i, j + 1)]);
+                }
+            }
+            out
+        }
+
+        /// The conditions with openings, or the others.
+        fn patches(&self, apart: bool) -> impl Iterator<Item = &Patch> {
+            let every = self.every;
+            let own = move |i: usize| every > 0 && !i.is_multiple_of(every);
+            let all = self.holds.iter().enumerate();
+            all.filter(move |(i, _)| own(*i) == apart).map(|x| x.1)
+        }
+    }
+
+    impl MoreStiffness for Plates {
+        fn groups(&self) -> Vec<Vec<usize>> {
+            let full = self.patches(false).map(|h| h.nodes.clone());
+            let springs = self.springs();
+            springs.iter().map(|s| s.to_vec()).chain(full).collect()
+        }
+
+        fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
+            for s in self.springs() {
+                let k: Vec<f64> = (0..36)
+                    .map(|i| match (i / 6 % 3 == i % 3, i / 18 == i % 6 / 3) {
+                        (true, true) => 1.0,
+                        (true, false) => -1.0,
+                        _ => 0.0,
+                    })
+                    .collect();
+                each(&s, &k)?;
+            }
+            for h in self.patches(false) {
+                let n = 3 * h.nodes.len();
+                let mut k = vec![0.0; n * n];
+                for (row, stiff) in h.rows.iter().zip(&h.k) {
+                    for i in 0..n * n {
+                        k[i] += stiff * row[i / n] * row[i % n];
+                    }
+                }
+                each(&h.nodes, &k)?;
+            }
+            Ok(())
+        }
+
+        fn openings(&self) -> Vec<Opening<'_>> {
+            self.patches(true)
+                .map(|h| Opening {
+                    nodes: h.nodes.clone(),
+                    rows: &h.rows,
+                    k: &h.k,
+                    at: [
+                        (h.nodes[12] / self.side) as f64,
+                        (h.nodes[12] % self.side) as f64,
+                        0.0,
+                    ],
+                })
+                .collect()
+        }
+    }
+
+    /// Unknowns of their own for stiff conditions give the same movements as the full matrices, with far
+    /// fewer entries in the factor; also with prescribed movements in turned directions.
+    #[test]
+    fn openings_give_the_same_with_a_smaller_factor() {
+        let side = 24;
+        let n = side * side;
+        let positions: Vec<Point> = (0..2 * n)
+            .map(|k| [(k % n / side) as f64, (k % side) as f64, (k / n) as f64])
+            .collect();
+        // One edge of the first plate is held, partly in turned directions and with a movement.
+        let (s, c) = 0.3_f64.sin_cos();
+        let frames: Vec<Option<NodeFrame>> = (0..2 * n)
+            .map(|k| {
+                (k < side).then_some(NodeFrame {
+                    t: [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]],
+                    n_free: usize::from(k % 3 == 1),
+                    g: [0.0, 0.01 * k as f64, -0.2],
+                    owner: [None; 3],
+                })
+            })
+            .collect();
+        let f: Vec<f64> = (0..6 * n).map(|i| ((i * 7) % 5) as f64 - 1.0).collect();
+        let run = |every: usize| {
+            let ties = Plates::new(side, every);
+            let sys = LinearSystem {
+                conn: &[],
+                nn: 4,
+                positions: &positions,
+                frames: &frames,
+                f: &f,
+                element_count: 1,
+                springs: &[],
+                couplings: &[],
+                slave_of: &[],
+                ties: Some(&ties),
+                held: &[],
+                turning_from: usize::MAX,
+            };
+            let system = assemble(&sys, |_, _, _| Ok(()), &RunControl::new()).expect("assembles");
+            let factor = system.factor(&sys).expect("factors");
+            let mut x = system.rhs.clone();
+            factor.solve(&mut x, 1).expect("solves");
+            let residual = system.residual(&x, &system.rhs);
+            assert!(residual < 1e-9, "{residual:e}");
+            // The right-hand side without the openings, by node.
+            let alone = system.without_openings(&system.rhs);
+            let at = |e: &Option<usize>| e.map_or(0.0, |e| alone[e]);
+            let alone: Vec<f64> = system.eq[..6 * n].iter().map(at).collect();
+            let entries = factor.symbolic.len_val();
+            (system.displacements(&sys, &x), entries, alone)
+        };
+        let (full, entries, with_full) = run(0);
+        let (apart, fewer, without) = run(20);
+        // The prescribed movements ask for the same forces, whichever way the conditions are written.
+        let largest = with_full.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(largest > 1e3, "the movements matter: {largest}");
+        for (a, b) in with_full.iter().zip(&without) {
+            assert!((a - b).abs() < 1e-12 * largest, "{a} and {b}");
+        }
+        let size = full.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        assert!(size > 1.0);
+        for (a, b) in full.iter().zip(&apart) {
+            assert!((a - b).abs() < 1e-9 * size, "{a} and {b}");
+        }
+        println!("entries {entries} and {fewer}");
+        assert!(3 * fewer < 2 * entries, "{fewer} against {entries}");
+    }
+
+    /// Without a full matrix that holds the second plate the signs of the factor are wrong, or it is zero.
+    #[test]
+    fn a_loose_part_below_openings_is_told() {
+        let k = SymCsc {
+            n: 3,
+            col_ptr: vec![0, 3, 5, 6],
+            row_idx: vec![0, 1, 2, 1, 2, 2],
+            val: vec![1.0, 0.0, -1.0, 1.0, 1.0, -1.0],
+        };
+        assert!(Factor::new(&k, &[(2, 1.0)]).is_ok());
+        let wrong = Factor::new(&k, &[]).err();
+        assert!(matches!(wrong, Some(FactorError::NotPositive { .. })));
+        let wrong = Factor::new(&k, &[(1, 1.0), (2, 1.0)]);
+        assert_eq!(wrong.err(), Some(FactorError::NotPositive { row: 1 }));
     }
 
     #[test]

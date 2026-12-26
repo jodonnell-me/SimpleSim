@@ -25,6 +25,14 @@
 //! automatic joint whose parts no longer touch is removed; one the user had changed stays
 //! with no faces, and the project's warnings name it. Joints with a part that is not in the
 //! study do nothing and come back when the part does.
+//!
+//! # Joints of shells and beams (file format version 12)
+//! A joint can also join edges of a shell with faces or edges, faces or edges of the *same*
+//! shell part (sheets that touch in the CAD file while their middle surfaces do not), and
+//! beams or points of a frame with faces of a shell ([`joint_problem`] has the rules). There
+//! can be many of these between two parts, so a search finds them again by their picks
+//! ([`FoundSheetJoint`]) and they are named after them. When their picks are not found any
+//! more, one that the user changed keeps its picks, without measured facts.
 
 use crate::command::{CommandError, Effects};
 use crate::coords::Frame;
@@ -32,6 +40,7 @@ use crate::fasteners::{self, MetricSize, StrengthClass};
 use crate::geom::{Axis, Vec3};
 use crate::ids::*;
 use crate::model::*;
+use crate::sheet_holes;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -63,6 +72,9 @@ pub struct Assembly {
     /// The study's parts after the first one ([`crate::Study::part`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_parts: Vec<PartId>,
+    /// The study's frames of beams (file format version 12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<FrameId>,
     /// The joints, automatic and by hand.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub joints: Vec<Joint>,
@@ -78,7 +90,7 @@ pub struct Assembly {
 }
 
 impl Assembly {
-    /// True for a one-part study without connectors or typed values.
+    /// True for a one-part study without frames, joints, connectors or typed values.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -133,16 +145,27 @@ impl JointKind {
     }
 }
 
-/// Faces of one part joined to faces of another.
+/// Something that a study analyses: a part, or a frame of beams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StudyItem {
+    /// A part, solid or shell.
+    Part(PartId),
+    /// A frame of beams.
+    Frame(FrameId),
+}
+
+/// Two places joined: faces of two parts, or edges and faces of shells, or beams and faces
+/// of a shell (see [`joint_problem`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Joint {
     /// Id.
     pub id: JointId,
     /// Name; "Plate – Lid" for an automatic joint the user did not rename.
     pub name: String,
-    /// The faces on one part (always [`Target::Faces`]).
+    /// One side: [`Target::Faces`], or for shells and beams also [`Target::PartEdges`],
+    /// [`Target::Beams`] or [`Target::BeamPoints`].
     pub a: Target,
-    /// The faces on the other part.
+    /// The other side.
     pub b: Target,
     /// How it holds.
     pub kind: JointKind,
@@ -167,21 +190,50 @@ pub struct Joint {
 /// Measured facts of a joint.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct JointFacts {
-    /// Area where the faces are within the gap limit (mm²).
+    /// Area where the faces are within the gap limit (mm²); 0 when a side is edges, beams or
+    /// points.
     pub area: f64,
     /// Largest gap between the faces in that area (mm); 0 when they touch exactly.
     pub gap: f64,
     /// How deep the parts go into each other there (mm).
     pub overlap: f64,
+    /// Length along which edges or beams touch the other side (mm). File format version 12;
+    /// left out of the file when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    /// Distance between what is calculated on the two sides (mm): the middle surface of a
+    /// shell, the line of a beam, the face of a solid. They do not touch while the sheets do;
+    /// the calculation keeps this distance. File format version 12; left out of the file when
+    /// `None` (two solids).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f64>,
 }
 
 impl Joint {
-    /// The parts of the two sides.
+    /// The parts of the two sides (twice the same one for two sheets of a shell part); `None`
+    /// when a side is a frame.
     pub fn parts(&self) -> Option<(PartId, PartId)> {
-        match (&self.a, &self.b) {
-            (Target::Faces { part: a, .. }, Target::Faces { part: b, .. }) => Some((*a, *b)),
+        match self.items()? {
+            (StudyItem::Part(a), StudyItem::Part(b)) => Some((a, b)),
             _ => None,
         }
+    }
+
+    /// What the two sides are on.
+    pub fn items(&self) -> Option<(StudyItem, StudyItem)> {
+        Some((item_of(&self.a)?, item_of(&self.b)?))
+    }
+
+    pub(crate) fn is_on_part(&self, part: PartId) -> bool {
+        [&self.a, &self.b]
+            .into_iter()
+            .any(|t| item_of(t) == Some(StudyItem::Part(part)))
+    }
+
+    /// True for a joint as in 0.9.4: faces of two different parts. A search makes at most one
+    /// for two parts.
+    fn is_faces_of_two_parts(&self) -> bool {
+        faces_of_two_parts(&self.a, &self.b)
     }
 
     /// True when it joins these two parts, in either order.
@@ -194,11 +246,61 @@ impl Joint {
         !self.suppressed && self.kind != JointKind::NotJoined
     }
 
-    fn has_faces(&self) -> bool {
+    fn has_picks(&self) -> bool {
         [&self.a, &self.b]
             .into_iter()
-            .all(|t| matches!(t, Target::Faces { faces, .. } if !faces.is_empty()))
+            .all(|t| !pick_numbers(t).is_empty())
     }
+}
+
+/// What a joint side is on. `None` for a target that a joint cannot have.
+fn item_of(t: &Target) -> Option<StudyItem> {
+    match t {
+        Target::Faces { part, .. } | Target::PartEdges { part, .. } => Some(StudyItem::Part(*part)),
+        Target::Beams { frame, .. } | Target::BeamPoints { frame, .. } => {
+            Some(StudyItem::Frame(*frame))
+        }
+        _ => None,
+    }
+}
+
+/// The numbers of the faces, edges, beams or points of a target, sorted, each once.
+fn pick_numbers(t: &Target) -> Vec<u32> {
+    let mut out: Vec<u32> = match t {
+        Target::Faces { faces, .. } => faces.iter().map(|x| x.0).collect(),
+        Target::PartEdges { edges, .. } => edges.iter().map(|x| x.0).collect(),
+        Target::Beams { beams, .. } => beams.iter().map(|x| x.0).collect(),
+        Target::BeamPoints { points, .. } => points.iter().map(|x| x.0).collect(),
+        _ => Vec::new(),
+    };
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn faces_of_two_parts(a: &Target, b: &Target) -> bool {
+    matches!((a, b), (Target::Faces { part: a, .. }, Target::Faces { part: b, .. }) if a != b)
+}
+
+/// How well joint sides (a, b) are the same place as (c, d), in either order: `None` when
+/// they are not. Faces of two parts: the same two parts. Anything else: the same kinds of
+/// picks on the same parts or frames, with at least one in common on each side; more in
+/// common is better.
+fn same_place((a, b): (&Target, &Target), (c, d): (&Target, &Target)) -> Option<usize> {
+    let classic = faces_of_two_parts(a, b);
+    if classic != faces_of_two_parts(c, d) {
+        return None;
+    }
+    let common = |x: &Target, y: &Target| -> Option<usize> {
+        if item_of(x)? != item_of(y)? || std::mem::discriminant(x) != std::mem::discriminant(y) {
+            return None;
+        }
+        let (x, y) = (pick_numbers(x), pick_numbers(y));
+        let n = x.iter().filter(|i| y.contains(i)).count();
+        (classic || n > 0).then_some(n)
+    };
+    let both = |x, y| Some(common(a, x)? + common(b, y)?);
+    both(c, d).max(both(d, c))
 }
 
 /// A connector: a stiff link, spring, pin or bolt between parts.
@@ -540,6 +642,18 @@ pub struct FoundJoint {
     pub facts: JointFacts,
 }
 
+/// One place where a sheet touches something other than as faces of two parts: an edge of a
+/// shell on a face or edge, two sheets of one shell part, or beams on a shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundSheetJoint {
+    /// One side.
+    pub a: Target,
+    /// The other side.
+    pub b: Target,
+    /// What was measured, with the distance.
+    pub facts: JointFacts,
+}
+
 /// The result of a search for joints, for `Command::SetFoundJoints`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FoundJoints {
@@ -547,8 +661,11 @@ pub struct FoundJoints {
     pub key: String,
     /// The study's gap limit that was used (mm).
     pub gap_limit: f64,
-    /// Every pair of parts that touches within its gap limit, each pair once.
+    /// Every pair of parts that touches with faces within its gap limit, each pair once.
     pub pairs: Vec<FoundJoint>,
+    /// Every other place where shells and beams touch something, each once.
+    #[serde(default)]
+    pub sheets: Vec<FoundSheetJoint>,
     /// What was measured between the faces of the joints made by hand (`None` where they
     /// are farther apart than the gap limit).
     #[serde(default)]
@@ -576,6 +693,21 @@ impl Study {
         self.part == Some(part) || self.assembly.more_parts.contains(&part)
     }
 
+    /// Everything the study analyses: its parts, then its frames.
+    pub fn items(&self) -> Vec<StudyItem> {
+        let parts = self.parts().into_iter().map(StudyItem::Part);
+        let frames = self.assembly.frames.iter().copied().map(StudyItem::Frame);
+        parts.chain(frames).collect()
+    }
+
+    /// True when the study analyses this part or frame.
+    pub fn has_item(&self, item: StudyItem) -> bool {
+        match item {
+            StudyItem::Part(id) => self.has_part(id),
+            StudyItem::Frame(id) => self.has_frame(id),
+        }
+    }
+
     /// True when the study has several parts.
     pub fn is_assembly(&self) -> bool {
         !self.assembly.more_parts.is_empty()
@@ -591,11 +723,11 @@ impl Study {
         self.assembly.connectors.iter().find(|c| c.id == id)
     }
 
-    /// The joints whose two parts are both in the study (the others do nothing).
+    /// The joints whose two parts or frames are both in the study (the others do nothing).
     pub fn active_joints(&self) -> impl Iterator<Item = &Joint> {
         self.assembly.joints.iter().filter(|j| {
-            j.parts()
-                .is_some_and(|(a, b)| self.has_part(a) && self.has_part(b))
+            j.items()
+                .is_some_and(|(a, b)| self.has_item(a) && self.has_item(b))
         })
     }
 }
@@ -646,6 +778,19 @@ impl Project {
         }
     }
 
+    /// The part or frame that a target is on; `None` for the whole model and 2D shapes.
+    pub fn target_item(&self, t: &Target) -> Option<StudyItem> {
+        item_of(t).or_else(|| self.target_part(t).map(StudyItem::Part))
+    }
+
+    /// The name of a part or frame of a study.
+    pub fn item_name(&self, item: StudyItem) -> String {
+        match item {
+            StudyItem::Part(id) => self.part_name(id),
+            StudyItem::Frame(id) => self.frame_name(id),
+        }
+    }
+
     /// The faces of a face target (a group resolved to its faces).
     pub fn target_faces(&self, t: &Target) -> Vec<&Face> {
         let (part, ids) = match t {
@@ -673,6 +818,40 @@ impl Project {
 /// "Plate – Lid".
 pub fn automatic_joint_name(p: &Project, a: PartId, b: PartId) -> String {
     format!("{} \u{2013} {}", p.part_name(a), p.part_name(b))
+}
+
+/// The name of an automatic joint: "Plate – Lid" for faces of two parts; the others say where
+/// they are, as there can be many: "Bracket: edge 7 – face 3", "Rack point 2 – Plate face 1".
+pub fn joint_name(p: &Project, a: &Target, b: &Target) -> String {
+    let (Some(on_a), Some(on_b)) = (item_of(a), item_of(b)) else {
+        return "Joint".into();
+    };
+    if let (StudyItem::Part(x), StudyItem::Part(y), true) = (on_a, on_b, faces_of_two_parts(a, b)) {
+        return automatic_joint_name(p, x, y);
+    }
+    let picks = |t: &Target| {
+        let (one, many) = match t {
+            Target::Faces { .. } => ("face", "faces"),
+            Target::PartEdges { .. } => ("edge", "edges"),
+            Target::Beams { .. } => ("beam", "beams"),
+            _ => ("point", "points"),
+        };
+        match pick_numbers(t).as_slice() {
+            [] => format!("no {many}"),
+            [x] => format!("{one} {x}"),
+            list @ ([_, _] | [_, _, _]) => {
+                let list: Vec<String> = list.iter().map(u32::to_string).collect();
+                format!("{many} {}", list.join(", "))
+            }
+            list => format!("{} {many}", list.len()),
+        }
+    };
+    let (name_a, name_b) = (p.item_name(on_a), p.item_name(on_b));
+    if on_a == on_b {
+        format!("{name_a}: {} \u{2013} {}", picks(a), picks(b))
+    } else {
+        format!("{name_a} {} \u{2013} {name_b} {}", picks(a), picks(b))
+    }
 }
 
 /// Middle of a face target: the faces' centres weighted by area.
@@ -715,12 +894,11 @@ pub fn spring_direction(p: &Project, s: &Spring) -> Result<Vec3, String> {
 /// The diameter of a pin (mm): the typed one, else the smallest hole's.
 pub fn pin_diameter(p: &Project, pin: &Pin) -> Option<f64> {
     pin.diameter.or_else(|| {
-        pin.holes
-            .iter()
-            .flat_map(|t| p.target_faces(t))
-            .filter_map(|f| f.radius)
-            .map(|r| 2.0 * r)
-            .min_by(f64::total_cmp)
+        let faces = (pin.holes.iter().flat_map(|t| p.target_faces(t))).filter_map(|f| f.radius);
+        let edges = (pin.holes.iter())
+            .filter_map(|t| edge_circle(p, t).ok())
+            .map(|c| c.radius);
+        faces.chain(edges).map(|r| 2.0 * r).min_by(f64::total_cmp)
     })
 }
 
@@ -761,29 +939,56 @@ fn axis_tolerance(p: &Project, parts: &[PartId]) -> f64 {
 
 /// The one axis of a pin's holes, through the middle of the first hole.
 pub fn pin_axis(p: &Project, pin: &Pin) -> Result<Axis, String> {
-    let faces: Vec<&Face> = pin.holes.iter().flat_map(|t| p.target_faces(t)).collect();
+    let mut holes = Vec::new();
+    for t in &pin.holes {
+        if matches!(t, Target::PartEdges { .. }) {
+            // A hole in a shell: its round edge.
+            let c = edge_circle(p, t)?;
+            let direction = c
+                .normal
+                .normalized()
+                .ok_or("the axis of a picked edge is not known")?;
+            let axis = Axis {
+                origin: c.centre,
+                direction,
+            };
+            holes.push((axis, c.centre));
+        } else {
+            holes.extend(face_axes(&p.target_faces(t))?);
+        }
+    }
     let parts: Vec<PartId> = pin.holes.iter().filter_map(|t| p.target_part(t)).collect();
-    round_axis(p, &faces, &parts, "its holes are not on one axis")
+    round_axis(p, &holes, &parts, "its holes are not on one axis")
 }
 
+/// The axis and the middle of each round face.
+fn face_axes(faces: &[&Face]) -> Result<Vec<(Axis, Vec3)>, String> {
+    (faces.iter())
+        .map(|f| {
+            if f.kind != FaceKind::Cylinder {
+                return Err("it needs round hole faces; a picked face is not round".to_string());
+            }
+            let axis = crate::coords::face_axis(f)
+                .map_err(|_| "the axis of a picked face is not known".to_string())?;
+            Ok((axis, f.centroid))
+        })
+        .collect()
+}
+
+/// The one axis of holes, each given by its axis and middle.
 fn round_axis(
     p: &Project,
-    faces: &[&Face],
+    holes: &[(Axis, Vec3)],
     parts: &[PartId],
     not_one: &str,
 ) -> Result<Axis, String> {
     let tolerance = axis_tolerance(p, parts);
     let mut found: Option<Axis> = None;
-    for f in faces {
-        if f.kind != FaceKind::Cylinder {
-            return Err("it needs round hole faces; a picked face is not round".into());
-        }
-        let axis = crate::coords::face_axis(f)
-            .map_err(|_| "the axis of a picked face is not known".to_string())?;
+    for (axis, middle) in holes {
         match &found {
-            None => found = Some(axis),
+            None => found = Some(*axis),
             Some(first) => {
-                if off_axis(first, &axis, f.centroid).is_none_or(|d| d > tolerance) {
+                if off_axis(first, axis, *middle).is_none_or(|d| d > tolerance) {
                     return Err(not_one.into());
                 }
             }
@@ -821,10 +1026,10 @@ fn edge_circle(p: &Project, t: &Target) -> Result<EdgeCircle, String> {
 /// Where a bolt sits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoltPlace {
-    /// Middle of the round edge under the head (mm).
+    /// Middle of the round edge under the head (mm); on a sheet, on the outside of the sheet.
     pub head: Vec3,
-    /// Middle of the edge under the nut; for a threaded hole, the point on the axis level
-    /// with the middle of the thread faces (mm).
+    /// Middle of the edge under the nut, on a sheet on the outside of the sheet; for a threaded
+    /// hole, the point on the axis level with the middle of the thread faces (mm).
     pub end: Vec3,
     /// Unit direction from the head to the end.
     pub direction: Vec3,
@@ -862,7 +1067,8 @@ pub fn bolt_place(p: &Project, b: &Bolt) -> Result<BoltPlace, String> {
         }
         BoltEnd::Thread { hole } => {
             let faces = p.target_faces(hole);
-            let line = round_axis(p, &faces, &parts, "its threaded faces are not on one axis")?;
+            let holes = face_axes(&faces)?;
+            let line = round_axis(p, &holes, &parts, "its threaded faces are not on one axis")?;
             let middle = target_centre(p, hole).ok_or("its threaded faces have no size")?;
             if off_axis(&axis, &line, middle).is_none_or(|d| d > tolerance) {
                 return Err(not_one.into());
@@ -880,14 +1086,32 @@ pub fn bolt_place(p: &Project, b: &Bolt) -> Result<BoltPlace, String> {
             (on, 2.0 * r)
         }
     };
-    let d = end.minus(head.centre);
-    if d.length() < GAP_LIMIT_MIN {
+    // From the middles of sheets: two that are drawn touching have their edges at one place.
+    let at_head = sheet_holes::sheet_hole(p, &b.head, &head);
+    let at_end = match &b.end {
+        BoltEnd::Nut { edge } => {
+            edge_circle(p, edge).map_or(None, |c| sheet_holes::sheet_hole(p, edge, &c))
+        }
+        BoltEnd::Thread { .. } => None,
+    };
+    let from = at_head.map_or(head.centre, |s| s.middle);
+    let to = at_end.map_or(end, |s| s.middle);
+    let d = to.minus(from);
+    if d.length() < GAP_LIMIT_MIN && [at_head, at_end].iter().flatten().all(|s| s.sure) {
         return Err("its head and its other end are at the same place".into());
     }
+    let direction = d.normalized().unwrap_or(axis.direction);
+    let outside = |at: Vec3, sheet: Option<sheet_holes::SheetHole>, sign: f64| {
+        sheet.map_or(at, |s| {
+            let by = 0.5 * sign * s.thickness;
+            let d = direction;
+            Vec3::new(at.x + by * d.x, at.y + by * d.y, at.z + by * d.z)
+        })
+    };
     Ok(BoltPlace {
-        head: head.centre,
-        end,
-        direction: d.normalized().unwrap_or(axis.direction),
+        head: outside(from, at_head, -1.0),
+        end: outside(to, at_end, 1.0),
+        direction,
         head_hole: 2.0 * head.radius,
         end_hole,
     })
@@ -895,9 +1119,22 @@ pub fn bolt_place(p: &Project, b: &Bolt) -> Result<BoltPlace, String> {
 
 /// Joints of the study that are Bonded, not switched off, and join two of the parts a pin or
 /// bolt goes through: the editor offers to make them Sliding, as glue would carry the load.
-/// Parts between the head and the nut that the bolt does not name are not known here.
+/// Parts between the head and the nut that the bolt does not name are not known here. Joints along
+/// edges of sheets cannot slide, so they are left out; of two sheets of one part, only a joint
+/// between the sheets with the holes counts.
 pub fn bonded_joints_of(p: &Project, study: StudyId, kind: &ConnectorKind) -> Vec<JointId> {
     let parts = kind.parts(p);
+    let sheets: Vec<(PartId, FaceId)> = (kind.targets().into_iter())
+        .filter_map(|t| {
+            let circle = edge_circle(p, t).ok()?;
+            let face = sheet_holes::sheet_hole(p, t, &circle)?.face;
+            Some((p.target_part(t)?, face))
+        })
+        .collect();
+    let has_hole = |t: &Target| {
+        matches!(t, Target::Faces { part, faces }
+            if sheets.iter().any(|(x, f)| x == part && faces.contains(f)))
+    };
     p.study(study).map_or_else(Vec::new, |s| {
         s.active_joints()
             .filter(|j| j.kind == JointKind::Bonded && !j.suppressed)
@@ -905,6 +1142,7 @@ pub fn bonded_joints_of(p: &Project, study: StudyId, kind: &ConnectorKind) -> Ve
                 j.parts()
                     .is_some_and(|(a, b)| parts.contains(&a) && parts.contains(&b))
             })
+            .filter(|j| j.is_faces_of_two_parts() || has_hole(&j.a) && has_hole(&j.b))
             .map(|j| j.id)
             .collect()
     })
@@ -922,6 +1160,85 @@ fn is_empty_target(p: &Project, t: &Target) -> bool {
     }
 }
 
+/// Which kind of thing a joint side is on.
+enum Side {
+    Solid(PartId),
+    SolidEdge(PartId),
+    Sheet,
+    SheetEdge,
+    Beam,
+}
+
+fn side(p: &Project, t: &Target) -> Option<Side> {
+    Some(match t {
+        Target::Faces { part, .. } if p.is_shell(*part) => Side::Sheet,
+        Target::Faces { part, .. } => Side::Solid(*part),
+        Target::PartEdges { part, .. } if p.is_shell(*part) => Side::SheetEdge,
+        Target::PartEdges { part, .. } => Side::SolidEdge(*part),
+        Target::Beams { .. } | Target::BeamPoints { .. } => Side::Beam,
+        _ => return None,
+    })
+}
+
+/// Why these two sides cannot be joined, as the rest of a sentence that starts with the
+/// joint; `None` when they can. A joint joins
+/// - faces of two parts, solid or shell (as in 0.9.4);
+/// - edges of a shell with faces or edges: of another part, or of the same shell;
+/// - faces of one sheet with faces of another sheet of the same shell part;
+/// - beams, or points of a frame, with faces of a shell.
+///
+/// Only faces with faces can slide. Beams on a solid are refused (owner decision 2026-12-23).
+pub fn joint_problem(p: &Project, a: &Target, b: &Target, kind: JointKind) -> Option<String> {
+    use Side::*;
+    let (Some(x), Some(y)) = (side(p, a), side(p, b)) else {
+        return Some("goes on faces of two parts.".into());
+    };
+    match (&x, &y) {
+        (SolidEdge(part), _) | (_, SolidEdge(part)) => {
+            return Some(format!(
+                "is on edges of part '{}', which is a solid. Edges can only be joined on a part \
+                 calculated as a shell; pick faces instead.",
+                p.part_name(*part)
+            ));
+        }
+        (Beam, Beam) => {
+            return Some(
+                "is between beams. Beams are joined where they end at the same point.".into(),
+            );
+        }
+        (Beam, Solid(part)) | (Solid(part), Beam) => {
+            return Some(format!(
+                "is between beams and part '{}', which is a solid. Beams can only be joined to a \
+                 part calculated as a shell.",
+                p.part_name(*part)
+            ));
+        }
+        (Beam, SheetEdge) | (SheetEdge, Beam) => {
+            return Some(
+                "is between beams and edges. Join beams to the faces of a shell: pick faces \
+                 instead of edges."
+                    .into(),
+            );
+        }
+        (Solid(a), Solid(b)) if a == b => {
+            return Some("needs faces of two different parts.".into());
+        }
+        _ => {}
+    }
+    let same_kind =
+        item_of(a) == item_of(b) && std::mem::discriminant(a) == std::mem::discriminant(b);
+    if same_kind {
+        let other = pick_numbers(b);
+        if pick_numbers(a).iter().any(|n| other.contains(n)) {
+            return Some("has the same face or edge on both sides.".into());
+        }
+    }
+    let faces_only = matches!((&x, &y), (Solid(_) | Sheet, Solid(_) | Sheet));
+    (kind == JointKind::Sliding && !faces_only).then(|| {
+        "cannot be Sliding: only faces on faces can slide. Use Bonded or Not joined.".into()
+    })
+}
+
 /// Why the picks of a connector do not work, as sentences without its name. These come and
 /// go when parts move or files change, so they stop a run but never make the project
 /// invalid. Empty = fine.
@@ -929,8 +1246,16 @@ pub fn connector_problems(p: &Project, kind: &ConnectorKind) -> Vec<String> {
     if kind.targets().into_iter().any(|t| is_empty_target(p, t)) {
         return vec![match kind {
             ConnectorKind::Bolt(_) => "it needs edges or faces: pick them again".into(),
+            ConnectorKind::Pin(pin)
+                if (pin.holes.iter()).any(|t| matches!(t, Target::PartEdges { .. })) =>
+            {
+                "it needs edges or faces: pick them again".into()
+            }
             _ => "it needs faces: pick them again".into(),
         }];
+    }
+    if let Some(why) = sheet_holes::sheet_problem(p, kind) {
+        return vec![why];
     }
     let mut out = Vec::new();
     match kind {
@@ -1030,7 +1355,10 @@ fn value_problem(kind: &ConnectorKind) -> Option<&'static str> {
 fn picks_problem(p: &Project, kind: &ConnectorKind) -> Option<&'static str> {
     let faces = |t: &Target| matches!(t, Target::Faces { .. } | Target::FaceGroup { .. });
     let edges = |t: &Target| matches!(t, Target::PartEdges { .. });
+    // A hole in a shell has no wall, so its round edge is picked.
+    let sheet = |t: &Target| p.target_part(t).is_some_and(|x| p.is_shell(x));
     let right = match kind {
+        ConnectorKind::Pin(pin) => (pin.holes.iter()).all(|t| faces(t) || edges(t) && sheet(t)),
         ConnectorKind::Bolt(b) => {
             edges(&b.head)
                 && match &b.end {
@@ -1046,6 +1374,10 @@ fn picks_problem(p: &Project, kind: &ConnectorKind) -> Option<&'static str> {
                 "it goes on the round edge under its head and under its nut (or on the faces of \
                  a threaded hole)"
             }
+            ConnectorKind::Pin(_) => {
+                "it goes on the faces of round holes, or on the round edges of holes in a part \
+                 calculated as a shell"
+            }
             _ => "it goes on faces",
         });
     }
@@ -1054,11 +1386,15 @@ fn picks_problem(p: &Project, kind: &ConnectorKind) -> Option<&'static str> {
         .into_iter()
         .filter_map(|t| p.target_part(t))
         .collect();
-    let different: BTreeSet<PartId> = parts.iter().copied().collect();
     if matches!(kind, ConnectorKind::Pin(x) if x.holes.len() < 2) {
         return Some("a pin goes through holes of at least two parts");
     }
-    (different.len() < parts.len()).then_some("its ends must be on different parts")
+    // A bolt or pin may go through two sheets of one shell part.
+    let through = matches!(kind, ConnectorKind::Pin(_) | ConnectorKind::Bolt(_));
+    let twice = |i: usize| parts[..i].contains(&parts[i]) && !(through && p.is_shell(parts[i]));
+    (0..parts.len())
+        .any(twice)
+        .then_some("its ends must be on different parts")
 }
 
 /// The checks of `Project::validate` for what format version 10 added. The refusals the
@@ -1113,8 +1449,8 @@ pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
     }
 }
 
-/// What does not work yet in a study with several parts or connectors: 2D, split lines and
-/// design studies (docs/UI.md, 0.9.4).
+/// What does not work yet in a study with several parts or connectors: 2D and split lines
+/// (docs/UI.md, 0.9.4).
 fn not_working_yet(p: &Project, s: &Study) -> Vec<String> {
     let mut out = Vec::new();
     let name = &s.name;
@@ -1139,13 +1475,6 @@ fn not_working_yet(p: &Project, s: &Study) -> Vec<String> {
                     part.name
                 ));
             }
-        }
-        for d in p.design_studies.iter().filter(|d| d.study == s.id) {
-            out.push(format!(
-                "Design study '{}' uses study '{name}'. A design study does not work yet with \
-                 several parts.",
-                d.name
-            ));
         }
     }
     out
@@ -1184,12 +1513,8 @@ fn check_study(p: &Project, s: &Study, out: &mut Vec<String>) {
         let who = format!("Joint '{}'", j.name);
         p.check_target(&j.a, &who, out);
         p.check_target(&j.b, &who, out);
-        match j.parts() {
-            None => out.push(format!("{who} goes on faces of two parts.")),
-            Some((a, b)) if a == b => {
-                out.push(format!("{who} needs faces of two different parts."));
-            }
-            Some(_) => {}
+        if let Some(why) = joint_problem(p, &j.a, &j.b, j.kind) {
+            out.push(format!("{who} {why}"));
         }
         if j.gap_limit.is_some_and(|g| !positive(g)) {
             out.push(format!(
@@ -1217,7 +1542,7 @@ fn check_study(p: &Project, s: &Study, out: &mut Vec<String>) {
 pub(crate) fn warnings(p: &Project, s: &Study) -> Vec<String> {
     let mut out = Vec::new();
     for j in &s.assembly.joints {
-        if !j.suppressed && !j.has_faces() {
+        if !j.suppressed && !j.has_picks() {
             out.extend(joint_faces_problem(j));
         }
     }
@@ -1233,7 +1558,13 @@ fn joint_faces_problem(j: &Joint) -> Option<String> {
     if j.kind == JointKind::NotJoined {
         return None; // it would hold nothing anyway
     }
-    Some(if j.by_hand {
+    let other = |t: &Target| !matches!(t, Target::Faces { .. });
+    Some(if other(&j.a) || other(&j.b) {
+        format!(
+            "Joint '{}' lost what it joins: pick it again or delete the joint.",
+            j.name
+        )
+    } else if j.by_hand {
         format!(
             "Joint '{}' needs faces: pick them again or delete the joint.",
             j.name
@@ -1247,18 +1578,22 @@ fn joint_faces_problem(j: &Joint) -> Option<String> {
     })
 }
 
-/// The parts of the study that nothing holds: no path over holding joints, connectors and
-/// fixtures to a fixture (or a spring to the ground). In groups that are joined to each
-/// other. Empty for a one-part study (the solver's own check covers it). A part held only
-/// by sliding joints or a pin can still move some ways: that stays the solver's check.
-pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
-    let Some(s) = p.study(study).filter(|s| s.is_assembly()) else {
+/// The parts and frames of the study that nothing holds: no path over holding joints,
+/// connectors and fixtures to a fixture (or a spring to the ground). In groups that are
+/// joined to each other. Empty for a study of one part or frame (the solver's own check
+/// covers it). A part held only by sliding joints or a pin can still move some ways: that
+/// stays the solver's check.
+pub fn loose_items(p: &Project, study: StudyId) -> Vec<Vec<StudyItem>> {
+    let Some(s) = p.study(study) else {
         return Vec::new();
     };
-    let parts = s.parts();
-    let at = |id: PartId| parts.iter().position(|x| *x == id);
-    // `group[i]`: the group of part i; the last entry is the ground.
-    let ground = parts.len();
+    let items = s.items();
+    if items.len() < 2 {
+        return Vec::new();
+    }
+    let at = |id: StudyItem| items.iter().position(|x| *x == id);
+    // `group[i]`: the group of item i; the last entry is the ground.
+    let ground = items.len();
     let mut group: Vec<usize> = (0..=ground).collect();
     let mut join = |a: usize, b: usize| {
         let (from, to) = (group[a], group[b]);
@@ -1268,15 +1603,16 @@ pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
             }
         }
     };
-    for j in s.active_joints().filter(|j| j.holds() && j.has_faces()) {
-        if let Some((a, b)) = j.parts()
+    for j in s.active_joints().filter(|j| j.holds() && j.has_picks()) {
+        if let Some((a, b)) = j.items()
             && let (Some(a), Some(b)) = (at(a), at(b))
         {
             join(a, b);
         }
     }
     for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
-        let on: Vec<usize> = c.kind.parts(p).into_iter().filter_map(at).collect();
+        let parts = c.kind.parts(p).into_iter().map(StudyItem::Part);
+        let on: Vec<usize> = parts.filter_map(at).collect();
         for w in on.windows(2) {
             join(w[0], w[1]);
         }
@@ -1291,12 +1627,12 @@ pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
         if matches!(f.target, Target::Body) {
             return Vec::new();
         }
-        if let Some(i) = p.target_part(&f.target).and_then(at) {
+        if let Some(i) = p.target_item(&f.target).and_then(at) {
             join(i, ground);
         }
     }
-    let mut out: Vec<(usize, Vec<PartId>)> = Vec::new();
-    for (i, id) in parts.iter().enumerate() {
+    let mut out: Vec<(usize, Vec<StudyItem>)> = Vec::new();
+    for (i, id) in items.iter().enumerate() {
         if group[i] == group[ground] {
             continue;
         }
@@ -1308,24 +1644,54 @@ pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
     out.into_iter().map(|(_, list)| list).collect()
 }
 
-/// The sentences for [`loose_parts`].
+/// The parts of [`loose_items`].
+pub fn loose_parts(p: &Project, study: StudyId) -> Vec<Vec<PartId>> {
+    let parts = |group: Vec<StudyItem>| -> Vec<PartId> {
+        (group.into_iter())
+            .filter_map(|x| match x {
+                StudyItem::Part(id) => Some(id),
+                StudyItem::Frame(_) => None,
+            })
+            .collect()
+    };
+    (loose_items(p, study).into_iter())
+        .map(parts)
+        .filter(|g| !g.is_empty())
+        .collect()
+}
+
+/// The sentences for [`loose_items`].
 pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
-    loose_parts(p, study)
+    let has_shell = (p.study(study)).is_some_and(|s| s.parts().iter().any(|id| p.is_shell(*id)));
+    loose_items(p, study)
         .into_iter()
         .map(|group| match group.as_slice() {
+            // Beams are joined to shells only.
+            [StudyItem::Frame(id)] => format!(
+                "The frame '{}' is not held{}. {}, or remove it from this study.",
+                p.frame_name(*id),
+                if has_shell { " or joined" } else { "" },
+                if has_shell {
+                    "Add a fixture, or a joint with a part calculated as a shell"
+                } else {
+                    "Add a fixture to it (beams cannot be joined to a solid yet)"
+                }
+            ),
             [one] => format!(
                 "The part '{}' is not held or joined. Add a joint, a connector or a fixture, or \
                  remove it from this study.",
-                p.part_name(*one)
+                p.item_name(*one)
             ),
             many => {
                 let names: Vec<String> = many
                     .iter()
-                    .map(|id| format!("'{}'", p.part_name(*id)))
+                    .map(|id| format!("'{}'", p.item_name(*id)))
                     .collect();
+                let frames = many.iter().any(|x| matches!(x, StudyItem::Frame(_)));
                 format!(
-                    "The parts {} are joined to each other but not held. Add a fixture, or join \
+                    "The parts {}{} are joined to each other but not held. Add a fixture, or join \
                      one of them to a part that is held.",
+                    if frames { "and frames " } else { "" },
                     crate::command::join_and(&names)
                 )
             }
@@ -1333,22 +1699,54 @@ pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
         .collect()
 }
 
+/// True when the study has a part calculated as a shell, or a frame of beams.
+pub fn has_shells_or_beams(p: &Project, s: &Study) -> bool {
+    !s.frames().is_empty() || s.parts().iter().any(|id| p.is_shell(*id))
+}
+
+/// True when things in the study can touch, so that its joints must be searched for: several
+/// parts, a shell of several faces, or a shell and a frame.
+fn has_joints(p: &Project, s: &Study) -> bool {
+    let faces: usize = (s.parts().iter())
+        .filter_map(|id| p.part(*id)?.shell.as_ref())
+        .map(|shell| shell.faces.len())
+        .sum();
+    s.is_assembly() || faces > 1 || (faces > 0 && !s.frames().is_empty())
+}
+
 /// Everything about the study's parts, joints and connectors that must stop a run, in plain
-/// English (empty = fine, always so for a one-part study without connectors). The solver
+/// English (empty = fine, always so for a study of one solid without connectors). The solver
 /// calls it before it meshes; the app can show it before Run.
 pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
-    let Some(s) = p.study(study).filter(|s| !s.assembly.is_empty()) else {
+    let Some(s) = p.study(study) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
+    let thin = has_shells_or_beams(p, s);
+    if s.assembly.is_empty() && !thin {
+        return out;
+    }
+    if thin {
+        for part in s.parts().into_iter().filter_map(|id| p.part(id)) {
+            out.extend(crate::shell::problems(part));
+        }
+        for f in s.frames().iter().filter_map(|id| p.frame(*id)) {
+            out.extend(crate::beams::problems(f));
+        }
+        out.extend(crate::beams::lonely_points(p, s));
+    }
     for c in s.assembly.connectors.iter().filter(|c| !c.suppressed) {
-        for why in connector_problems(p, &c.kind) {
+        let problems = connector_problems(p, &c.kind);
+        if problems.is_empty() {
+            out.extend(sheet_holes::not_flat(p, c));
+        }
+        for why in problems {
             out.push(format!("Connector '{}': {why}.", c.name));
         }
     }
     // The commands refuse these already; a project made another way is stopped here.
     let early = not_working_yet(p, s);
-    if !s.is_assembly() || !early.is_empty() {
+    if s.items().len() < 2 && !has_joints(p, s) || !early.is_empty() {
         out.extend(early);
         return out;
     }
@@ -1370,8 +1768,14 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
         ));
     }
     for j in s.active_joints().filter(|j| j.holds()) {
-        if !j.has_faces() {
+        if !j.has_picks() {
             out.extend(joint_faces_problem(j));
+        } else if j.facts.is_none() && !j.is_faces_of_two_parts() {
+            out.push(format!(
+                "Joint '{}': its two sides do not touch. Type a larger gap for this joint, pick \
+                 something else, or switch it off.",
+                j.name
+            ));
         } else if j.facts.is_none() {
             out.push(format!(
                 "Joint '{}': its faces are farther apart than the gap that counts as touching. \
@@ -1390,8 +1794,12 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
 // ---------------------------------------------------------------------------------
 // The stamp of a search.
 
-/// Fingerprint of everything a search for joints depends on. `None` for a study without
-/// several parts (it has no joints).
+/// The version of the search for joints of shells and beams. One more when it finds other joints
+/// than before, so that the joints of saved projects are found again.
+const SHEET_SEARCH: u32 = 5;
+
+/// Fingerprint of everything a search for joints depends on. `None` for a study in which
+/// nothing can touch (one solid, or beams only).
 pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
     #[derive(Serialize)]
     struct Key<'a> {
@@ -1399,8 +1807,19 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
         gap: Option<f64>,
         own_gaps: Vec<(PartId, PartId, f64)>,
         by_hand: Vec<(&'a Target, &'a Target, Option<f64>)>,
+        // Shells and beams (file format version 12). Left out when there are none, so the
+        // joints of a version 10 file stay up to date.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        shells: Vec<(PartId, ShellInputs)>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        frames: Vec<(FrameId, FrameShape<'a>)>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        sheet_gaps: Vec<(&'a Target, &'a Target, f64)>,
+        /// [`SHEET_SEARCH`] in a study with shells or beams.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search: Option<u32>,
     }
-    let s = p.study(study).filter(|s| s.is_assembly())?;
+    let s = p.study(study).filter(|s| has_joints(p, s))?;
     let mut parts: Vec<_> = s
         .parts()
         .into_iter()
@@ -1415,10 +1834,13 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
         })
         .collect();
     parts.sort_by_key(|x| x.0);
-    let hand = |a, b| s.active_joints().any(|j| j.by_hand && j.joins(a, b));
+    let hand = |a, b| {
+        s.active_joints()
+            .any(|j| j.by_hand && j.is_faces_of_two_parts() && j.joins(a, b))
+    };
     let mut own_gaps: Vec<_> = s
         .active_joints()
-        .filter(|j| !j.by_hand)
+        .filter(|j| !j.by_hand && j.is_faces_of_two_parts())
         .filter_map(|j| {
             let (a, b) = j.parts()?;
             Some((a.min(b), a.max(b), j.gap_limit.filter(|_| !hand(a, b))?))
@@ -1430,7 +1852,22 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
         .filter(|j| j.by_hand)
         .map(|j| (&j.a, &j.b, j.gap_limit))
         .collect();
+    let shells = (s.parts().into_iter())
+        .filter_map(|id| Some((id, shell_inputs(p.part(id)?)?)))
+        .collect();
+    let joined: Vec<&Target> = s.active_joints().flat_map(|j| [&j.a, &j.b]).collect();
+    let frames = (s.frames().iter())
+        .filter_map(|id| Some((*id, frame_shape(p, p.frame(*id)?, &joined))))
+        .collect();
+    let sheet_gaps = (s.active_joints())
+        .filter(|j| !j.by_hand && !j.is_faces_of_two_parts())
+        .filter_map(|j| Some((&j.a, &j.b, j.gap_limit?)))
+        .collect();
     let key = Key {
+        search: has_shells_or_beams(p, s).then_some(SHEET_SEARCH),
+        shells,
+        frames,
+        sheet_gaps,
         parts,
         gap: s.assembly.gap_limit,
         own_gaps,
@@ -1441,7 +1878,7 @@ pub fn joints_key(p: &Project, study: StudyId) -> Option<String> {
 }
 
 /// True when the study's joints match its parts as they are now, or it has no joints to
-/// find (one part).
+/// find (one solid).
 pub fn joints_current(p: &Project, study: StudyId) -> bool {
     match joints_key(p, study) {
         None => true,
@@ -1481,6 +1918,69 @@ pub(crate) struct AssemblyInputs<'a> {
     connectors: Vec<(&'a ConnectorKind, Vec<Place>, Option<String>)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     gap: Option<f64>,
+    // File format version 12, left out when there are none.
+    /// Joints other than faces on faces: a face, an edge, a beam and a point can have the
+    /// same number, so each side says what it is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sheet_joints: Vec<(JointKind, SheetPlace, SheetPlace, Option<f64>)>,
+    /// The frames, with their material.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    frames: Vec<(FrameId, FrameShape<'a>, Option<String>)>,
+}
+
+/// (kind of pick, item number, numbers of the picks sorted)
+type SheetPlace = (&'static str, Option<usize>, Vec<u32>);
+
+/// Each face of a shell in order of its number: (face, thickness, where the face is).
+type ShellInputs = Vec<(FaceId, Option<f64>, crate::shell::SurfacePosition)>;
+
+fn shell_inputs(part: &Part) -> Option<ShellInputs> {
+    let shell = part.shell.as_ref()?;
+    let mut out: ShellInputs = (shell.faces.iter())
+        .map(|f| (f.face, f.thickness(), shell.position(f)))
+        .collect();
+    out.sort_by_key(|x| x.0);
+    Some(out)
+}
+
+/// What a frame is, without names, without the lines it came from and without the points
+/// that nothing uses.
+#[derive(Serialize)]
+struct FrameShape<'a> {
+    points: Vec<&'a crate::beams::BeamPoint>,
+    beams: Vec<BeamInputs>,
+}
+
+#[derive(Serialize)]
+struct BeamInputs {
+    id: BeamId,
+    ends: (BeamPointId, BeamPointId),
+    section: Option<crate::cross_section::SectionShape>,
+    direction: Option<Vec3>,
+    hinges: (bool, bool),
+}
+
+/// `on`: the targets whose points count as used, besides the ends of the beams.
+fn frame_shape<'a>(p: &Project, f: &'a crate::beams::BeamFrame, on: &[&Target]) -> FrameShape<'a> {
+    let mut used: BTreeSet<BeamPointId> = f.beams.iter().flat_map(|b| [b.a, b.b]).collect();
+    for t in on {
+        if let Target::BeamPoints { frame, points } = t
+            && *frame == f.id
+        {
+            used.extend(points);
+        }
+    }
+    let beam = |b: &crate::beams::Beam| BeamInputs {
+        id: b.id,
+        ends: (b.a, b.b),
+        section: (b.section.and_then(|s| p.cross_section(s))).map(|s| s.shape),
+        direction: b.direction,
+        hinges: (b.hinge_a, b.hinge_b),
+    };
+    FrameShape {
+        points: f.points.iter().filter(|x| used.contains(&x.id)).collect(),
+        beams: f.beams.iter().map(beam).collect(),
+    }
 }
 
 #[derive(Serialize)]
@@ -1492,6 +1992,8 @@ struct PartInputs<'a> {
     placement: Option<&'a crate::Placement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     material: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shell: Option<ShellInputs>,
 }
 
 /// (part number, faces or edges sorted)
@@ -1512,7 +2014,7 @@ fn material_text(m: &Material, o: Option<&MaterialOrientation>) -> Option<String
     .ok()
 }
 
-/// `None` when the study is as in 0.9.3: one part, whole file, not moved, no connectors.
+/// `None` when the study is as in 0.9.3: one solid, whole file, not moved, no connectors.
 /// (The material of a one-part study is hashed with the study.)
 pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<'a>> {
     let ids = s.parts();
@@ -1528,6 +2030,7 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
                 .then(|| p.part_material(s, x.id))
                 .flatten()
                 .and_then(|(m, o)| material_text(m, Some(o))),
+            shell: shell_inputs(x),
         })
         .collect();
     let active: Vec<&Connector> = s
@@ -1538,9 +2041,10 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
         .collect();
     let plain = !several
         && active.is_empty()
+        && s.frames().is_empty()
         && parts
             .iter()
-            .all(|x| x.body.is_none() && x.placement.is_none());
+            .all(|x| x.body.is_none() && x.placement.is_none() && x.shell.is_none());
     if plain {
         return None;
     }
@@ -1557,6 +2061,36 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
         items.dedup();
         (number(t), items)
     };
+    let items = s.items();
+    let sheet_place = |t: &Target| -> SheetPlace {
+        let kind = match t {
+            Target::Faces { .. } => "faces",
+            Target::PartEdges { .. } => "edges",
+            Target::Beams { .. } => "beams",
+            _ => "points",
+        };
+        let on = item_of(t).and_then(|x| items.iter().position(|y| *y == x));
+        (kind, on, pick_numbers(t))
+    };
+    let cell = p.material_cell(s.material_cell);
+    let fixtures = (p.fixture_cell(s.fixture_cell).into_iter())
+        .flat_map(|c| &c.fixtures)
+        .filter(|f| !f.suppressed)
+        .map(|f| &f.target);
+    let loads = (p.load_cell(s.load_cell).into_iter())
+        .flat_map(|c| &c.loads)
+        .filter(|l| !l.suppressed)
+        .map(|l| &l.target);
+    let joined = (s.active_joints().filter(|j| j.holds())).flat_map(|j| [&j.a, &j.b]);
+    let used: Vec<&Target> = fixtures.chain(loads).chain(joined).collect();
+    let frames = (s.frames().iter())
+        .filter_map(|id| p.frame(*id))
+        .map(|f| {
+            let material = (p.frame_material(s, f.id))
+                .and_then(|m| material_text(m, cell.map(|c| &c.orientation)));
+            (f.id, frame_shape(p, f, &used), material)
+        })
+        .collect();
     let mut on = Vec::new();
     if several {
         if let Some(c) = p.fixture_cell(s.fixture_cell) {
@@ -1587,9 +2121,15 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
         on,
         joints: s
             .active_joints()
-            .filter(|j| j.holds())
+            .filter(|j| j.holds() && j.is_faces_of_two_parts())
             .map(|j| (j.kind, place(&j.a), place(&j.b), j.gap_limit))
             .collect(),
+        sheet_joints: s
+            .active_joints()
+            .filter(|j| j.holds() && !j.is_faces_of_two_parts())
+            .map(|j| (j.kind, sheet_place(&j.a), sheet_place(&j.b), j.gap_limit))
+            .collect(),
+        frames,
         connectors: active
             .into_iter()
             .map(|c| {
@@ -1602,7 +2142,7 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
                 (&c.kind, places, material)
             })
             .collect(),
-        gap: s.assembly.gap_limit.filter(|_| several),
+        gap: s.assembly.gap_limit.filter(|_| has_joints(p, s)),
     })
 }
 
@@ -1642,55 +2182,74 @@ pub(crate) fn set_parts(
 
 /// Keeps every study's joints in step with its parts after a command: an automatic joint
 /// the user never touched goes when one of its parts leaves the study, and is named after
-/// its parts as they are called now. A one-part study keeps no search.
+/// its parts as they are called now. A study in which nothing can touch keeps no search.
 pub(crate) fn tidy(p: &mut Project) {
     for i in 0..p.studies.len() {
         if p.studies[i].assembly.is_empty() {
             continue;
         }
+        let (items, search) = (p.studies[i].items(), has_joints(p, &p.studies[i]));
         let mut a = std::mem::take(&mut p.studies[i].assembly);
-        let parts: Vec<PartId> = p.studies[i]
-            .part
-            .iter()
-            .chain(&a.more_parts)
-            .copied()
-            .collect();
         a.joints.retain(|j| {
             j.by_hand
                 || j.edited
-                || j.parts()
-                    .is_some_and(|(x, y)| parts.contains(&x) && parts.contains(&y))
+                || (j.items()).is_some_and(|(x, y)| items.contains(&x) && items.contains(&y))
         });
         for j in a.joints.iter_mut().filter(|j| !j.by_hand && !j.edited) {
-            if let Some((x, y)) = j.parts() {
-                j.name = automatic_joint_name(p, x, y);
-            }
+            j.name = joint_name(p, &j.a, &j.b);
         }
-        if parts.len() < 2 {
+        if !search {
             a.search = None;
         }
         p.studies[i].assembly = a;
     }
 }
 
-fn as_set(t: &Target) -> Option<(PartId, BTreeSet<FaceId>)> {
-    match t {
-        Target::Faces { part, faces } => Some((*part, faces.iter().copied().collect())),
-        _ => None,
-    }
+fn same_picks(a: &Target, b: &Target) -> bool {
+    item_of(a).is_some()
+        && item_of(a) == item_of(b)
+        && std::mem::discriminant(a) == std::mem::discriminant(b)
+        && pick_numbers(a) == pick_numbers(b)
 }
 
-fn joint_picks(p: &Project, s: &Study, a: &Target, b: &Target) -> Result<(), CommandError> {
-    let (Some((x, fa)), Some((y, fb))) = (as_set(a), as_set(b)) else {
+fn joint_picks(
+    p: &Project,
+    s: &Study,
+    (a, b): (&Target, &Target),
+    kind: JointKind,
+) -> Result<(), CommandError> {
+    let (Some(x), Some(y)) = (item_of(a), item_of(b)) else {
         return Err(rejected("Pick faces on two parts."));
     };
-    if fa.is_empty() || fb.is_empty() {
-        return Err(rejected("Pick at least one face on each of the two parts."));
+    if pick_numbers(a).is_empty() || pick_numbers(b).is_empty() {
+        return Err(rejected(if faces_of_two_parts(a, b) {
+            "Pick at least one face on each of the two parts."
+        } else {
+            "Pick something on both sides of the joint."
+        }));
     }
-    if x == y {
+    if let (StudyItem::Part(part), true) = (x, x == y)
+        && !p.is_shell(part)
+    {
         return Err(rejected("A joint needs faces of two different parts."));
     }
-    in_study(p, s, &[x, y])
+    if let Some(why) = joint_problem(p, a, b, kind) {
+        return Err(rejected(format!("This joint {why}")));
+    }
+    for item in [x, y] {
+        match item {
+            StudyItem::Part(id) => in_study(p, s, &[id])?,
+            StudyItem::Frame(id) if !s.has_frame(id) => {
+                return Err(rejected(format!(
+                    "Frame '{}' is not in study '{}'. Add it to the study first.",
+                    p.frame_name(id),
+                    s.name
+                )));
+            }
+            StudyItem::Frame(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn in_study(p: &Project, s: &Study, parts: &[PartId]) -> Result<(), CommandError> {
@@ -1720,7 +2279,7 @@ pub(crate) fn add_joint(
     gap_limit: Option<f64>,
     fx: &mut Effects,
 ) -> Result<(), CommandError> {
-    joint_picks(p, get_study(p, study)?, a, b)?;
+    joint_picks(p, get_study(p, study)?, (a, b), kind)?;
     let id = JointId(p.allocate_id());
     let mut joint = Joint {
         id,
@@ -1734,10 +2293,8 @@ pub(crate) fn add_joint(
         gap_limit,
         facts: None,
     };
-    if joint.name.is_empty()
-        && let Some((x, y)) = joint.parts()
-    {
-        joint.name = automatic_joint_name(p, x, y);
+    if joint.name.is_empty() {
+        joint.name = joint_name(p, a, b);
     }
     study_mut(p, study)?.assembly.joints.push(joint);
     fx.created.push(id.0);
@@ -1762,9 +2319,9 @@ pub(crate) fn update_joint(
         id: id.0,
     })?;
     let study = s.id;
-    let same_faces = as_set(&old.a) == as_set(a) && as_set(&old.b) == as_set(b);
+    let same_faces = same_picks(&old.a, a) && same_picks(&old.b, b);
     if !same_faces {
-        joint_picks(p, s, a, b)?;
+        joint_picks(p, s, (a, b), kind)?;
     }
     let j = study_mut(p, study)?
         .assembly
@@ -1804,44 +2361,73 @@ pub(crate) fn set_found(
         part,
         faces: faces.to_vec(),
     };
+    let pairs =
+        (found.pairs.iter()).map(|f| (faces(f.a, &f.a_faces), faces(f.b, &f.b_faces), f.facts));
+    let sheets = (found.sheets.iter()).map(|f| (f.a.clone(), f.b.clone(), f.facts));
+    let all: Vec<(Target, Target, JointFacts)> = pairs.chain(sheets).collect();
+    let s = get_study(p, study)?;
+    let unfit =
+        || rejected("The joints found do not fit the parts of this study. Find the joints again.");
+    for (i, (a, b, _)) in all.iter().enumerate() {
+        let here = |t: &Target| item_of(t).is_some_and(|x| s.has_item(x));
+        let picked = |t: &Target| !pick_numbers(t).is_empty();
+        let sheet = i >= found.pairs.len();
+        let twice = all[..i].iter().any(|(c, d, _)| {
+            if sheet {
+                same_picks(a, c) && same_picks(b, d) || same_picks(a, d) && same_picks(b, c)
+            } else {
+                same_place((a, b), (c, d)).is_some()
+            }
+        });
+        if !here(a)
+            || !here(b)
+            || twice
+            || sheet == faces_of_two_parts(a, b)
+            || sheet && !(picked(a) && picked(b))
+            || joint_problem(p, a, b, JointKind::Bonded).is_some()
+        {
+            return Err(unfit());
+        }
+    }
+    let items = s.items();
     let mut a = std::mem::take(&mut study_mut(p, study)?.assembly);
     let before = a.joints.clone();
-    let parts = get_study(p, study)?
-        .part
-        .iter()
-        .chain(&a.more_parts)
-        .copied()
-        .collect::<Vec<_>>();
     let here = |j: &Joint| {
-        j.parts()
-            .is_some_and(|(x, y)| parts.contains(&x) && parts.contains(&y))
+        j.items()
+            .is_some_and(|(x, y)| items.contains(&x) && items.contains(&y))
     };
-    let mut seen: Vec<(PartId, PartId)> = Vec::new();
-    for f in &found.pairs {
-        let pair = (f.a.min(f.b), f.a.max(f.b));
-        if !parts.contains(&f.a) || !parts.contains(&f.b) || seen.contains(&pair) {
-            return Err(rejected(
-                "The joints found do not fit the parts of this study. Find the joints again.",
-            ));
-        }
-        seen.push(pair);
-        if a.joints.iter().any(|j| j.by_hand && j.joins(f.a, f.b)) {
+    let hand: Vec<Joint> = a.joints.iter().filter(|j| j.by_hand).cloned().collect();
+    let by_hand = |x: &Target, y: &Target| {
+        hand.iter()
+            .any(|j| same_place((&j.a, &j.b), (x, y)).is_some())
+    };
+    // The automatic joints found again or made new.
+    let mut touching: Vec<JointId> = Vec::new();
+    for (sa, sb, facts) in all {
+        if by_hand(&sa, &sb) {
             continue;
         }
-        let (sa, sb) = (faces(f.a, &f.a_faces), faces(f.b, &f.b_faces));
-        match a
-            .joints
-            .iter_mut()
-            .find(|j| !j.by_hand && j.joins(f.a, f.b))
-        {
-            Some(j) => {
-                (j.a, j.b, j.facts) = (sa, sb, Some(f.facts));
+        let mut best: Option<(usize, usize)> = None;
+        for (i, j) in a.joints.iter().enumerate() {
+            if !j.by_hand
+                && !touching.contains(&j.id)
+                && let Some(n) = same_place((&j.a, &j.b), (&sa, &sb))
+                && best.is_none_or(|(_, most)| n > most)
+            {
+                best = Some((i, n));
+            }
+        }
+        match best {
+            Some((i, _)) => {
+                let j = &mut a.joints[i];
+                (j.a, j.b, j.facts) = (sa, sb, Some(facts));
+                touching.push(j.id);
             }
             None => {
                 let id = JointId(p.allocate_id());
                 a.joints.push(Joint {
                     id,
-                    name: automatic_joint_name(p, f.a, f.b),
+                    name: joint_name(p, &sa, &sb),
                     a: sa,
                     b: sb,
                     kind: JointKind::Bonded,
@@ -1849,24 +2435,16 @@ pub(crate) fn set_found(
                     by_hand: false,
                     edited: false,
                     gap_limit: None,
-                    facts: Some(f.facts),
+                    facts: Some(facts),
                 });
+                touching.push(id);
                 fx.created.push(id.0);
             }
         }
     }
-    let touching = |j: &Joint| seen.iter().any(|(x, y)| j.joins(*x, *y));
-    let hand_pairs: Vec<(PartId, PartId)> = a
-        .joints
-        .iter()
-        .filter(|j| j.by_hand)
-        .filter_map(Joint::parts)
-        .collect();
-    // A pair now joined by hand, or that no longer touches, has no automatic joint.
+    // A place now joined by hand, or that no longer touches, has no automatic joint.
     a.joints.retain(|j| {
-        j.by_hand
-            || !here(j)
-            || (touching(j) || j.edited) && !hand_pairs.iter().any(|(x, y)| j.joins(*x, *y))
+        j.by_hand || !here(j) || (touching.contains(&j.id) || j.edited) && !by_hand(&j.a, &j.b)
     });
     for j in &mut a.joints {
         if j.by_hand {
@@ -1877,11 +2455,12 @@ pub(crate) fn set_found(
                     .find(|(id, _)| *id == j.id)
                     .and_then(|(_, f)| *f);
             }
-        } else if here(j)
-            && !touching(j)
-            && let Some((x, y)) = j.parts()
-        {
-            (j.a, j.b, j.facts) = (faces(x, &[]), faces(y, &[]), None);
+        } else if here(j) && !touching.contains(&j.id) {
+            j.facts = None;
+            // The others are found again by their picks, so they keep them.
+            if let (true, Some((x, y))) = (j.is_faces_of_two_parts(), j.parts()) {
+                (j.a, j.b) = (faces(x, &[]), faces(y, &[]));
+            }
         }
     }
     a.search = Some(JointSearch {
@@ -1893,6 +2472,13 @@ pub(crate) fn set_found(
         fx.touched.push(study);
     }
     study_mut(p, study)?.assembly = a;
+    // The own gap of a joint found by its picks is stamped with them, and the search may have
+    // changed them.
+    if let Some(key) = joints_key(p, study)
+        && let Some(search) = &mut study_mut(p, study)?.assembly.search
+    {
+        search.key = key;
+    }
     Ok(())
 }
 

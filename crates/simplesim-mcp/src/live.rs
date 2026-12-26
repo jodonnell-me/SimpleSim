@@ -497,11 +497,12 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         Some(_) => return Err("\"summary\" must be text. Nothing was suggested.".into()),
     };
     let project = host.project().clone();
-    let mut notes = Vec::new();
+    // What the suggestion itself says, for example how a fine model's box was chosen.
+    let mut about = Vec::new();
     let change = if crate::fine_tools::CHANGING.contains(&name) {
         // Never meshes here: that would hold the window up.
         let (command, lines) = crate::fine_tools::command(&HostReader(host), name, args, false)?;
-        notes = lines;
+        about = lines;
         SuggestedChange::Commands(vec![command])
     } else {
         planned(&project, name, args)?
@@ -527,6 +528,7 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
         .get(id)
         .map(|s| s.summary.clone())
         .unwrap_or_default();
+    let notes: Vec<String> = (host.assistant().get(id)).map_or_else(Vec::new, |s| s.notes.clone());
     let lost: Vec<String> = match &change_copy {
         SuggestedChange::Commands(commands) => commands
             .iter()
@@ -534,17 +536,20 @@ fn suggest_tool(host: &mut dyn LiveHost, client: &str, name: &str, args: &Value)
             .collect(),
         _ => Vec::new(),
     };
-    let after = if lost.is_empty() {
+    let said: Vec<&str> = lost.iter().chain(&notes).map(String::as_str).collect();
+    let all_notes = [about.clone(), notes.clone()].concat();
+    let about_text: String = about.iter().map(|n| format!(" {n}")).collect();
+    let after = if said.is_empty() {
         String::new()
     } else {
-        format!(" After Apply: {}", lost.join(" "))
+        format!(" After Apply: {}", said.join(" "))
     };
-    let about = notes.iter().map(|n| format!(" {n}")).collect::<String>();
     Ok((
         format!(
-            "Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{after}{about}"
+            "Suggested ({id}): {summary}. Nothing changes until the user clicks Apply.{about_text}{after}"
         ),
-        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost, "notes": notes}),
+        json!({"suggestion": id.0, "id": id.to_string(), "summary": summary, "status": "pending", "needs_picking": lost,
+            "notes": all_notes}),
     ))
 }
 
@@ -641,6 +646,7 @@ fn list_suggestions(host: &mut dyn LiveHost) -> (String, Value) {
         .iter()
         .map(|s| {
             json!({"id": s.id.to_string(), "summary": s.summary, "reason": s.reason,
+                "notes": s.notes,
                 "kind": if s.is_run() { "run" } else { "change" },
                 "client": s.client, "suggested": ago_text(s.created, now)})
         })

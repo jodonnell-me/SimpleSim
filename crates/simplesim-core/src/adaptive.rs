@@ -6,15 +6,18 @@
 //! in memory with [`crate::run::RunResults`] and never saved in the project file. Units:
 //! mm, MPa, seconds.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::assembly::GAP_LIMIT_MIN;
+use crate::beams::BeamFrame;
 use crate::design_table::number_text;
 use crate::fine_piece::{AreaMesh, AreaToMesh};
-use crate::ids::{EdgeId, FaceId, JointId, PartEdgeId, PartId, StudyId};
+use crate::ids::{BeamId, EdgeId, FaceId, FrameId, JointId, PartEdgeId, PartId, StudyId};
 use crate::model::{AdaptiveSettings, MeshSettings, Part, Project, Section};
 use crate::run::{FeMesh, Point, RunControl};
 use crate::units::{DisplayUnits, Quantity};
+use crate::{Study, Target, Vec3};
 
 /// The element sizes asked for in the next mesh: a size at every corner node of the mesh
 /// of the pass before, linear in between. The mesher takes the smallest of this, the
@@ -67,6 +70,19 @@ pub trait StudyMesher {
         Err("This mesher cannot mesh several parts together.".into())
     }
 
+    /// The mesh of a study that holds shells or frames of beams, with or without solids: all
+    /// in one [`FeMesh`], see [`StudyToMesh`]. A mesher that cannot do this refuses.
+    fn mesh_study(
+        &self,
+        study: &StudyToMesh,
+        settings: &MeshSettings,
+        sizes: Option<&SizeField>,
+        control: &RunControl,
+    ) -> Result<FeMesh, String> {
+        let _ = (study, settings, sizes, control);
+        Err("This mesher cannot mesh shells and beams.".into())
+    }
+
     /// The mesh of a fine model: the piece of `part` inside a box. A mesher that cannot do
     /// this refuses.
     fn mesh_area(
@@ -94,6 +110,120 @@ pub struct AssemblyToMesh<'a> {
 /// give positions to about this precision; the mesher finds out whether the faces really
 /// are one face and leaves the joint to be tied by calculation if not.
 pub const TOUCHING: f64 = 1e-4;
+
+/// What [`StudyMesher::mesh_study`] meshes.
+#[derive(Debug, Clone)]
+pub struct StudyToMesh<'a> {
+    /// The parts, solids and shells, in the order of the study, and the joints between solids
+    /// (those with a shell are tied by calculation).
+    pub assembly: AssemblyToMesh<'a>,
+    /// The frames, in the order of the study.
+    pub frames: Vec<&'a BeamFrame>,
+    /// How many elements a beam gets, where one is not enough (a beam joined to a shell along
+    /// its length). One for every beam that is not here.
+    pub beam_elements: BTreeMap<(FrameId, BeamId), usize>,
+    /// Where beams end on shells: the mesh is made finer there.
+    pub feet: Vec<FootToMesh>,
+    /// Where a fixture or a joint holds shells: the automatic mesh is made finer there if the sheet is
+    /// curved.
+    pub held: Vec<HeldSheet>,
+}
+
+/// An edge or a face of a shell that something holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeldSheet {
+    /// The shell.
+    pub part: PartId,
+    /// What is held.
+    pub on: HeldOn,
+    /// The directions in which it is held (unit vectors); empty for all.
+    pub directions: Vec<Vec3>,
+}
+
+/// See [`HeldSheet::on`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum HeldOn {
+    /// An edge.
+    Edge(PartEdgeId),
+    /// A face: the sheets beside it are held at its border.
+    Face(FaceId),
+    /// A line on a face, where the edge of another sheet is joined to it: places along that edge (mm).
+    Line(FaceId, Vec<Vec3>),
+}
+
+/// The end of a beam on a shell. The joint holds the sheet over the beam's cross-section, so the
+/// elements must be smaller than that.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FootToMesh {
+    /// The shell.
+    pub part: PartId,
+    /// The end of the beam (mm).
+    pub at: Vec3,
+    /// The elements are finer up to this distance from it (mm).
+    pub radius: f64,
+    /// Their size (mm).
+    pub size: f64,
+}
+
+/// Elements across a beam's cross-section where it ends on a shell. With 4 to 16 of them the movement
+/// of a post on a plate changes by 1 to 3 % (docs/BENCHMARKS.md, section 17).
+pub const ELEMENTS_ACROSS_A_FOOT: f64 = 6.0;
+
+/// The ends of beams that joints hold on shells.
+fn feet(project: &Project, s: &Study) -> Vec<FootToMesh> {
+    let mut out: Vec<FootToMesh> = Vec::new();
+    for j in s.active_joints().filter(|j| j.holds()) {
+        for (ends, faces) in [(&j.a, &j.b), (&j.b, &j.a)] {
+            let Target::BeamPoints { frame, points } = ends else {
+                continue;
+            };
+            let (Some(part), Some(frame)) = (project.target_part(faces), project.frame(*frame))
+            else {
+                continue;
+            };
+            let far = j.facts.and_then(|f| f.distance).unwrap_or(0.0);
+            for p in points {
+                let at = frame.points.iter().find(|x| x.id == *p).map(|x| x.position);
+                // The largest section that ends there.
+                let reach = (frame.beams.iter())
+                    .filter(|b| b.a == *p || b.b == *p)
+                    .filter_map(|b| {
+                        let id = b.section?;
+                        let section = project.cross_sections.iter().find(|c| c.id == id)?;
+                        Some(section.shape.reach())
+                    })
+                    .fold(0.0, f64::max);
+                if let Some(at) = at.filter(|_| reach > 0.0) {
+                    out.push(FootToMesh {
+                        part,
+                        at,
+                        radius: 1.3 * reach + far,
+                        size: 2.0 * reach / ELEMENTS_ACROSS_A_FOOT,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+impl<'a> StudyToMesh<'a> {
+    /// The parts, joints and frames of a study. `None` when one is missing.
+    pub fn of(project: &'a Project, study: StudyId) -> Option<Self> {
+        let s = project.study(study)?;
+        let mut assembly = AssemblyToMesh::of(project, study)?;
+        (assembly.joints).retain(|j| j.sides.iter().all(|(part, _)| !project.is_shell(*part)));
+        Some(Self {
+            assembly,
+            frames: (s.frames().iter())
+                .map(|id| project.frame(*id))
+                .collect::<Option<_>>()?,
+            beam_elements: BTreeMap::new(),
+            feet: feet(project, s),
+            held: Vec::new(),
+        })
+    }
+}
 
 impl<'a> AssemblyToMesh<'a> {
     /// The parts of a study and its joints that hold and touch exactly. `None` when a part
@@ -170,7 +300,8 @@ pub struct AdaptivePass {
     pub max_von_mises_elsewhere: f64,
     /// Where that is (mm).
     pub max_von_mises_elsewhere_at: Point,
-    /// The estimated error at the highest stress (%), at `max_von_mises_elsewhere_at`: the
+    /// The estimated error at the highest stress (%), at `max_von_mises_elsewhere_at` (with beams,
+    /// which have no estimate: at the highest stress of the solids and shells): the
     /// Zienkiewicz–Zhu relative error √(Σ‖e‖² / Σ(‖u‖² + ‖e‖²)) of the elements that touch
     /// that node only. The stress there may be wrong by about this much, relative to
     /// itself.
@@ -184,7 +315,8 @@ pub struct AdaptivePass {
 /// Why the passes stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdaptiveStop {
-    /// The overall error is at or below the target.
+    /// The overall error is at or below the target. With any other reason it can be so too, but is not
+    /// certain: [`AdaptiveOutcome::meets_target_uncertainly`].
     TargetReached,
     /// The largest number of passes was run.
     PassLimit,
@@ -249,6 +381,12 @@ pub enum SharpKind {
     FixtureBorder,
     /// A fixture that holds the part along a line only.
     HeldEdge,
+    /// Shells: a corner of a face that is held, with more than half of the sheet round it free.
+    HeldCorner,
+    /// Shells: a line where sheets meet at an angle.
+    Fold,
+    /// Shells: the border of a load on some of the faces, or an edge with a load.
+    LoadBorder,
 }
 
 impl SharpKind {
@@ -258,6 +396,9 @@ impl SharpKind {
             SharpKind::InsideCorner => "a sharp inside corner",
             SharpKind::FixtureBorder => "the border of a fixture",
             SharpKind::HeldEdge => "an edge that a fixture holds",
+            SharpKind::HeldCorner => "a corner of a fixture",
+            SharpKind::Fold => "a sharp fold",
+            SharpKind::LoadBorder => "the edge of a load",
         }
     }
 }
@@ -327,9 +468,13 @@ impl SharpCorner {
             SharpKind::InsideCorner => {
                 "Add the rounding (fillet) that the real part has to get a true value."
             }
-            SharpKind::FixtureBorder | SharpKind::HeldEdge => {
+            SharpKind::FixtureBorder | SharpKind::HeldEdge | SharpKind::HeldCorner => {
                 "Read the stress a little away from the fixture."
             }
+            SharpKind::Fold => {
+                "Read the stress a little away from the fold, or draw the fold with its rounding."
+            }
+            SharpKind::LoadBorder => "Read the stress a little away from the load.",
         }
     }
 }
@@ -382,6 +527,16 @@ fn position_text(p: Point, units: DisplayUnits) -> String {
     )
 }
 
+/// Why adaptive meshing and draft elements for shells do not go together: the error estimate of those
+/// elements can be too low by a factor of nearly 2 (docs/BENCHMARKS.md, section 18), so "Target reached"
+/// would not be true.
+pub const NO_DRAFT_SHELLS: &str = "Adaptive meshing needs high-quality shell elements. Turn adaptive \
+     meshing off first to use draft elements.";
+
+/// What the user is told about the beams of an adaptive study.
+pub const BEAMS_LEFT_OUT: &str = "The estimated error is that of the solids and shells only. The error \
+     of the beams is not known, and their elements stay as they are.";
+
 /// What an adaptive run did: kept with the results of its last pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveOutcome {
@@ -393,8 +548,8 @@ pub struct AdaptiveOutcome {
     pub stop: AdaptiveStop,
     /// The places where the stress does not settle.
     pub sharp_corners: Vec<SharpCorner>,
-    /// The elements of the last mesh left out of the target error (indices into `tets` or
-    /// `tris`), in order.
+    /// The elements of the last mesh left out of the target error, in order: numbered as in
+    /// [`crate::error_estimate::ErrorEstimate`] (`tets` and then shells, or `tris`).
     pub left_out: Vec<usize>,
     /// The joint edges and connectors among the places left out, by name ("bolt 'M8'"),
     /// in a study with several parts or connectors.
@@ -402,6 +557,9 @@ pub struct AdaptiveOutcome {
     /// The smallest element size of the mesh settings (mm), when it held the refinement
     /// back in some areas.
     pub held_by_min_size: Option<f64>,
+    /// How many beam elements the study has: they have no estimate, count nowhere in the
+    /// errors above and are not refined.
+    pub beams_left_out: usize,
 }
 
 impl AdaptiveOutcome {
@@ -413,6 +571,14 @@ impl AdaptiveOutcome {
     /// True when the target error was reached.
     pub fn reached_target(&self) -> bool {
         self.stop == AdaptiveStop::TargetReached
+    }
+
+    /// True when the estimate is within the target, but the target does not count as reached: the
+    /// first mesh of a curved sheet could hide an error ([`crate::thin_results::ThinResults::coarse_edges`]),
+    /// and there was no second one to show it.
+    pub fn meets_target_uncertainly(&self) -> bool {
+        !self.reached_target()
+            && (self.last()).is_some_and(|p| p.error_percent <= self.settings.target_percent)
     }
 
     /// True when a sharp corner makes the maximum stress of the results unreliable: one
@@ -440,8 +606,21 @@ impl AdaptiveOutcome {
             || "?".to_string(),
             |p| beside_text(p.error_percent, self.settings.target_percent),
         );
-        let missed =
-            format!("The estimated overall error is {above} %, above the target of {target} %.");
+        let missed = if self.meets_target_uncertainly() {
+            let help = match self.stop {
+                AdaptiveStop::PassLimit => " Allow at least 2 passes.",
+                AdaptiveStop::NodeLimit => " Raise the node limit.",
+                _ => "",
+            };
+            format!(
+                "The estimated overall error is {above} %, within the target of {target} %, but that is \
+                 not certain, and the real error can be much larger: where a curved sheet is held, \
+                 pushed or meets another one the elements are large, and only a second, finer mesh \
+                 shows the error that they hide.{help}"
+            )
+        } else {
+            format!("The estimated overall error is {above} %, above the target of {target} %.")
+        };
         match &self.stop {
             AdaptiveStop::TargetReached => format!(
                 "Target reached after {passes}: the estimated overall error is {error} % \
@@ -514,6 +693,9 @@ impl AdaptiveOutcome {
             }
         }
         out.extend(self.left_out_text());
+        if self.beams_left_out > 0 {
+            out.push(BEAMS_LEFT_OUT.to_string());
+        }
         out.extend(self.peak_warning());
         let already = matches!(self.stop, AdaptiveStop::NoImprovement { why } if why.is_size());
         if let Some(size) = self.held_by_min_size.filter(|_| !already) {
@@ -574,7 +756,45 @@ mod tests {
             left_out: Vec::new(),
             left_out_areas: Vec::new(),
             held_by_min_size: None,
+            beams_left_out: 0,
         }
+    }
+
+    #[test]
+    fn an_uncertain_estimate_within_the_target_does_not_read_as_reached_or_missed() {
+        let mut o = outcome(AdaptiveStop::PassLimit);
+        o.passes = vec![pass(1, 30.6)];
+        assert!(!o.meets_target_uncertainly());
+        o.settings.target_percent = 31.0;
+        for (stop, start, end) in [
+            (
+                AdaptiveStop::PassLimit,
+                "Stopped at the limit of 1 pass.",
+                "Allow at least 2 passes.",
+            ),
+            (
+                AdaptiveStop::NodeLimit,
+                "Stopped after 1 pass at the limit of",
+                "Raise the node limit.",
+            ),
+            (
+                AdaptiveStop::PassFailed {
+                    pass: 2,
+                    why: "x".into(),
+                },
+                "Pass 2 did not finish",
+                "that they hide.",
+            ),
+        ] {
+            o.stop = stop;
+            assert!(o.meets_target_uncertainly() && !o.reached_target());
+            let text = o.stop_text(DisplayUnits::default());
+            assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+            assert!(text.contains("within the target of 31 %, but that is not certain"));
+            assert!(!text.contains("above the target"));
+        }
+        o.stop = AdaptiveStop::TargetReached;
+        assert!(!o.meets_target_uncertainly());
     }
 
     #[test]

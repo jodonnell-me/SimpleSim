@@ -309,7 +309,7 @@ pub fn drop_cell(
     };
     match app.doc.apply(command) {
         Ok(outcome) => {
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             true
         }
         Err(e) => {
@@ -323,7 +323,7 @@ pub fn drop_cell(
 pub fn unlink(app: &mut SimpleSimApp, study: StudyId, cell: CellKind) -> bool {
     match app.doc.apply(Command::UnlinkCell { study, cell }) {
         Ok(outcome) => {
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             true
         }
         Err(e) => {
@@ -357,7 +357,7 @@ pub fn duplicate(app: &mut SimpleSimApp, study: StudyId) -> bool {
             if let Some(id) = outcome.created.first() {
                 app.doc.set_active_study(StudyId(*id));
             }
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             true
         }
         Err(e) => {
@@ -383,7 +383,7 @@ pub fn rename(app: &mut SimpleSimApp, study: StudyId, name: &str) -> bool {
         name: name.to_owned(),
     }) {
         Ok(outcome) => {
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             true
         }
         Err(e) => {
@@ -421,7 +421,7 @@ pub fn confirm_delete(app: &mut SimpleSimApp) -> bool {
     }
     match app.doc.apply(Command::Delete { id: study.0 }) {
         Ok(outcome) => {
-            app.status_note = outcome.description;
+            app.status_note = outcome.text();
             true
         }
         Err(e) => {

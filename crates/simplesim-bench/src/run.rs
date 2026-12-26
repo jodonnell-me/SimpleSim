@@ -9,7 +9,9 @@ use crate::case::{
 use crate::gate::{self, MeasureGate};
 use crate::sample;
 use serde::{Deserialize, Serialize};
-use simplesim_core::run::{FeMesh, RunControl};
+use simplesim_core::run::{FeMesh, RunControl, RunResults};
+use simplesim_core::shell::SurfacePosition;
+use simplesim_core::thin_results::SheetSide;
 use simplesim_core::{
     Axis, Command, Dimension, ElementOrder, Face, InPlaneAxes, Material, MaterialId,
     MaterialSource, MeshSettings, MeshSize, PartId, Project, SectionId, SectionSource, Session,
@@ -134,7 +136,7 @@ pub struct MeasureResult {
 pub struct RunRecord {
     /// Case name.
     pub case: String,
-    /// "Tet4" or "Tet10" (2D cases: "Tri3" or "Tri6").
+    /// "Tet4" or "Tet10" (2D cases: "Tri3" or "Tri6"; shells: "Shell3" or "Shell6").
     pub element: String,
     /// Which mesh size.
     pub size: SizeLabel,
@@ -144,7 +146,7 @@ pub struct RunRecord {
     pub nodes: usize,
     /// Number of elements.
     pub elements: usize,
-    /// Number of equations (3 per node; 2D cases: 2 per node).
+    /// Number of equations (3 per node; 2D cases: 2 per node; shells: 6).
     pub equations: usize,
     /// Time spent meshing (s).
     pub mesh_seconds: f64,
@@ -351,6 +353,11 @@ fn geometry_bytes(case: &Case) -> Result<(String, Vec<u8>), BenchError> {
                 .map_err(|e| geometry_error(format!("could not read {}: {e}", path.display())))?;
             Ok((name.clone(), bytes))
         }
+        Geometry::Surfaces { script, .. } => {
+            let bytes = simplesim_mesh::testing::cad_of_script(script, "step")
+                .map_err(|e| geometry_error(e.to_string()))?;
+            Ok((format!("{}.step", case.name), bytes))
+        }
     }
 }
 
@@ -363,16 +370,37 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         message,
     })?;
     let (file_name, bytes) = geometry_bytes(case)?;
-    let imported = simplesim_core::timing::time("set-up: read the part and its faces", || {
-        simplesim_mesh::import_cad(&file_name, &bytes)
-    })
-    .map_err(|e| BenchError::Geometry {
+    let geometry_error = |e: simplesim_mesh::MeshError| BenchError::Geometry {
         case: case.name.clone(),
         message: e.to_string(),
-    })?;
-    if let Some(two_d) = &case.two_d {
-        return prepare_2d(case, two_d, file_name, bytes, imported.faces);
-    }
+    };
+    // The command that adds the part, and its faces.
+    let (add_part, faces) = if case.is_shell() {
+        let cad = simplesim_mesh::read_cad(&file_name, &bytes).map_err(geometry_error)?;
+        let surfaces = cad.surfaces.ok_or_else(|| BenchError::Geometry {
+            case: case.name.clone(),
+            message: "no surfaces in the file".into(),
+        })?;
+        let faces = surfaces.part.faces.clone();
+        let step = StepFile::new(file_name, bytes);
+        (surfaces.add_part(&case.name, step, Vec::new()), faces)
+    } else {
+        let imported = simplesim_core::timing::time("set-up: read the part and its faces", || {
+            simplesim_mesh::import_cad(&file_name, &bytes)
+        })
+        .map_err(geometry_error)?;
+        if let Some(two_d) = &case.two_d {
+            return prepare_2d(case, two_d, file_name, bytes, imported.faces);
+        }
+        let faces = imported.faces.clone();
+        let add_part = Command::AddPart {
+            name: case.name.clone(),
+            step: StepFile::new(file_name, bytes),
+            faces: imported.faces,
+            edges: imported.edges,
+        };
+        (add_part, faces)
+    };
     let project_error = |message: String| BenchError::Project {
         case: case.name.clone(),
         message,
@@ -382,20 +410,39 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         message,
     };
     let mut s = Session::new(Project::new(&case.name));
+    let shell = case.is_shell();
     let apply = |s: &mut Session, cmd: Command| {
+        if shell {
+            // As the app does: the search for joints goes with every command.
+            return simplesim_mesh::apply_with_joints(s, vec![cmd])
+                .map(|(o, _)| (o.iter().flat_map(|o| &o.created).next()).map_or(0, |id| *id))
+                .map_err(|e| project_error(e.to_string()));
+        }
         s.apply(cmd)
             .map(|o| o.created.first().copied().unwrap_or(0))
             .map_err(|e| project_error(e.to_string()))
     };
-    let part = PartId(apply(
-        &mut s,
-        Command::AddPart {
-            name: case.name.clone(),
-            step: StepFile::new(file_name, bytes),
-            faces: imported.faces.clone(),
-            edges: imported.edges.clone(),
-        },
-    )?);
+    apply(&mut s, add_part)?;
+    let added = (s.project().parts.first())
+        .cloned()
+        .ok_or_else(|| project_error("the part was not added".into()))?;
+    let part = added.id;
+    if let Geometry::Surfaces { thickness, .. } = &case.geometry {
+        let mut shell =
+            (added.shell.clone()).ok_or_else(|| project_error("the part is not a shell".into()))?;
+        for f in &mut shell.faces {
+            f.typed = Some(*thickness);
+            f.position = Some(SurfacePosition::Middle);
+        }
+        apply(
+            &mut s,
+            Command::SetPartShell {
+                part,
+                faces: shell.faces,
+                edges: shell.edges,
+            },
+        )?;
+    }
     let material = MaterialId(apply(
         &mut s,
         Command::AddMaterial {
@@ -431,7 +478,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         },
     )?;
     for f in &case.fixtures {
-        let faces = resolve_faces(&imported.faces, &f.faces)
+        let faces = resolve_faces(&faces, &f.faces)
             .map_err(|e| case_error(format!("fixture '{}': {e}", f.name)))?;
         apply(
             &mut s,
@@ -444,7 +491,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         )?;
     }
     for f in &case.part_edge_fixtures {
-        let edges = crate::case::resolve_part_edges(&imported.edges, &f.edges)
+        let edges = crate::case::resolve_part_edges(&added.edges, &f.edges)
             .map_err(|e| case_error(format!("fixture '{}': {e}", f.name)))?;
         apply(
             &mut s,
@@ -464,7 +511,7 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
         ) {
             Target::Body
         } else {
-            let faces = resolve_faces(&imported.faces, &l.faces)
+            let faces = resolve_faces(&faces, &l.faces)
                 .map_err(|e| case_error(format!("load '{}': {e}", l.name)))?;
             Target::Faces { part, faces }
         };
@@ -478,17 +525,30 @@ pub fn prepare(case: &Case) -> Result<Prepared, BenchError> {
             },
         )?;
     }
+    for l in &case.part_edge_loads {
+        let edges = crate::case::resolve_part_edges(&added.edges, &l.edges)
+            .map_err(|e| case_error(format!("load '{}': {e}", l.name)))?;
+        apply(
+            &mut s,
+            Command::AddLoad {
+                study,
+                name: l.name.clone(),
+                target: Target::PartEdges { part, edges },
+                kind: l.kind.clone(),
+            },
+        )?;
+    }
     // Check every measure's faces now, so a wrong pick is reported before any solve.
     for m in &case.measures {
         if let Location::MaxOnFaces(set) = &m.location {
-            resolve_faces(&imported.faces, set)
+            resolve_faces(&faces, set)
                 .map_err(|e| case_error(format!("measure '{}': {e}", m.name)))?;
         }
     }
     Ok(Prepared {
         session: s,
         study,
-        faces: imported.faces,
+        faces,
     })
 }
 
@@ -705,6 +765,18 @@ fn solve_prepared(
             solve_seconds: r.solve_seconds,
         });
     }
+    if case.is_shell() {
+        let mesher = simplesim_mesh::GmshMesher;
+        let r = simplesim_solver::adaptive::run(project, prep.study, &mesher, &control)
+            .map_err(|e| e.to_string())?;
+        return Ok(Solved {
+            fields: middle_of_shell(&r),
+            mesh: r.mesh,
+            force_balance: r.checks.force_balance,
+            mesh_seconds: r.mesh_seconds,
+            solve_seconds: r.solve_seconds,
+        });
+    }
     let mesher = |part: &simplesim_core::Part,
                   settings: &MeshSettings,
                   ctl: &RunControl|
@@ -729,6 +801,31 @@ fn solve_prepared(
     // Bench-only constraints cannot go through the study run: mesh and solve by hand,
     // with the same inputs the study run would gather.
     solve_with_extra(project, prep.study, &mesher, extra, &control)
+}
+
+/// The movements of a shell and the stress in the middle of the sheet. A node where sheets meet has
+/// one stress in each: no number then, so that a measure there fails.
+fn middle_of_shell(r: &RunResults) -> Fields {
+    let none = f64::NAN;
+    let count = r.mesh.nodes.len();
+    let mut found = vec![0; count];
+    let mut fields = Fields {
+        displacement: r.displacement.clone(),
+        stress: vec![[none; 6]; count],
+        von_mises: vec![none; count],
+    };
+    let shells = r.thin.iter().flat_map(|t| &t.shells);
+    for v in shells.flat_map(|s| &s.values) {
+        found[v.node] += 1;
+        if found[v.node] == 1 {
+            fields.stress[v.node] = *v.stress(SheetSide::Middle);
+            fields.von_mises[v.node] = v.von_mises(SheetSide::Middle);
+        } else {
+            fields.stress[v.node] = [none; 6];
+            fields.von_mises[v.node] = none;
+        }
+    }
+    fields
 }
 
 fn solve_with_extra(
@@ -873,6 +970,7 @@ pub fn run_once(
         curvature: None,
         controls: Vec::new(),
         adaptive: None,
+        draft_shells: case.is_shell() && order == ElementOrder::Linear,
     };
     let solved = match solve_prepared(case, prep, settings) {
         Ok(s) => s,

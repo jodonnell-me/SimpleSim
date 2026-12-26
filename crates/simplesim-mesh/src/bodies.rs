@@ -23,6 +23,7 @@ use crate::fit::{V, norm, sub};
 use crate::import::{
     self, ImportedPart, TempFile, cad_extension, open_part_file, open_solid, solid_curves,
 };
+use crate::loose::loose;
 use crate::reimport::{SectionUpdates, reimport_body_sections};
 use crate::session::Session;
 
@@ -39,6 +40,9 @@ pub struct CadBody {
     pub size: [f64; 3],
     /// Volume (mm³).
     pub volume: f64,
+    /// The file holds other bodies or loose surfaces too. The part must then say which body it is
+    /// ([`Part::body`]). Loose lines do not matter.
+    pub not_alone: bool,
     /// Its faces, edges and drawing, at their place in the file.
     pub part: ImportedPart,
 }
@@ -62,6 +66,17 @@ impl CadBody {
     }
 }
 
+/// A solid with less volume than this share of the cube of its size has none.
+const NO_VOLUME: f64 = 1e-9;
+
+fn no_solid() -> MeshError {
+    MeshError::Input(
+        "SimpleSim could not find a solid body in this file. Export the part as a solid (not just \
+         surfaces) and try again."
+            .into(),
+    )
+}
+
 /// Every solid of the file, in the CAD kernel's order; sewn from surfaces when it has none.
 fn open_all(s: &mut Session, path: &Path) -> Result<Vec<i32>, MeshError> {
     let mut volumes = open_solid(s, path, false)?;
@@ -69,11 +84,7 @@ fn open_all(s: &mut Session, path: &Path) -> Result<Vec<i32>, MeshError> {
         volumes = open_solid(s, path, true)?;
     }
     if volumes.is_empty() {
-        return Err(MeshError::Input(
-            "SimpleSim could not find a solid body in this file. Export the part as a solid \
-             (not just surfaces) and try again."
-                .into(),
-        ));
+        return Err(no_solid());
     }
     Ok(volumes.into_iter().map(|(_, t)| t).collect())
 }
@@ -103,28 +114,60 @@ pub fn read_bodies(file_name: &str, bytes: &[u8]) -> Result<Vec<CadBody>, MeshEr
     let file = TempFile::write(&ext, bytes)?;
     import::read_logged(|s| {
         let volumes = open_all(s, file.path())?;
-        let mut facts = Vec::with_capacity(volumes.len());
-        for v in &volumes {
-            facts.push(facts_of(s, *v)?);
+        let bodies = read_solids(s, &volumes)?;
+        if bodies.is_empty() {
+            return Err(no_solid());
         }
-        let parts = match volumes.as_slice() {
-            [one] => vec![import::import_opened(s, *one)?],
-            many => import_many(s, many)?,
-        };
-        Ok(parts
-            .into_iter()
-            .zip(facts)
-            .zip(0u32..)
-            .map(|((part, f), index)| CadBody {
-                index,
-                name: f.name,
-                centre: f.centre,
-                size: f.size,
-                volume: f.volume,
-                part,
-            })
-            .collect())
+        Ok(bodies)
     })
+}
+
+/// The given solids of the open model as bodies.
+pub(crate) fn read_opened(
+    s: &mut Session,
+    volumes: &[(i32, i32)],
+) -> Result<Vec<CadBody>, MeshError> {
+    let tags: Vec<i32> = volumes.iter().map(|(_, t)| *t).collect();
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    read_solids(s, &tags)
+}
+
+/// Without solids that have no volume, which surfaces lying on each other are sewn into. The
+/// others keep their place in the file.
+fn read_solids(s: &mut Session, volumes: &[i32]) -> Result<Vec<CadBody>, MeshError> {
+    let mut facts = Vec::with_capacity(volumes.len());
+    let mut solid = Vec::with_capacity(volumes.len());
+    for (v, index) in volumes.iter().zip(0u32..) {
+        let f = facts_of(s, *v)?;
+        if f.volume > NO_VOLUME * norm(f.size).powi(3) {
+            facts.push((index, f));
+            solid.push(*v);
+        }
+    }
+    if solid.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (surfaces, _) = loose(s)?;
+    let not_alone = volumes.len() > 1 || !surfaces.is_empty();
+    let parts = match solid.as_slice() {
+        [one] if !not_alone => vec![import::import_opened(s, *one)?],
+        many => import_many(s, many)?,
+    };
+    Ok(parts
+        .into_iter()
+        .zip(facts)
+        .map(|(part, (index, f))| CadBody {
+            index,
+            name: f.name,
+            centre: f.centre,
+            size: f.size,
+            volume: f.volume,
+            not_alone,
+            part,
+        })
+        .collect())
 }
 
 /// The faces of a solid with their numbers in the body: their order in the file.
@@ -239,7 +282,7 @@ pub fn new_bodies(
         taken.push(name.clone());
         out.push(NewBody {
             name,
-            body: (!only).then(|| PartBody {
+            body: b.not_alone.then(|| PartBody {
                 index: b.index,
                 name: b.name.clone(),
             }),

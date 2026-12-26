@@ -7,7 +7,8 @@
 //! - A fine model belongs to its study ([`crate::Study::fine_models`]), as joints do:
 //!   duplicating the study copies them (new ids), deleting it deletes them, linking cells
 //!   does not share them.
-//! - Only 3D studies with one part and no connectors can have them ([`refusal`]). A change
+//! - Only 3D studies with one solid part and no connectors can have them ([`refusal`]): not
+//!   those with shells or frames of beams. A change
 //!   that would make a study with fine models something else is refused by
 //!   `Project::validate`, whichever command makes it: nothing is deleted silently.
 //! - The box is in global coordinates, like every typed place. It stays where it is when the
@@ -196,18 +197,23 @@ impl Project {
 
 /// Why this study is of a type that cannot have fine models, in plain English; `None` when
 /// it can. For greying a button; the commands check it too.
-pub fn refusal(s: &Study) -> Option<String> {
+pub fn refusal(p: &Project, s: &Study) -> Option<String> {
     let why = if s.dimension.is_2d() {
         "is 2D"
     } else if s.is_assembly() {
         "has several parts"
     } else if !s.assembly.connectors.is_empty() {
         "has connectors"
+    } else if s.part.is_some_and(|part| p.is_shell(part)) {
+        "has a part that is calculated as a shell"
+    } else if !s.frames().is_empty() {
+        "has a frame of beams"
     } else {
         return None;
     };
     Some(format!(
-        "Study '{}' {why}. Fine models only work in 3D studies with one part and no connectors.",
+        "Study '{}' {why}. Fine models only work in 3D studies with one part and no connectors, \
+         and not with shells or beams.",
         s.name
     ))
 }
@@ -215,7 +221,7 @@ pub fn refusal(s: &Study) -> Option<String> {
 /// The checks of `Project::validate` for fine models.
 pub(crate) fn check(p: &Project, out: &mut Vec<String>) {
     for s in p.studies.iter().filter(|s| !s.fine_models.is_empty()) {
-        if let Some(why) = refusal(s) {
+        if let Some(why) = refusal(p, s) {
             let names: Vec<String> = s
                 .fine_models
                 .iter()
@@ -311,7 +317,7 @@ pub(crate) fn add(
     let Some(s) = p.study(study) else {
         return Err(missing);
     };
-    if let Some(why) = refusal(s) {
+    if let Some(why) = refusal(p, s) {
         return Err(CommandError::Rejected(why));
     }
     if s.part.is_none() {

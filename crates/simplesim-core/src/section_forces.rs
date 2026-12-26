@@ -195,6 +195,14 @@ pub fn cut_forces(
     if !point.iter().chain(&normal).all(|v| v.is_finite()) {
         return Err("The cut point or direction is not a finite number.".into());
     }
+    if mesh.has_shells_or_beams() {
+        // They would be missing from the sum.
+        return Err(
+            "Section forces do not work in a study with shells or beams yet. For a beam look at \
+             the forces along it."
+                .into(),
+        );
+    }
     match mesh.plane {
         Some(_) => match cut_2d(mesh, stress, dimension, point, normal, true)? {
             Some(f) => Ok(Some(f)),

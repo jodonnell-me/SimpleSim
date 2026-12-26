@@ -72,6 +72,14 @@ jobs:
         env:
           SIMPLESIM_REQUIRE_GMSH: '1'
         run: cargo test --release -p simplesim-bench --test adaptive -- --ignored --nocapture
+      # The thickness of curved sheets (issue #363): the cases that are too slow for pull requests.
+      - name: Thickness of curved sheets, nightly cases
+        id: sheets
+        if: always()
+        continue-on-error: true
+        env:
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: cargo test --release -p simplesim-mesh --test curved_sheets -- --ignored
       # Fine models (issue #356): the reference of the shoulder fillet against a finer one.
       - name: Fine models, nightly cases
         id: fine
@@ -80,6 +88,26 @@ jobs:
         env:
           SIMPLESIM_REQUIRE_GMSH: '1'
         run: cargo test --release -p simplesim-bench --test fine_benchmarks -- --ignored --nocapture
+      # Folded sheets against solids (issue #368): the cases that are too slow for pull requests.
+      - name: Folded sheets, nightly cases
+        id: folds
+        if: always()
+        continue-on-error: true
+        env:
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: cargo test --release -p simplesim-bench --test thin -- --ignored --nocapture folds::table_gentle folds::table_ends folds::table_starts folds::table_worse
+      # Corners of sheets, steps and short spans of beams against solids (issue #367).
+      - name: Notes on sheets and beams, nightly cases
+        id: thin
+        if: always()
+        continue-on-error: true
+        env:
+          SIMPLESIM_REQUIRE_GMSH: '1'
+        run: >-
+          cargo test --release -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1
+          sheet_corners::table limits_solids::table_steps limits_solids::table_spans
+          limits_solids::table_between_beams limits_solids::table_open_steps
+          limits_solids::table_pressed_walls
       # The previous nightly run's speed results, for the 15 % check. Skipped when there is none.
       - name: Last night's speed results (for the 15 % check)
         if: always()
@@ -173,7 +201,7 @@ jobs:
             bench-speed.json
           retention-days: 90
       - name: Fail the job when a gate failed or a run did not finish
-        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure' || steps.fine.outcome == 'failure'
+        if: steps.bench.outcome == 'failure' || steps.speed.outcome == 'failure' || steps.examples.outcome == 'failure' || steps.adaptive.outcome == 'failure' || steps.sheets.outcome == 'failure' || steps.fine.outcome == 'failure' || steps.folds.outcome == 'failure' || steps.thin.outcome == 'failure'
         run: |
           echo "A benchmark gate failed or a run did not finish. docs/SCOREBOARD.md and the uploaded results show which."
           exit 1

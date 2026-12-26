@@ -21,6 +21,17 @@
 //! both parts have the same elasticity: there the result is that of one solid. Never across
 //! different materials, a Sliding joint or a joint of two meshes, where the stress may jump.
 //!
+//! # Refinement
+//! A study with shells or beams is solved again for what is left out of balance, up to [`REFINE`]
+//! times, when that is more than [`ENOUGH`] of the loads (iterative refinement: J. H. Wilkinson;
+//! G. H. Golub and C. F. Van Loan, *Matrix Computations*, 4th ed., sec. 3.5.3 — to be checked).
+//! Two things make it work where a sheet 0.01 thick or a line of 1000 beams moves by 1e10 times what
+//! it stretches. What is left is worked out from the forces of the elements, as for the results, and
+//! not with K, whose entries are rounded: K times a large rigid movement is not zero any more.
+//! And the solution is kept as x + d, with d the digits that do not fit into x. The accuracy that
+//! the checks show is this rest of the forces. Not done with connectors, whose forces come from the
+//! first solution; and never for solids alone, whose results stay as they are to the last bit.
+//!
 //! # Forces at joints
 //! A joint of two meshes: the sum of its force per area. With one mesh: what is left over at
 //! each node of a part from its elements, loads and supports is what the other parts put on
@@ -36,18 +47,22 @@ use crate::free_parts::{self, FreePartsUsed};
 use crate::loads::{EdgeMap, tri_nodes};
 use crate::rigid::Movements;
 use crate::solve::{
-    self, Body, LinearSystem, MoreStiffness, SolveError, SolveInput, SolvedFields, TakeMatrix,
-    check_cancel, dot3, set_stage,
+    self, Body, LinearSystem, MoreStiffness, Opening, SolveError, SolveInput, SolvedFields,
+    TakeMatrix, check_cancel, dot3, set_stage,
 };
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
+use crate::thin::estimate::Stresses;
+use crate::thin::{self, SheetTie, Sheets, Solution, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
 use simplesim_core::run::{FeMesh, MomentBalance, Point, RunControl, Stage, bounds_of, von_mises};
+use simplesim_core::thin_results::ThinResults;
 use simplesim_core::{
-    ConnectorKind, Face, Fixture, FreeParts, Load, Material, MaterialOrientation, Project, Study,
-    Target,
+    ConnectorKind, Face, Fixture, FreeParts, Load, LoadKind, Material, MaterialOrientation,
+    Project, Study, Target,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const AXES: [Point; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -69,6 +84,21 @@ pub(crate) struct SolvedJoint<'a> {
     pub area: f64,
 }
 
+/// A joint with a sheet or beams on a side, as it is solved.
+pub(crate) struct SheetJoint<'a> {
+    pub joint: &'a Joint,
+    pub tie: SheetTie,
+    /// Force on side a (N).
+    pub force: Point,
+    /// Its moment about `tie.centre` (N·mm).
+    pub moment: Point,
+    /// See [`SheetTie::loads`].
+    pub loads: Vec<Vec<f64>>,
+}
+
+/// A rigid link: its parts, and the nodes of its two places.
+type Link<'a> = (&'a Connector, [usize; 2], [Vec<usize>; 2]);
+
 /// A rigid link, solved.
 pub(crate) struct SolvedLink<'a> {
     pub connector: &'a Connector,
@@ -83,6 +113,8 @@ pub(crate) struct SolvedLink<'a> {
 pub(crate) struct Solved<'a> {
     pub fields: SolvedFields,
     pub joints: Vec<SolvedJoint<'a>>,
+    /// The joints of sheets and beams.
+    pub sheet_joints: Vec<SheetJoint<'a>>,
     pub links: Vec<SolvedLink<'a>>,
     /// Springs, pins and bolts.
     pub connected: Vec<Connected<'a>>,
@@ -90,13 +122,20 @@ pub(crate) struct Solved<'a> {
     pub place: Vec<usize>,
     /// For every part the first part with the same elasticity.
     pub same_material: Vec<usize>,
+    /// Shells and frames of beams, if the study has any.
+    pub thin: Option<ThinResults>,
+    /// The stresses inside the shell elements, for the error estimate.
+    pub inside: Option<Stresses>,
 }
 
-/// The ties with the nodes numbered as in the equations.
+/// The ties, shells and beams with the nodes numbered as in the equations.
 struct Ties<'a> {
     tm: TieMesh<'a>,
     ties: Vec<&'a Tie>,
+    sheet_ties: &'a [SheetJoint<'a>],
     place: &'a [usize],
+    thin: &'a Thin<'a>,
+    control: &'a RunControl,
 }
 
 impl MoreStiffness for Ties<'_> {
@@ -104,8 +143,19 @@ impl MoreStiffness for Ties<'_> {
         self.ties
             .iter()
             .flat_map(|t| t.groups(&self.tm))
+            .chain(self.sheet_ties.iter().flat_map(|j| j.tie.groups()))
+            .chain(self.thin.groups())
             .map(|g| g.into_iter().map(|n| self.place[n]).collect())
             .collect()
+    }
+
+    fn openings(&self) -> Vec<Opening<'_>> {
+        let all = self.sheet_ties.iter().flat_map(|j| j.tie.openings());
+        all.map(|mut o| {
+            o.nodes.iter_mut().for_each(|n| *n = self.place[*n]);
+            o
+        })
+        .collect()
     }
 
     fn matrices(&self, each: TakeMatrix) -> Result<(), SolveError> {
@@ -115,7 +165,22 @@ impl MoreStiffness for Ties<'_> {
                 each(&nodes, k)
             })?;
         }
-        Ok(())
+        for j in self.sheet_ties {
+            j.tie.matrices(&mut |nodes, k| {
+                let nodes: Vec<usize> = nodes.iter().map(|n| self.place[*n]).collect();
+                each(&nodes, k)
+            })?;
+        }
+        // The solids, if there are any, have moved the progress to 0.50 already.
+        let progress = if self.tm.mesh.tets.is_empty() {
+            (0.30, 0.20)
+        } else {
+            (0.50, 0.0)
+        };
+        (self.thin).matrices(self.control, progress, &mut |nodes, k| {
+            let nodes: Vec<usize> = nodes.iter().map(|n| self.place[*n]).collect();
+            each(&nodes, k)
+        })
     }
 }
 
@@ -249,13 +314,33 @@ pub(crate) fn solve<'a>(
             f
         }));
     }
-    let (material, orientation) = first_material.ok_or_else(missing)?;
+    // Frames only: their material, which nothing below uses.
+    let of_frame = || {
+        let first = study.frames().first()?;
+        let material = project.frame_material(study, *first)?;
+        Some((material, MaterialOrientation::default()))
+    };
+    let (material, orientation) = first_material.or_else(of_frame).ok_or_else(missing)?;
     let same_material: Vec<usize> = (0..bodies.len())
         .map(|i| (0..i).find(|&j| bodies[j].d == bodies[i].d).unwrap_or(i))
         .collect();
     let mut part_of = vec![0usize; n_nodes];
     for (i, p) in mesh.parts.iter().enumerate() {
         part_of[p.nodes.clone()].fill(i);
+    }
+    // Shells and beams: their turning nodes come behind all nodes of the mesh (see `thin`).
+    let mut thin = Thin::new(project, study, mesh)?;
+    let n_all = n_nodes + thin.turning.len();
+    let mut nodes = Cow::Borrowed(&mesh.nodes);
+    let mut first_frame = usize::MAX;
+    if !thin.is_empty() {
+        part_of = std::mem::take(&mut thin.pieces.of);
+        part_of.extend(thin.turning.iter().map(|n| part_of[*n]).collect::<Vec<_>>());
+        names.clone_from(&thin.pieces.names);
+        first_frame = thin.pieces.first_frame;
+        let mut all = thin.points.clone();
+        all.extend(thin.turning.iter().map(|n| thin.points[*n]));
+        nodes = Cow::Owned(all);
     }
     let (conn, edges) = solve::connectivity(mesh);
     let edges = edges.as_ref();
@@ -274,12 +359,36 @@ pub(crate) fn solve<'a>(
             l
         })
         .collect();
+    // Those on shells and beams are `thin`'s.
+    let on_thin = |t: &Target| !thin.is_empty() && thin.has(project, t);
+    let mut solid_fixtures = fixtures.clone();
+    let mut thin_fixtures = Vec::new();
+    for (i, f) in solid_fixtures.iter_mut().enumerate() {
+        if !f.suppressed && on_thin(&f.target) {
+            f.suppressed = true;
+            thin_fixtures.push(i);
+        }
+    }
+    let mut solid_loads = loads.clone();
+    let mut thin_loads = Vec::new();
+    for (i, l) in solid_loads
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, l)| !l.suppressed)
+    {
+        if on_thin(&l.target) {
+            l.suppressed = true;
+            thin_loads.push(i);
+        } else if !thin.is_empty() && matches!(l.target, Target::Body) {
+            thin_loads.push(i);
+        }
+    }
     let input = SolveInput {
         mesh,
         material,
         material_orientation: Some(&orientation),
-        fixtures: &fixtures,
-        loads: &loads,
+        fixtures: &solid_fixtures,
+        loads: &solid_loads,
         face_groups: &[],
         dimension: study.dimension,
         edge_groups: &[],
@@ -290,37 +399,103 @@ pub(crate) fn solve<'a>(
     let size = (0..3)
         .map(|k| bounds.1[k] - bounds.0[k])
         .fold(0.0_f64, f64::max);
-    let supports = solve::supports(&input, edges, size)?;
+    let mut supports = solve::supports(&input, edges, size)?;
     let mut springs = supports.springs;
-    let active = || study.assembly.connectors.iter().filter(|c| !c.suppressed);
-    let grounded = active().any(|c| c.kind.is_grounded());
-    let held = supports.any || grounded;
-    if !held && free.is_stop() {
-        return Err(SolveError::NoFixtures);
+    supports.cons.grow(n_all);
+    for i in &thin_fixtures {
+        let (cons, cylinders) = (&mut supports.cons, &mut supports.cylinders);
+        thin.add_fixture(
+            project,
+            &fixtures[*i],
+            *i,
+            size,
+            cons,
+            &mut springs,
+            cylinders,
+        )?;
     }
-    if free == FreeParts::InertiaRelief {
-        refuse_inertia_relief(&input, &bodies, held)?;
-    }
-    let solve::Loads {
-        mut f,
-        mut couplings,
-        mut coupling_names,
-    } = solve::nodal_loads(&input, &bodies, &conn, nn, edges, size)?;
-    let remote = couplings.len();
-    let mut applied_total = [0.0; 3];
-    for v in f.chunks(3).chain(couplings.iter().map(|c| &c.force[..])) {
-        (0..3).for_each(|k| applied_total[k] += v[k]);
-    }
-
-    // Joints: nodes that become one, and ties.
+    // Joints of sheets and beams. Before the turns that nothing holds are looked for: a joint can.
     let tm = TieMesh {
         mesh,
         conn: &conn,
         nn,
         edges,
     };
+    let mut sheet_joints = Vec::new();
+    for joint in study.active_joints().filter(|j| j.holds()) {
+        if thin.is_empty() || !thin.joins(project, joint) {
+            continue;
+        }
+        let young = |id| {
+            let material = project.part_material(study, id);
+            material.map_or(f64::INFINITY, |(m, _)| m.youngs_modulus)
+        };
+        sheet_joints.push(SheetJoint {
+            joint,
+            tie: thin.sheet_tie(project, joint, gap_limit(study, joint, mesh), young, &tm)?,
+            force: [0.0; 3],
+            moment: [0.0; 3],
+            loads: Vec::new(),
+        });
+    }
+    let ties_of = |j: &SheetJoint| j.tie.pieces(&part_of);
+    let joined = sheet_joints.iter().flat_map(ties_of).collect();
+    let own_ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
+    thin.look(project, &part_of, joined, &own_ties)?;
+    thin.hold_idle_turns(&mut supports.cons)?;
+    let active = || study.assembly.connectors.iter().filter(|c| !c.suppressed);
+    let grounded = active().any(|c| c.kind.is_grounded());
+    let held = supports.any || !thin_fixtures.is_empty() || grounded;
+    if !held && free.is_stop() {
+        return Err(SolveError::NoFixtures);
+    }
+    if free == FreeParts::InertiaRelief {
+        let of_frames = study.frames().iter();
+        let of_frames = of_frames.filter_map(|id| project.frame_material(study, *id));
+        let materials: Vec<&Material> =
+            bodies.iter().map(|b| b.material).chain(of_frames).collect();
+        refuse_inertia_relief(&input, &materials, held)?;
+    }
+    let solve::Loads {
+        mut f,
+        mut couplings,
+        mut coupling_names,
+    } = solve::nodal_loads(&input, &bodies, &conn, nn, edges, size)?;
+    f.resize(3 * n_all, 0.0);
+    let gravity = (loads.iter().filter(|l| !l.suppressed)).fold([0.0; 3], |g, l| match &l.kind {
+        LoadKind::Gravity { acceleration } => {
+            let a = acceleration.to_array();
+            std::array::from_fn(|k| g[k] + a[k])
+        }
+        _ => g,
+    });
+    let mut thin_couplings = Vec::new();
+    for i in &thin_loads {
+        thin.add_load(
+            project,
+            &loads[*i],
+            gravity,
+            size,
+            &mut f,
+            &mut thin_couplings,
+        )?;
+    }
+    for (name, rc) in thin_couplings {
+        couplings.push(rc);
+        coupling_names.push(name);
+    }
+    let remote = couplings.len();
+    let mut applied_total = [0.0; 3];
+    for v in f[..3 * n_nodes]
+        .chunks(3)
+        .chain(couplings.iter().map(|c| &c.force[..]))
+    {
+        (0..3).for_each(|k| applied_total[k] += v[k]);
+    }
+
+    // Joints: nodes that become one, and ties.
     let mut joints = tie_joints(project, study, &tm, &bodies)?;
-    let mut merge = Merge::new(n_nodes);
+    let mut merge = Merge::new(n_all);
     // Per joint with one mesh: its pairs of nodes.
     let mut pairs: Vec<Vec<[usize; 2]>> = Vec::with_capacity(joints.len());
     for j in &joints {
@@ -337,16 +512,18 @@ pub(crate) fn solve<'a>(
     let (place, n_places) = merge.places();
     let mut positions = vec![[0.0; 3]; n_places];
     for (n, p) in place.iter().enumerate() {
-        positions[*p] = mesh.nodes[n];
+        positions[*p] = nodes[n];
     }
+    // The places of turning nodes: they are the last ones, as nothing is merged with them.
+    let first_turn = place.get(n_nodes).copied().unwrap_or(n_places);
 
     // Rigid links.
-    let mut links: Vec<(&Connector, [usize; 2], Vec<usize>)> = Vec::new();
+    let mut links: Vec<Link> = Vec::new();
     for c in active() {
         let ConnectorKind::RigidLink(link) = &c.kind else {
             continue;
         };
-        let mut nodes = Vec::new();
+        let mut nodes = [Vec::new(), Vec::new()];
         let mut parts = [0; 2];
         let mut area = 0.0;
         let mut middle = [0.0; 3];
@@ -361,26 +538,39 @@ pub(crate) fn solve<'a>(
                 area += a;
                 (0..3).for_each(|k| middle[k] += a * (p[k] + q[k] + r[k]) / 3.0);
             }
-            nodes.extend(nodes_of(tris.iter().map(|t| t.0), edges)?);
+            nodes[k] = if !thin.is_empty() && thin.has(project, t) {
+                thin.stiff_nodes(project, t, &c.name)?
+            } else {
+                nodes_of(tris.iter().map(|t| t.0), edges)?
+            };
         }
         couplings.push(RigidCoupling {
             point: middle.map(|v| v / area),
             force: [0.0; 3],
             moment: [0.0; 3],
-            nodes: nodes.clone(),
+            nodes: nodes.concat(),
         });
         coupling_names.push(c.name.clone());
         links.push((c, parts, nodes));
     }
+    // What rigid loads and links hold, for the error estimate of sheets.
+    let stiff: BTreeSet<usize> = (couplings.iter())
+        .filter(|_| !thin.is_empty())
+        .flat_map(|c| c.nodes.iter().copied())
+        .collect();
     for c in &mut couplings {
         c.nodes = c.nodes.iter().map(|n| place[*n]).collect();
         c.nodes.sort_unstable();
         c.nodes.dedup();
     }
     let slave_of = slaves(&couplings, &coupling_names, n_places)?;
+    for j in &mut sheet_joints {
+        let follows = |n: usize| slave_of[place[n]].is_some();
+        j.tie.divide(&part_of, follows);
+    }
 
     // Springs, pins and bolts.
-    let mut connected = connectors::build(project, study, &tm)?;
+    let mut connected = connectors::build(project, study, &tm, &thin, &part_of)?;
 
     // Parts without enough fixtures.
     let applied = f.clone();
@@ -399,7 +589,11 @@ pub(crate) fn solve<'a>(
             let list: Vec<(&[usize], f64)> = (bodies.iter())
                 .map(|b| (b.conn(&conn, nn), b.material.density))
                 .collect();
-            let r = free_parts::inertia_relief_3d(&mesh.nodes, &list, nn, &f)?;
+            let r = if thin.is_empty() {
+                free_parts::inertia_relief_3d(&mesh.nodes, &list, nn, &f)?
+            } else {
+                thin.inertia_relief(study, &f)?
+            };
             f.iter_mut().zip(&r.loads).for_each(|(v, add)| *v += add);
             for &(node, dir) in &r.holds {
                 cons.add(node, dir, 0.0, None)?;
@@ -411,22 +605,36 @@ pub(crate) fn solve<'a>(
             let e = (bodies.iter())
                 .map(|b| b.material.youngs_modulus)
                 .fold(f64::INFINITY, f64::min);
-            let k = free_parts::soft_spring_stiffness(e * size, n_nodes);
+            let scale = thin.soft_scale(size).map_or(e * size, |s| s.min(e * size));
+            let k = free_parts::soft_spring_stiffness(scale, n_nodes);
             springs.extend(free_parts::soft_springs(n_nodes, &AXES, k, soft_slot));
+            springs.extend(thin.soft_turns(k, size, soft_slot));
         }
     }
     let frames = cons.merged(&place, n_places)?.into_frames();
     let held = hold_couplings(&couplings, &coupling_names, &frames, &positions)?;
 
     // What holds the parts, without and with the connectors.
-    let mut moves = Movements::new(bodies.len(), &mesh.nodes);
+    let mut moves = Movements::new(names.len(), &mesh.nodes);
     let mut part_at = vec![usize::MAX; n_places];
     for (n, p) in place.iter().enumerate() {
         part_at[*p] = part_at[*p].min(part_of[n]);
     }
     for (p, fr) in frames.iter().enumerate() {
         if let Some(fr) = fr {
-            moves.hold_point(part_at[p], positions[p], &fr.t[fr.n_free..3]);
+            if p < first_turn {
+                moves.hold_point(part_at[p], positions[p], &fr.t[fr.n_free..3]);
+                continue;
+            }
+            for &dir in &fr.t[fr.n_free..3] {
+                let turn = crate::rigid::Measure {
+                    part: part_at[p],
+                    point: positions[p],
+                    dir,
+                    turn: true,
+                };
+                moves.hold(&[(1.0, turn)], 1.0);
+            }
         }
     }
     for s in springs.iter().filter(|s| s.owner != soft_slot) {
@@ -453,9 +661,23 @@ pub(crate) fn solve<'a>(
             }
         }
     }
-    for (_, [a, b], nodes) in &links {
-        for n in nodes {
-            moves.join(*a, *b, mesh.nodes[*n], &AXES, 1.0);
+    for (nodes_of, row) in sheet_joints.iter().flat_map(|j| j.tie.conditions()) {
+        moves.condition((nodes_of.iter().zip(row.chunks(3))).map(|(n, r)| {
+            let numbers = [r[0], r[1], r[2]];
+            (part_of[*n], nodes[*n], numbers, *n >= n_nodes)
+        }));
+    }
+    for (_, _, sides) in &links {
+        // Of a solid the one part; of a sheet all its pieces on the faces.
+        let pieces = |k: usize| -> BTreeSet<usize> {
+            let nodes: &Vec<usize> = &sides[k];
+            nodes.iter().map(|n| part_of[*n]).collect()
+        };
+        let (on_a, on_b) = (pieces(0), pieces(1));
+        for n in sides.iter().flatten().filter(|n| **n < n_nodes) {
+            for (a, b) in on_a.iter().flat_map(|a| on_b.iter().map(move |b| (*a, *b))) {
+                moves.join(a, b, nodes[*n], &AXES, 1.0);
+            }
         }
     }
     let loose = moves.moving(&moves.free()?);
@@ -464,14 +686,31 @@ pub(crate) fn solve<'a>(
         c.hold(&mut moves)?;
     }
     if free.is_stop()
-        && let Some(message) = moves.message(&moves.free()?, &names)
+        && let Some(message) = moves.message(&moves.free()?, &names, first_frame)
     {
         return Err(SolveError::FreeMotion(message));
     }
-    // Helper springs for parts that only connectors hold.
+    if free == FreeParts::InertiaRelief && !thin.is_empty() && !moves.free()?.is_empty() {
+        return Err(SolveError::NotSupported(format!(
+            "Inertia relief needs one connected thing, and the parts and beams of study '{}' are not \
+             all joined to each other. Join them, add fixtures, or put each in a study of its own.",
+            study.name
+        )));
+    }
+    if free != FreeParts::SoftSprings {
+        let by_node: Vec<Option<NodeFrame>> = match thin.is_empty() {
+            true => Vec::new(),
+            false => (place.iter().enumerate())
+                .map(|(n, p)| thin.held_by_joint(n).or_else(|| frames[*p].clone()))
+                .collect(),
+        };
+        thin.check_mechanisms(&by_node, control)?;
+    }
+    // Helper springs for parts and sheets that only connectors hold.
     let mut helpers: Vec<connectors::Helper> = Vec::new();
     if !connected.is_empty() {
-        for &p in &loose {
+        let solid = |p: &&usize| bodies.get(**p).is_some_and(|b| !b.elements.is_empty());
+        for &p in loose.iter().filter(solid) {
             let own = bodies[p].conn(&conn, nn);
             let nodes = &mesh.nodes[mesh.parts[p].nodes.clone()];
             let n = nodes.len() as f64;
@@ -486,7 +725,20 @@ pub(crate) fn solve<'a>(
                 });
             }
         }
+        if !thin.is_empty() {
+            for &p in loose.iter().filter(|p| !solid(p)) {
+                helpers.extend(thin.helpers(p, &part_of)?);
+            }
+        }
     }
+
+    // Sheets that are too thick and beams that are too short.
+    let mut sheets = Sheets::new(&thin);
+    let joined: Vec<(usize, usize)> = (sheet_joints
+        .iter()
+        .flat_map(|j| j.tie.edges.iter().copied()))
+    .collect();
+    let mut limits = thin.limits(project, &sheets, &joined)?;
 
     // The equations.
     let merged = |v: &[f64]| {
@@ -508,7 +760,10 @@ pub(crate) fn solve<'a>(
     let ties = Ties {
         tm,
         ties: joints.iter().filter_map(|j| j.tie.as_ref()).collect(),
+        sheet_ties: &sheet_joints,
         place: &place,
+        thin: &thin,
+        control,
     };
     let body_of: Vec<usize> = (mesh.parts.iter().enumerate())
         .flat_map(|(i, p)| p.elements.clone().map(move |_| i))
@@ -526,6 +781,11 @@ pub(crate) fn solve<'a>(
         slave_of: &slave_of,
         ties: Some(&ties),
         held: &held,
+        turning_from: if thin.is_empty() {
+            usize::MAX
+        } else {
+            first_turn
+        },
     };
     let system = solve::assemble(
         &sys,
@@ -544,7 +804,7 @@ pub(crate) fn solve<'a>(
     factor.solve(&mut x, 1)?;
     let mut u_places = system.displacements(&sys, &x);
     // The forces of the connectors on the parts (N, 3 per node).
-    let mut pushed = vec![0.0; 3 * n_nodes];
+    let mut pushed = vec![0.0; 3 * n_all];
     if !connected.is_empty() {
         let forces = connectors::solve(
             &mut connected,
@@ -569,17 +829,112 @@ pub(crate) fn solve<'a>(
         u_places = system.displacements(&sys, &x);
         connectors::check(&connected, &u_places, &place)?;
     }
+    let mut below = Vec::new();
+    let residual = if thin.is_empty() {
+        system.residual(&x, &rhs)
+    } else if !connected.is_empty() {
+        let size = system.size_with_turns(first_turn, thin.residual_scale());
+        system.residual_in(size, &x, &rhs)
+    } else {
+        let to_nodes = |v: &[f64]| -> Vec<f64> {
+            (place.iter())
+                .flat_map(|p| [v[3 * p], v[3 * p + 1], v[3 * p + 2]])
+                .collect()
+        };
+        // What the elements, ties and springs need in each equation, from their own forces.
+        let needed = |u: &[f64], below: &[f64]| -> Result<Vec<f64>, SolveError> {
+            let mut v = vec![0.0; 3 * n_all];
+            for (e, nodes) in conn.chunks(nn).enumerate() {
+                let mut ue = [0.0; MAX_ND];
+                for a in 0..3 * nn {
+                    ue[a] = u[3 * nodes[a / 3] + a % 3];
+                }
+                let fe = element::internal_force(nn, &coords(e), &bodies[body_of[e]].d, &ue);
+                let fe = fe.ok_or(SolveError::FreeToMove)?;
+                for a in 0..3 * nn {
+                    v[3 * nodes[a / 3] + a % 3] += fe[a];
+                }
+            }
+            thin.forces(u, below, &mut v, control, |_, _, _, _, _| {})?;
+            for t in &ties.ties {
+                t.matrices(&tm, &mut |nodes, k| {
+                    add_product(nodes, k, u, &mut v);
+                    Ok(())
+                })?;
+            }
+            for j in ties.sheet_ties {
+                j.tie.forces(&thin, u, below, &mut v);
+            }
+            let (by_springs, _) = springs::spring_forces(&springs, u, 3 * n_all, 0);
+            v.iter_mut().zip(&by_springs).for_each(|(v, s)| *v += s);
+            let mut out = vec![0.0; rhs.len()];
+            system.add_nodal(&sys, &merged(&v), &mut out);
+            Ok(out)
+        };
+        // Prescribed movements are in `rhs` as the forces they need. `needed` works the openings of the
+        // joints out from the movements, prescribed ones too, so their equations hold by themselves, and what
+        // they have in `rhs` belongs to the nodes.
+        let known = system.displacements(&sys, &vec![0.0; x.len()]);
+        let whole_rhs = system.without_openings(&rhs);
+        let mut wanted = whole_rhs.clone();
+        if known.iter().any(|v| *v != 0.0) {
+            let theirs = needed(&to_nodes(&known), &[])?;
+            wanted.iter_mut().zip(&theirs).for_each(|(w, t)| *w += t);
+        }
+        let size = system.size_with_turns(first_turn, thin.residual_scale());
+        let rest_of = |u: &[f64], below: &[f64]| -> Result<Vec<f64>, SolveError> {
+            let theirs = needed(&to_nodes(u), &to_nodes(below))?;
+            Ok(wanted.iter().zip(&theirs).map(|(w, t)| w - t).collect())
+        };
+        // Refinement, see the module notes.
+        let mut d = vec![0.0; x.len()];
+        let mut d_places = vec![0.0; u_places.len()];
+        let mut rest = rest_of(&u_places, &d_places)?;
+        let whole = size(&whole_rhs);
+        let mut left = size(&rest);
+        for _ in 0..REFINE {
+            if left <= ENOUGH * whole || !left.is_finite() {
+                break;
+            }
+            factor.solve(&mut rest, 1)?;
+            let (mut next, mut next_d) = (x.clone(), d.clone());
+            for ((x, d), more) in next.iter_mut().zip(&mut next_d).zip(&rest) {
+                // x + (d + more), again as a number and what does not fit into it.
+                let add = *d + more;
+                let sum = *x + add;
+                *d = add - (sum - *x);
+                *x = sum;
+            }
+            let u = system.displacements(&sys, &next);
+            let fine = system.displacements(&sys, &next_d);
+            let fine: Vec<f64> = fine.iter().zip(&known).map(|(a, b)| a - b).collect();
+            rest = rest_of(&u, &fine)?;
+            let now = size(&rest);
+            if now.is_nan() || now >= left {
+                break;
+            }
+            (x, d, u_places, d_places, left) = (next, next_d, u, fine, now);
+        }
+        below = to_nodes(&d_places);
+        checks::relative_residual(left, whole)
+    };
     drop(factor);
-    let residual = system.residual(&x, &rhs);
     drop(system);
-    solve::check_movements(&positions, &u_places).map_err(|e| match (e, free) {
-        (SolveError::FreeToMove, FreeParts::SoftSprings) => free_parts::soft_springs_cannot_hold(),
-        (e, _) => e,
-    })?;
-    let mut u = vec![0.0; 3 * n_nodes];
+    let (moved, turned) = u_places.split_at(3 * first_turn);
+    let absurd = solve::check_movements(&positions[..first_turn], moved);
+    absurd
+        .and_then(|()| thin.check_turns(turned))
+        .map_err(|e| match (e, free) {
+            (SolveError::FreeToMove, FreeParts::SoftSprings) => {
+                free_parts::soft_springs_cannot_hold()
+            }
+            (e, _) => e,
+        })?;
+    let mut u = vec![0.0; 3 * n_all];
     for (n, p) in place.iter().enumerate() {
         u[3 * n..3 * n + 3].copy_from_slice(&u_places[3 * p..3 * p + 3]);
     }
+    thin.below = below;
     check_cancel(control)?;
     set_stage(control, Stage::Stresses, 0.85);
 
@@ -589,13 +944,16 @@ pub(crate) fn solve<'a>(
         .map(|n| {
             let next = slot.len();
             *slot
-                .entry((place[n], same_material[part_of[n]]))
+                .entry((
+                    place[n],
+                    *same_material.get(part_of[n]).unwrap_or(&part_of[n]),
+                ))
                 .or_insert(next)
         })
         .collect();
     let mut sum = vec![([0.0; 6], [0.0; 6], 0u32); slot.len()];
     // What each part's elements need at its nodes, K u.
-    let mut internal = vec![0.0; 3 * n_nodes];
+    let mut internal = vec![0.0; 3 * n_all];
     for (e, nodes) in conn.chunks(nn).enumerate() {
         if e % solve::CANCEL_STRIDE == 0 {
             check_cancel(control)?;
@@ -621,6 +979,29 @@ pub(crate) fn solve<'a>(
             internal[3 * nodes[a / 3] + a % 3] += fe[a];
         }
     }
+    // For the error estimate; without it the results are as good.
+    let mut inside = Ok(Stresses::of(&thin));
+    thin.forces(
+        &u,
+        &thin.below,
+        &mut internal,
+        control,
+        |e, shell, state, part, results| {
+            sheets.add(e, shell, state, &results);
+            if let Ok(own) = &mut inside
+                && let Err(why) = own.add(shell, state, part)
+            {
+                inside = Err(why);
+            }
+        },
+    )?;
+    if let Ok(own) = &mut inside {
+        let joined: BTreeSet<usize> = (sheet_joints.iter())
+            .flat_map(|j| j.tie.shells.iter().copied())
+            .collect();
+        own.rims = thin.rims(&sheets, &joined, &stiff);
+    }
+    sheets.add_pushes(&thin, &u);
     let mean = |v: &[f64; 6], n: u32| v.map(|x| x / f64::from(n.max(1)));
     let stress: Vec<[f64; 6]> = slot_of
         .iter()
@@ -648,24 +1029,24 @@ pub(crate) fn solve<'a>(
             }
         }
         t.matrices(&tm, &mut |nodes, k| {
-            let nd = 3 * nodes.len();
-            for r in 0..nd {
-                let v: f64 = (0..nd)
-                    .map(|c| k[r * nd + c] * u[3 * nodes[c / 3] + c % 3])
-                    .sum();
-                left[3 * nodes[r / 3] + r % 3] += v;
-            }
+            add_product(nodes, k, &u, &mut left);
             Ok(())
         })?;
+    }
+
+    for j in &mut sheet_joints {
+        (j.force, j.moment) = j.tie.forces(&thin, &u, &thin.below, &mut left);
+        j.loads = j.tie.loads(&thin, &u, &thin.below);
     }
 
     // What is left at each node: the force on it that is not from its own elements, a tie,
     // a load or a connector. It comes from fixtures, rigid couplings and the other nodes at
     // its place.
-    let (spring_force, _) = springs::spring_forces(&springs, &u, 3 * n_nodes, 0);
-    for i in 0..3 * n_nodes {
+    let (spring_force, _) = springs::spring_forces(&springs, &u, 3 * n_all, 0);
+    for i in 0..3 * n_all {
         left[i] += spring_force[i] - f[i] - pushed[i];
     }
+    thin.check_idle_turns(&u, &left)?;
     let mut support: Vec<Support> = Vec::new();
     for s in &springs {
         let nd = 3 * s.nodes.len();
@@ -746,8 +1127,11 @@ pub(crate) fn solve<'a>(
     }
 
     // Rigid links: what is left at their nodes.
+    let nodes_at = &nodes;
     let mut solved_links = Vec::with_capacity(links.len());
-    for (i, (connector, parts, nodes)) in links.into_iter().enumerate() {
+    for (i, (connector, parts, sides)) in links.into_iter().enumerate() {
+        let on_a: BTreeSet<usize> = sides[0].iter().copied().collect();
+        let nodes = sides.concat();
         let rc = &couplings[remote + i];
         let mut ends = parts.map(|p| (p, [0.0; 3], [0.0; 3]));
         for &p in &rc.nodes {
@@ -756,8 +1140,16 @@ pub(crate) fn solve<'a>(
                 .collect();
             let v = left_at(&left, p).map(|x| x / own.len().max(1) as f64);
             for n in own {
-                let end = usize::from(part_of[n] != parts[0]);
-                let m = cross(sub(mesh.nodes[n], rc.point), v);
+                let end = usize::from(!on_a.contains(&n));
+                if n >= n_nodes {
+                    // A turning node: a moment.
+                    for k in 0..3 {
+                        ends[end].2[k] += v[k];
+                        left[3 * n + k] -= v[k];
+                    }
+                    continue;
+                }
+                let m = cross(sub(nodes_at[n], rc.point), v);
                 for k in 0..3 {
                     ends[end].1[k] += v[k];
                     ends[end].2[k] += m[k];
@@ -769,7 +1161,7 @@ pub(crate) fn solve<'a>(
             connector,
             point: rc.point,
             ends,
-            nodes,
+            nodes: nodes.into_iter().filter(|n| *n < n_nodes).collect(),
         });
     }
     // A rigid remote load pushes on the first copy.
@@ -798,7 +1190,18 @@ pub(crate) fn solve<'a>(
     let mut force_scale = 0.0;
     let add = |to: &mut Point, v: Point| (0..3).for_each(|k| to[k] += v[k]);
     for s in &support {
-        let x = mesh.nodes[s.node];
+        if s.node >= n_nodes {
+            // What a fixture puts on a turning node is a moment.
+            if let Some(o) = s.owner.filter(|o| *o < fixtures.len()) {
+                add(&mut support_moments[o], s.force);
+            }
+            add(&mut reaction_moment, s.force);
+            add(&mut balance.reaction, s.force);
+            balance.scale += len(s.force);
+            force_scale += len(s.force) / size;
+            continue;
+        }
+        let x = nodes[s.node];
         let m = cross(x, s.force);
         if let Some(o) = s.owner.filter(|o| *o < fixtures.len()) {
             add(&mut support_reactions[o], s.force);
@@ -826,8 +1229,18 @@ pub(crate) fn solve<'a>(
         force_scale += len(force);
     }
     let mut applied_moment = [0.0; 3];
-    for (n, x) in mesh.nodes.iter().enumerate() {
+    for (n, x) in nodes.iter().enumerate() {
         let v = at(&applied, n);
+        if n >= n_nodes {
+            // Moments.
+            add(&mut applied_moment, v);
+            add(&mut balance.applied, v);
+            let inertia = sub(at(&f, n), v);
+            add(&mut balance.reaction, inertia);
+            balance.scale += len(v) + len(inertia);
+            force_scale += len(v) / size;
+            continue;
+        }
         if v != [0.0; 3] {
             add(&mut applied_moment, cross(*x, v));
             let m = cross(sub(*x, centre), v);
@@ -858,10 +1271,19 @@ pub(crate) fn solve<'a>(
         balance.scale += len(m) + len(rc.moment);
         force_scale += len(rc.force);
     }
+    if !thin.is_empty() {
+        // A bar that is pulled along itself has no moments, and one that is only twisted no
+        // forces: round-off is judged against what they would be on an arm of half the model
+        // (and moments above against forces on one of its size).
+        balance.scale = balance.scale.max(0.5 * size * force_scale);
+    }
     let free_used = match (&relief, free) {
         (Some(r), _) => {
-            let load: f64 = applied.chunks(3).map(|c| len([c[0], c[1], c[2]])).sum();
-            let hold: f64 = support.iter().map(|s| len(s.force)).sum();
+            // Moments count as forces on an arm of the size of the model.
+            let arm = |n: usize| if n < n_nodes { 1.0 } else { 1.0 / size };
+            let force = applied.chunks(3).map(|c| len([c[0], c[1], c[2]]));
+            let load: f64 = force.enumerate().map(|(n, v)| arm(n) * v).sum();
+            let hold: f64 = support.iter().map(|s| arm(s.node) * len(s.force)).sum();
             Some(FreePartsUsed::InertiaRelief {
                 support_share: if load > 0.0 { hold / load } else { 0.0 },
                 acceleration: r.acceleration,
@@ -869,13 +1291,13 @@ pub(crate) fn solve<'a>(
             })
         }
         (None, FreeParts::SoftSprings) => {
-            let mut fs = vec![0.0; 3 * n_nodes];
+            let mut fs = vec![0.0; 3 * n_all];
             for s in support.iter().filter(|s| s.owner == Some(soft_slot)) {
                 (0..3).for_each(|k| fs[3 * s.node + k] += s.force[k]);
             }
-            let (rigid_motion, elastic_motion) = free_parts::rigid_split_3d(&mesh.nodes, &u);
+            let (rigid_motion, elastic_motion) = free_parts::rigid_split_3d(&nodes[..n_nodes], &u);
             Some(FreePartsUsed::SoftSprings {
-                spring_share: free_parts::spring_share(&fs, &applied),
+                spring_share: free_parts::spring_share(&fs[..3 * n_nodes], &applied[..3 * n_nodes]),
                 rigid_motion,
                 elastic_motion,
             })
@@ -886,8 +1308,10 @@ pub(crate) fn solve<'a>(
         solve::own_axes_reactions(&fixtures, &project.coordinate_systems, &support_reactions);
     for (fi, axis) in &supports.cylinders {
         if let Some(slot) = support_own.get_mut(*fi) {
-            let own = support.iter().filter(|s| s.owner == Some(*fi));
-            *slot = Some(axis.reaction(own.map(|s| (mesh.nodes[s.node], s.force))));
+            let own = support
+                .iter()
+                .filter(|s| s.owner == Some(*fi) && s.node < n_nodes);
+            *slot = Some(axis.reaction(own.map(|s| (nodes[s.node], s.force))));
         }
     }
     let mut checks = checks::make_checks(
@@ -896,27 +1320,66 @@ pub(crate) fn solve<'a>(
     );
     checks.free_parts = free_used;
     checks.moment_balance = Some(balance);
+    let mut fields = SolvedFields {
+        displacement: (u[..3 * n_nodes].chunks(3))
+            .map(|c| [c[0], c[1], c[2]])
+            .collect(),
+        stress,
+        von_mises: vm,
+        strain,
+        reaction_total,
+        applied_total,
+        applied_moment,
+        reaction_moment,
+        support_reactions,
+        support_moments,
+        support_own,
+        checks,
+    };
+    if !thin.is_empty() {
+        thin.add_members(project, &mut limits, &u)?;
+    }
+    let thin = (!thin.is_empty()).then(|| {
+        let ties: Vec<&SheetTie> = sheet_joints.iter().map(|j| &j.tie).collect();
+        // What the joints along beams need at the nodes.
+        let mut along = vec![0.0; u.len()];
+        for tie in (ties.iter()).filter(|t| t.length > 0.0 && !t.rods.is_empty()) {
+            tie.forces(&thin, &u, &thin.below, &mut along);
+        }
+        let solved = Solution {
+            u: &u,
+            along: &along,
+            ties: &ties,
+        };
+        thin::report(project, study, &thin, &sheets, &limits, solved, &mut fields)
+    });
     Ok(Solved {
-        fields: SolvedFields {
-            displacement: u.chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
-            stress,
-            von_mises: vm,
-            strain,
-            reaction_total,
-            applied_total,
-            applied_moment,
-            reaction_moment,
-            support_reactions,
-            support_moments,
-            support_own,
-            checks,
-        },
+        fields,
         joints,
+        sheet_joints,
         links: solved_links,
         connected,
         place,
         same_material,
+        thin,
+        inside: inside.ok(),
     })
+}
+
+/// Rounds of refinement.
+const REFINE: usize = 3;
+/// Forces that are out of balance by less than this share of the loads are not refined.
+const ENOUGH: f64 = 1e-8;
+
+/// Adds the product of a matrix on some nodes (by rows, 3 unknowns a node) with `u`.
+fn add_product(nodes: &[usize], k: &[f64], u: &[f64], to: &mut [f64]) {
+    let nd = 3 * nodes.len();
+    for r in 0..nd {
+        let v: f64 = (0..nd)
+            .map(|c| k[r * nd + c] * u[3 * nodes[c / 3] + c % 3])
+            .sum();
+        to[3 * nodes[r / 3] + r % 3] += v;
+    }
 }
 
 /// A force of a fixture on a node.
@@ -928,14 +1391,11 @@ struct Support {
 
 fn refuse_inertia_relief(
     input: &SolveInput,
-    bodies: &[Body],
+    materials: &[&Material],
     held: bool,
 ) -> Result<(), SolveError> {
-    for b in bodies {
-        let input = SolveInput {
-            material: b.material,
-            ..*input
-        };
+    for material in materials {
+        let input = SolveInput { material, ..*input };
         if let Some(refusal) = free_parts::inertia_relief_refusal(&input, held) {
             return Err(refusal);
         }
@@ -951,6 +1411,15 @@ fn matched<'m>(mesh: &'m FeMesh, joint: &Joint) -> impl Iterator<Item = &'m [[us
         .flat_map(|m| &m.triangles)
 }
 
+/// The gap that counts as touching for a joint (mm).
+fn gap_limit(study: &Study, joint: &Joint, mesh: &FeMesh) -> f64 {
+    let search = study.assembly.search.as_ref().map(|s| s.gap_limit);
+    (joint.gap_limit.or(study.assembly.gap_limit).or(search)).unwrap_or_else(|| {
+        let bounds = bounds_of(&mesh.nodes).unwrap_or(([0.0; 3], [1.0; 3]));
+        default_gap_limit(crate::surface::norm(sub(bounds.1, bounds.0)))
+    })
+}
+
 /// The joints that hold: with one mesh and Bonded as they are, all others tied.
 fn tie_joints<'a>(
     project: &'a Project,
@@ -959,10 +1428,13 @@ fn tie_joints<'a>(
     bodies: &[Body],
 ) -> Result<Vec<SolvedJoint<'a>>, SolveError> {
     let mesh = tm.mesh;
-    let bounds = bounds_of(&mesh.nodes).unwrap_or(([0.0; 3], [1.0; 3]));
-    let diagonal = crate::surface::norm(sub(bounds.1, bounds.0));
     let mut out = Vec::new();
     for joint in study.active_joints().filter(|j| j.holds()) {
+        // Those of sheets and beams are `thin`'s.
+        let of_solid = |t: &Target| project.target_part(t).is_some_and(|p| !project.is_shell(p));
+        if !(of_solid(&joint.a) && of_solid(&joint.b)) {
+            continue;
+        }
         let empty = || SolveError::EmptyTarget(joint.name.clone());
         let parts = [
             part_place(project, mesh, &joint.a).ok_or_else(empty)?,
@@ -1004,9 +1476,7 @@ fn tie_joints<'a>(
             });
         }
         let [a, b] = sides;
-        let search = study.assembly.search.as_ref().map(|s| s.gap_limit);
-        let limit = (joint.gap_limit.or(study.assembly.gap_limit).or(search))
-            .unwrap_or_else(|| default_gap_limit(diagonal));
+        let limit = gap_limit(study, joint, mesh);
         let side = |triangles, k: usize| Side {
             triangles,
             d: &bodies[parts[k]].d,

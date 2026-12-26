@@ -175,12 +175,22 @@ Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.5 — owner decis
 - [x] 1. [L] Submodelling (a fine model of one area, driven by a coarse run)
 
 ### 0.9.6 — Shells and beams
-1. [XL] Shells and beams
+Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.6 — owner decisions
+2026-12-23"); GitHub milestone "0.9.6". 3D studies only.
+- [ ] 1. [XL] Shells: from picked faces or a surface CAD file, thickness per face, sheet joints, stress
+      at top, middle and bottom; NAFEMS LE3 and LE5 become gated with shells
+- [ ] 2. [L] Beams: drawn or from CAD lines, basic cross-sections, hinges, force and moment graphs
+- [ ] 3. [L] Beams with shells, and shells with solids, in one study
+- [ ] 4. [L] Bolts and pins in sheets, adaptive meshing on shells, design study of thicknesses and sizes
 
 ### After 0.9.6
 Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
 
 ### Later (no release yet)
+Left out of 0.9.6 by the owner (2026-12-23): automatic middle surface, beam from a long solid, standard
+steel profiles, typed section values, beams joined to solids, beam diagrams in the 3D view, table of
+beams ·
+Held warping of twisted open beam sections in the calculation (0.9.6 only warns; owner, 2026-12-23) ·
 Fine models: a more detailed CAD file for the area, assemblies, 2D studies, a sphere as the area, a
 section in the PDF report (left out of 0.9.5 by the owner, 2026-12-23) ·
 Welds as a connector · assemblies in 2D studies, with split lines and in design studies (left out of

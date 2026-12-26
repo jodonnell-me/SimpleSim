@@ -695,7 +695,8 @@ fn shape_and(
         s.set_number("Mesh.ElementOrder", 1.0)?;
         s.set_number("Mesh.HighOrderOptimize", 0.0)?;
         s.set_number("Mesh.SaveAll", 0.0)?;
-        s.generate(2)?;
+        // Straight elements for the drawing: there is nothing to note.
+        s.generate(2, &mut Vec::new())?;
         let (tags, coords) = s.nodes()?;
         let xyz: HashMap<usize, Point> = tags.into_iter().zip(coords).collect();
         let mut index: HashMap<usize, u32> = HashMap::new();
@@ -997,7 +998,7 @@ fn mesh_cut(
     s.set_number("Mesh.Optimize", 1.0)?;
     s.set_number("Mesh.SaveAll", 0.0)?;
     check_cancel(control)?;
-    timing::time("mesh 2D: Gmsh generate", || s.generate(2))?;
+    timing::time("mesh 2D: Gmsh generate", || s.generate(2, &mut notes))?;
     check_cancel(control)?;
     set_progress(control, 0.8);
 
@@ -1218,6 +1219,7 @@ mod tests {
             body: None,
             placement: None,
             file_geometry: None,
+            shell: None,
             id: simplesim_core::PartId(1),
             name: "p".into(),
             step: simplesim_core::StepFile::new("p.step", Vec::new()),

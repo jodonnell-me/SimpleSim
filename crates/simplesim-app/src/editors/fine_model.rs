@@ -240,7 +240,7 @@ impl FineModelEditor {
         let Some(study) = project.study(self.study) else {
             return Err("The study is no longer in the project.".into());
         };
-        if let Some(why) = fine_model::refusal(study) {
+        if let Some(why) = fine_model::refusal(project, study) {
             return Err(why);
         }
         if self.name.trim().is_empty() {

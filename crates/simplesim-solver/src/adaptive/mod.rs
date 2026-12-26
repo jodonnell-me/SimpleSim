@@ -12,19 +12,24 @@
 //! So are, from the first pass on, the edges of joints and the areas at connectors
 //! ([`outside_the_target`]); the other elements at a tied joint count and are refined.
 //!
+//! Shells work the same way, alone and beside solids ([`crate::thin::estimate`]; the places on them
+//! are in `sheets`). The areas at their joints are left out too. Beams have no estimate and keep their
+//! elements; [`AdaptiveOutcome::beams_left_out`] says so.
+//!
 //! The solve of each pass is exactly the solve of a normal run on that mesh.
 
 pub(crate) mod sharp;
+mod sheets;
 mod sizes;
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use simplesim_core::adaptive::{
-    AdaptiveOutcome, AdaptivePass, AdaptiveStop, NoGain, SizeField, StudyMesher,
+    AdaptiveOutcome, AdaptivePass, AdaptiveStop, NO_DRAFT_SHELLS, NoGain, SizeField, StudyMesher,
 };
 use simplesim_core::assembly_results::{AreaCause, UnreliableArea};
-use simplesim_core::error_estimate::ErrorEstimate;
+use simplesim_core::error_estimate::{ErrorEstimate, raised_percent};
 use simplesim_core::run::{FeMesh, Point, RunControl, RunResults, Stage, bounds_of};
 use simplesim_core::{AdaptiveSettings, Project, StudyId};
 
@@ -33,6 +38,12 @@ use crate::study::run_once;
 
 /// An error that did not fall by at least this share did not improve.
 const NO_BETTER: f64 = 0.97;
+/// What the next pass aims at when the target is met but the mesh could hide an error, as a share of the
+/// present error.
+const LOOK_AGAIN: f64 = 0.6;
+/// An estimate counts as too small when the next pass shows this many times its energy: 1.25 times the
+/// error, the band of docs/BENCHMARKS.md, section 18.
+const TRUSTED: f64 = 1.25 * 1.25;
 /// How often a mesh that came out above the node limit is made again, coarser.
 const TRIES: usize = 4;
 /// A next mesh must have room for at least this many times the present nodes.
@@ -85,6 +96,9 @@ fn run_adaptive(
             "The mesh settings need a change: {problem}."
         )));
     }
+    if mesh_settings.draft_shells && s.parts().iter().any(|p| project.is_shell(*p)) {
+        return Err(RunError::Adaptive(NO_DRAFT_SHELLS.into()));
+    }
     let held = sharp::Held::of(project, s);
     let limit = settings.max_nodes;
     let say_pass = |pass: u32| {
@@ -125,8 +139,10 @@ fn run_adaptive(
     let mut fitted_to_limit = false;
     let mut left_out;
     let mut areas_left_out = false;
+    let mut hidden = Hidden::default();
     let stop = loop {
         let pass = passes.len() as u32 + 1;
+        hidden.look(&mut results);
         let mesh = Arc::clone(&results.mesh);
         // The estimate belongs to every successful solve; without it nothing can be said.
         let Some(est) = results.error_estimate.as_ref() else {
@@ -151,8 +167,8 @@ fn run_adaptive(
         sharp::move_marks(&now, &mut zones);
         left_out = sharp::left_out(&mesh, &zones, diagonal);
         let corners_only = left_out.clone();
-        for area in outside_the_target(&results) {
-            for &e in &area.elements {
+        for (_, elements) in outside_the_target(&results) {
+            for e in elements {
                 if let Some(out) = left_out.get_mut(e) {
                     *out = true;
                 }
@@ -162,7 +178,7 @@ fn run_adaptive(
         if !areas_left_out {
             // The mesh is too coarse to tell these areas from the rest: all of it counts
             // (an error of 0 % would be false) and becomes finer.
-            left_out = corners_only;
+            left_out = corners_only.clone();
         }
         traces.push(now);
         passes.push(numbers(
@@ -173,9 +189,17 @@ fn run_adaptive(
             started.elapsed().as_secs_f64(),
         ));
         let error = passes.last().map_or(0.0, |p| p.error_percent);
-        if error <= settings.target_percent {
+        let reached = error <= settings.target_percent;
+        // Large elements at the edge of a curved sheet can hide an error, and only the next pass shows it.
+        // Without one the run ends at its limit and says that the estimate is not certain.
+        if reached && !(pass == 1 && hidden.possible) {
             break AdaptiveStop::TargetReached;
         }
+        let target_percent = if reached {
+            LOOK_AGAIN * error
+        } else {
+            settings.target_percent
+        };
         if pass >= settings.max_passes {
             break AdaptiveStop::PassLimit;
         }
@@ -190,14 +214,32 @@ fn run_adaptive(
                 why: NoGain::ErrorStays,
             };
         }
+        // What is left out only because of a joint of a sheet may become finer.
+        let mut follows = vec![false; left_out.len()];
+        if areas_left_out {
+            let mut keeps = corners_only.clone();
+            for (area, elements) in outside_the_target(&results) {
+                let to = if shrinks(area) {
+                    &mut follows
+                } else {
+                    &mut keeps
+                };
+                elements.for_each(|e| to[e] = true);
+            }
+            (follows.iter_mut().zip(&keeps)).for_each(|(f, k)| *f &= !k);
+        }
+        let keeps: Vec<bool> = (left_out.iter().zip(&follows))
+            .map(|(out, follows)| *out && !follows)
+            .collect();
         let plan = sizes::plan(
             &mesh,
             est,
             &sizes::Limits {
-                target_percent: settings.target_percent,
+                target_percent,
                 max_nodes: limit as f64,
                 min_size: mesh_settings.min_size,
-                left_out: &left_out,
+                left_out: &keeps,
+                follows: &follows,
             },
         );
         let Some(plan) = plan else {
@@ -277,7 +319,7 @@ fn run_adaptive(
     let sharp_corners = sharp::merged(sharp_corners);
     let left_out_areas = outside_the_target(&results)
         .filter(|_| areas_left_out)
-        .map(|a| a.text.clone())
+        .map(|(a, _)| a.text.clone())
         .collect();
     control.update(|p| {
         p.stage = Stage::Done;
@@ -295,16 +337,78 @@ fn run_adaptive(
             .collect(),
         left_out_areas,
         held_by_min_size,
+        beams_left_out: results.mesh.beams.elements.len(),
     }));
     Ok(results)
 }
 
 /// The areas of a study with several parts or connectors that the target error does not
 /// count: the edges of joints and the areas at connectors (docs/UI.md, 0.9.4). Tied joints
-/// themselves stay in: a finer mesh makes the stress there better.
-fn outside_the_target(results: &RunResults) -> impl Iterator<Item = &UnreliableArea> {
+/// themselves stay in: a finer mesh makes the stress there better. That is not so for joints with a
+/// sheet or beams: those are along the edge of a sheet, and the stress near them is that of the
+/// joint's model.
+fn outside_the_target(
+    results: &RunResults,
+) -> impl Iterator<Item = (&UnreliableArea, impl Iterator<Item = usize>)> {
     let areas = results.assembly.iter().flat_map(|a| &a.unreliable);
-    areas.filter(|a| !matches!(a.cause, AreaCause::TiedJoint(_)))
+    let counts = |a: &&UnreliableArea| matches!(a.cause, AreaCause::TiedJoint(_)) && !shrinks(a);
+    areas.filter(move |a| !counts(a)).map(|a| {
+        // Numbered as in the error estimate.
+        let shells = a.shells.iter().map(|e| results.mesh.shell_number(*e));
+        (a, a.elements.iter().copied().chain(shells))
+    })
+}
+
+/// Whether an area is as large as the distance over which its joint disturbs the stress, or as the
+/// elements there if those are larger: the area at a joint with a sheet. Finer elements then
+/// make it smaller, so they are not held. With held ones a coarse first mesh would keep whole layers
+/// round the joint, and what counts beside them, as coarse as they are.
+fn shrinks(area: &UnreliableArea) -> bool {
+    !area.shells.is_empty()
+}
+
+/// The error of curved sheets that the estimate of a coarse mesh does not see.
+///
+/// Where such a sheet is held, or pushed at its edge, it bends in a narrow band. Elements that are clearly larger than
+/// the band have smooth stresses all the same, so the estimate finds little: 26 % where 56 % is true, on a thin tube. The
+/// energy of the next, finer mesh shows it. For the same loads the energy of the exact solution is that of a
+/// mesh and its error, U + ‖e‖² (the solution on a mesh is the best one in the energy norm). So for two
+/// meshes ‖e₁‖² = U₂ − U₁ + ‖e₂‖², and if the first estimate was q times too small as an energy, the second one is raised as
+/// much: it has seen no more of the band than its elements can show. That is on the safe side.
+#[derive(Default)]
+struct Hidden {
+    /// The present mesh could hide such an error.
+    possible: bool,
+    /// Energy and squared error of the pass before, as estimated, if it could.
+    before: Option<(f64, f64)>,
+}
+
+impl Hidden {
+    /// Looks at the results of a pass, and raises their error if that of the pass before was too small.
+    fn look(&mut self, r: &mut RunResults) {
+        self.possible = r.thin.as_ref().is_some_and(|t| t.coarse_edges);
+        let Some(est) = r.error_estimate.as_mut() else {
+            return;
+        };
+        let energy: f64 = est.element_energy.iter().sum();
+        let error: f64 = est.element_error_energy.iter().sum();
+        let before = self.before.replace((energy, error));
+        if let Some((u, e)) = before
+            && e > 0.0
+        {
+            // With given movements in place of loads the energy falls instead.
+            let more = ((energy - u).abs() + error) / e;
+            if more > TRUSTED {
+                est.raise(more);
+                for p in r.assembly.iter_mut().flat_map(|a| &mut a.parts) {
+                    p.error_percent = p.error_percent.map(|p| raised_percent(p, more));
+                }
+            }
+        }
+        if !self.possible {
+            self.before = None;
+        }
+    }
 }
 
 /// The mesh check of a pass: refuses a mesh above the node limit and remembers its count.
@@ -341,7 +445,8 @@ fn numbers(
     // Nodes of the left-out elements: "elsewhere" is every other node.
     let mut in_zone = vec![false; mesh.nodes.len()];
     let (mut error, mut total, mut volume_out) = (0.0, 0.0, 0.0);
-    for e in 0..mesh.element_count() {
+    // Not the beams: they have no estimate.
+    for e in 0..est.element_error_energy.len() {
         if out(e) {
             volume_out += est.element_volume[e];
             for n in all_nodes(mesh, e) {
@@ -367,6 +472,13 @@ fn numbers(
     } else {
         top
     };
+    // The error at the highest stress of what has an estimate: not a node of a beam.
+    let on_beam = |n: usize| mesh.beams.frames.iter().any(|f| f.nodes.contains(&n));
+    let peak = if on_beam(elsewhere.1) {
+        highest(&r.von_mises, |n| !in_zone[n] && !on_beam(n)).unwrap_or(elsewhere)
+    } else {
+        elsewhere
+    };
     let at = |n: usize| -> Point { mesh.nodes.get(n).copied().unwrap_or([0.0; 3]) };
     AdaptivePass {
         pass,
@@ -388,7 +500,7 @@ fn numbers(
         max_von_mises_at: at(top.1),
         max_von_mises_elsewhere: elsewhere.0,
         max_von_mises_elsewhere_at: at(elsewhere.1),
-        peak_error_percent: error_at_node(mesh, est, elsewhere.1),
+        peak_error_percent: error_at_node(mesh, est, peak.1),
         max_displacement: r.displacement_magnitude().into_iter().fold(0.0, f64::max),
         seconds,
     }
@@ -398,6 +510,8 @@ fn numbers(
 fn all_nodes(mesh: &FeMesh, e: usize) -> impl Iterator<Item = usize> + '_ {
     let mid: &[usize] = if mesh.is_2d() {
         mesh.tri_mid.get(e).map_or(&[], |m| m.as_slice())
+    } else if let Some(shell) = e.checked_sub(mesh.tets.len()) {
+        mesh.shells.tri_mid.get(shell).map_or(&[], |m| m.as_slice())
     } else {
         mesh.mid.get(e).map_or(&[], |m| m.as_slice())
     };
@@ -409,7 +523,7 @@ fn all_nodes(mesh: &FeMesh, e: usize) -> impl Iterator<Item = usize> + '_ {
 /// percentage is relative to the stress level of the whole part instead.)
 fn error_at_node(mesh: &FeMesh, est: &ErrorEstimate, node: usize) -> f64 {
     let (mut error, mut total) = (0.0, 0.0);
-    for e in 0..mesh.element_count() {
+    for e in 0..est.element_error_energy.len() {
         if all_nodes(mesh, e).any(|n| n == node) {
             error += est.element_error_energy[e];
             total += est.element_error_energy[e] + est.element_energy[e];

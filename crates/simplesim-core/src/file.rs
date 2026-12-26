@@ -6,6 +6,8 @@
 //! project.json          pretty-printed JSON of the `Project` (always the first entry)
 //! parts/<part-id>.step  the embedded STEP file of each part (parts made from the same
 //!                       file: stored once, with the first of them)
+//! frames/<frame-id>.step  the embedded CAD file of each frame read from one (unless a part
+//!                       or an earlier frame has the same file)
 //! runs/...              reserved for later (mesh and results); ignored when opening
 //! ```
 //!
@@ -71,8 +73,17 @@
 //! - 11: SimpleSim 0.9.5. Fine models of a study (`Study::fine_models`, see
 //!   [`crate::fine_model`]). A v10 file has none; an empty list is left out of the file, and
 //!   the fingerprints of studies never depend on it.
+//! - 12: SimpleSim 0.9.6, shells and beams. Parts calculated as a shell (`Part::shell`),
+//!   frames of beams (`Project::frames`) and their cross-sections
+//!   (`Project::cross_sections`), and for a study its frames (`Assembly::frames`), own
+//!   materials of frames (`MaterialCell::own_frames`), draft shell elements
+//!   (`MeshSettings::draft_shells`), joints of edges and beams with their length and
+//!   distance (`JointFacts`), design studies of a thickness or a size of a cross-section
+//!   (`DesignParameter::Thickness`, `CrossSection`) and the note of their rows
+//!   (`DesignRow::note`). A v11 file has none; all are left out of the file in that
+//!   state, so the fingerprints of a v11 file's studies do not change.
 
-use crate::model::{FORMAT_VERSION, Project};
+use crate::model::{FORMAT_VERSION, Project, StepFile};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -132,6 +143,37 @@ fn step_entry(id: u64) -> String {
     format!("parts/{id}.step")
 }
 
+fn frame_entry(id: u64) -> String {
+    format!("frames/{id}.step")
+}
+
+/// Every embedded CAD file, with its place in the archive and who has it.
+fn steps(project: &Project) -> impl Iterator<Item = (String, String, &StepFile)> {
+    let parts =
+        (project.parts.iter()).map(|x| (step_entry(x.id.0), format!("part '{}'", x.name), &x.step));
+    let frames = (project.frames.iter()).filter_map(|x| {
+        let step = &x.source.as_ref()?.step;
+        Some((frame_entry(x.id.0), format!("frame '{}'", x.name), step))
+    });
+    parts.chain(frames)
+}
+
+/// As [`steps`], for filling in the contents.
+fn steps_mut(project: &mut Project) -> impl Iterator<Item = (String, String, &mut StepFile)> {
+    let parts = (project.parts.iter_mut()).map(|x| {
+        (
+            step_entry(x.id.0),
+            format!("part '{}'", x.name),
+            &mut x.step,
+        )
+    });
+    let frames = (project.frames.iter_mut()).filter_map(|x| {
+        let step = &mut x.source.as_mut()?.step;
+        Some((frame_entry(x.id.0), format!("frame '{}'", x.name), step))
+    });
+    parts.chain(frames)
+}
+
 /// Checks a project can be written: it must be valid and every STEP file must match its
 /// recorded size and checksum.
 fn check_savable(project: &Project) -> Result<(), FileError> {
@@ -141,22 +183,17 @@ fn check_savable(project: &Project) -> Result<(), FileError> {
             problems.into_iter().map(|p| p.message).collect(),
         ));
     }
-    for part in &project.parts {
-        check_step(
-            &part.name,
-            &part.step.bytes,
-            part.step.size_bytes,
-            &part.step.sha256,
-        )?;
+    for (_, who, step) in steps(project) {
+        check_step(&who, &step.bytes, step.size_bytes, &step.sha256)?;
     }
     Ok(())
 }
 
-fn check_step(name: &str, bytes: &[u8], size: u64, sha256: &str) -> Result<(), FileError> {
+fn check_step(who: &str, bytes: &[u8], size: u64, sha256: &str) -> Result<(), FileError> {
     let hash = format!("{:x}", Sha256::digest(bytes));
     if bytes.len() as u64 != size || !hash.eq_ignore_ascii_case(sha256) {
         return Err(FileError::Damaged(format!(
-            "The embedded CAD file for part '{name}' is damaged (its checksum does not match)."
+            "The embedded CAD file for {who} is damaged (its checksum does not match)."
         )));
     }
     Ok(())
@@ -173,15 +210,14 @@ pub fn to_bytes(project: &Project) -> Result<Vec<u8>, FileError> {
         FileError::Damaged(format!("The project could not be packed into a file: {e}"))
     })?;
     let mut stored: Vec<&str> = Vec::new();
-    for part in &project.parts {
+    for (entry, _, step) in steps(project) {
         // `check_savable` made sure that the same checksum is the same file.
-        if stored.contains(&part.step.sha256.as_str()) {
+        if stored.contains(&step.sha256.as_str()) {
             continue;
         }
-        stored.push(&part.step.sha256);
-        zip.start_file(step_entry(part.id.0), opts)
-            .map_err(zip_write_err)?;
-        zip.write_all(&part.step.bytes).map_err(|e| {
+        stored.push(&step.sha256);
+        zip.start_file(entry, opts).map_err(zip_write_err)?;
+        zip.write_all(&step.bytes).map_err(|e| {
             FileError::Damaged(format!("The project could not be packed into a file: {e}"))
         })?;
     }
@@ -274,33 +310,30 @@ pub fn from_bytes(bytes: &[u8]) -> Result<Project, FileError> {
     }
 
     let mut read: Vec<(String, std::sync::Arc<Vec<u8>>)> = Vec::new();
-    for part in &mut project.parts {
-        if let Some((_, bytes)) = read.iter().find(|(sha, _)| *sha == part.step.sha256) {
-            check_step(&part.name, bytes, part.step.size_bytes, &part.step.sha256)?;
-            part.step.bytes = bytes.clone();
+    for (entry_name, who, step) in steps_mut(&mut project) {
+        if let Some((_, bytes)) = read.iter().find(|(sha, _)| *sha == step.sha256) {
+            check_step(&who, bytes, step.size_bytes, &step.sha256)?;
+            step.bytes = bytes.clone();
             continue;
         }
-        let entry_name = step_entry(part.id.0);
         let mut entry = archive.by_name(&entry_name).map_err(|_| {
             FileError::Damaged(format!(
-                "The embedded CAD file for part '{}' is missing from the project file.",
-                part.name
+                "The embedded CAD file for {who} is missing from the project file."
             ))
         })?;
         // Never read more than the project says the file should hold.
         let mut buf = Vec::new();
         (&mut entry)
-            .take(part.step.size_bytes.saturating_add(1))
+            .take(step.size_bytes.saturating_add(1))
             .read_to_end(&mut buf)
             .map_err(|_| {
                 FileError::Damaged(format!(
-                    "The embedded CAD file for part '{}' is damaged (it could not be read).",
-                    part.name
+                    "The embedded CAD file for {who} is damaged (it could not be read)."
                 ))
             })?;
-        check_step(&part.name, &buf, part.step.size_bytes, &part.step.sha256)?;
-        part.step.bytes = std::sync::Arc::new(buf);
-        read.push((part.step.sha256.clone(), part.step.bytes.clone()));
+        check_step(&who, &buf, step.size_bytes, &step.sha256)?;
+        step.bytes = std::sync::Arc::new(buf);
+        read.push((step.sha256.clone(), step.bytes.clone()));
     }
 
     let problems = project.validate();
@@ -336,6 +369,7 @@ fn migrate_one_step(value: Value, version: u32) -> Result<Value, FileError> {
         8 => migrate_v8_to_v9(value),
         9 => migrate_v9_to_v10(value),
         10 => migrate_v10_to_v11(value),
+        11 => migrate_v11_to_v12(value),
         other => Err(FileError::Damaged(format!(
             "This project file (version {other}) is too old to be upgraded."
         ))),
@@ -528,5 +562,17 @@ fn migrate_v10_to_v11(mut value: Value) -> Result<Value, FileError> {
         .as_object_mut()
         .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
     obj.insert("format_version".into(), Value::from(11u32));
+    Ok(value)
+}
+
+/// Version 12 (SimpleSim 0.9.6) adds shells and beams: parts calculated as a shell, frames,
+/// cross-sections, joints of edges and beams. A version 11 file has none of them, which is
+/// what an absent entry means, so only the version number changes (and with it no study's
+/// fingerprint).
+fn migrate_v11_to_v12(mut value: Value) -> Result<Value, FileError> {
+    let obj = value
+        .as_object_mut()
+        .ok_or_else(|| FileError::Damaged("The project data is not a JSON object.".into()))?;
+    obj.insert("format_version".into(), Value::from(12u32));
     Ok(value)
 }

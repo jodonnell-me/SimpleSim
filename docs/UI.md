@@ -1030,6 +1030,118 @@ text above, this section wins. On screen the words are **Fine model** and **full
 - **Failing cut check:** the failing cut faces are painted magenta, a colour that neither
   colour map uses, with "Cut check failed here" beside the switch.
 
+## 0.9.6 — owner decisions 2026-12-23
+Shells and beams: thin parts calculated as a surface with a thickness, and long parts calculated as
+a line with a cross-section. Decided in a question session on 2026-12-23 (four rounds of
+multiple-choice questions). No mock-ups. Where this section differs from the older text above, this
+section wins.
+
+### 0. Scope
+- **Shells and beams together** in 0.9.6 (the owner did not want two releases).
+- **3D studies only.** A study with solids only looks the same and gives exactly the same results as
+  before.
+- **Not in 0.9.6** (offered and not chosen): the automatic middle surface of a thin solid, a beam made
+  from a long solid, standard steel profiles (IPE, HEA …), typed section values, beams joined to
+  solids, force and moment diagrams in the 3D view, a table of beams.
+
+### 1. Shells
+- **From picked faces:** the user picks faces of a thin solid; SimpleSim makes the shell half the
+  thickness below them.
+- **From a surface CAD file:** a STEP or IGES file with surfaces that have no thickness.
+- **Thickness:** measured and shown for a thin solid, and the user can type another value. For a
+  surface file the user must type it. Each face can have its own value.
+- **Position of a surface from a file:** the middle of the sheet at the start. Advanced mode can
+  change it to "surface is the top" or "surface is the bottom". The 3D view shows the thickness.
+- **Sheet joints:** edges and faces that touch in the CAD part are joined automatically although their
+  middle surfaces do not touch. The calculation keeps the real distance. Each joint is in the work
+  tree and can be switched off. An edge that only goes through another sheet, as the end of a wall does at the
+  end of the plate below it, gets no joint of its own if the two are joined already.
+- **Mesh:** high quality at the start (solids keep draft at the start). Draft is a choice, but not together
+  with adaptive meshing: "Adaptive meshing needs high-quality shell elements. Turn adaptive meshing off first
+  to use draft elements." With draft shells the estimated error says "with draft shell elements the real
+  error can be 2 times as large or more".
+- **Held edges of thin curved sheets** (owner decision 2026-12-23): the automatic mesh becomes finer
+  there, because such a sheet bends in a narrow band; the run takes longer.
+
+### 2. Beams
+- **Drawn in the app:** points, typed or clicked, connected with lines.
+- **From a CAD file:** the lines of a STEP or IGES file; each line becomes a beam.
+- **Lines that touch** (owner decision 2026-12-23): where a line ends on the middle of another line,
+  SimpleSim divides the other line there and **joins the beams stiffly**, and the import message says
+  in how many places. Lines that only cross are not joined (braces often pass each other); the message
+  gives their number. Of two lines on the same place one is kept, and the message says so.
+  Joints on a line within 0.1 mm of each other are made one point, and lines shorter than that are left
+  out, so that no tiny beam is left; the message says so. Ends that miss a line by up to 1 mm are not
+  joined; the message gives their number and the largest gap.
+- **Loose lines next to a solid** (owner decision 2026-12-23): they do not change the mesh of the solid.
+- **Cross-sections:** round bar, round tube, rectangle, square and rectangular tube, I, channel (U),
+  angle (L) and T, with typed sizes and a small picture.
+- **Joints:** beams that share a point are joined stiffly. In Advanced mode a beam end can be changed
+  to a hinge.
+
+### 3. Together in one study
+- **Beams with shells** and **shells with solids** work in one study. Stress close to a shell-to-solid
+  joint is less exact, and the results say so.
+- **Beams with solids:** refused with a clear message.
+
+### 4. Accuracy limits (accuracy topic)
+- **Below about 10 times** (size against thickness for a shell, length against section height for a
+  beam): the run continues, with a warning that names the part and stays in the results and the
+  report.
+- **Below about 3 times:** the run stops and tells the user to use a solid.
+- Both limits are checked against solid models before they are fixed. If the check gives other values,
+  the owner decides.
+- **Small tabs and stubs** (less than 10 % of a part or frame that is thin enough otherwise): one note
+  and no stop, also below 3 (owner decision 2026-12-23).
+- **Pressure on a curved sheet acts on the real surface** (owner decision 2026-12-24: "Pressure on a curved
+  sheet should interact with the real surface"). The load is the pressure times the area of the side that
+  it pushes on, the top or the bottom of the sheet with its thickness, wherever the surface is drawn. Where sheets
+  meet at a fold, or two parts are joined edge to edge, their real sides end where they meet, so a closed tank stays
+  in balance. Nothing pushes where another sheet of the part, or of a joined part, stands on the face: a lid that goes on
+  beyond its wall has the load on what is open inside and beside the wall, the same as one part or as two. A force per area with a direction keeps that direction exactly: square to the sheet it counts like
+  a pressure, along the sheet on the drawn surface, and in between evenly from one to the other. A force in N stays what was typed, and a flat sheet has the same load as before. When the load
+  differs by more than 1 % from the pressure times the drawn area, a quiet note says so and names the faces; Simple mode
+  does not show it, as the result is right. How much the edges of joined parts cover has one note of its own for each pressed
+  part, with the sum of all joints; from 10 % of the pressure times the drawn area on Simple mode shows it too.
+  *This replaces "Drawn middle", the decision of earlier the same day, by which the pressure acted on the area of
+  the drawn surface: the stress of a tube of 10 times its wall was then 8 % too high with pressure inside and 9 %
+  too low with pressure outside.*
+- **Two shapes of folded sheet on a solid block move about 10 % too far, and a note says so** (owner decision
+  2026-12-24): a foot thicker than its upright (measured +9.5 % for 5 and 3 mm) and an angle between the legs
+  below 90° (measured +10.8 % for 60°). No better method for them in 0.9.6. Beyond that it is more, and
+  the note says the larger figure: +13.7 % for 6 and 3 mm, +23.5 % for 8 and 3 mm, +21 % for 45°, +47 % for
+  30°. The owner has not been asked about these yet.
+- **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
+  warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
+  number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held
+  end"). The full calculation can come in a later release.
+- **Inside corners of beam sections** (angle, channel, I, T, rectangular tube): the highest stress and the
+  factor of safety **include the corner peak under twist and shear**, for a normal rounding (as large as
+  the thinner wall). Bending stress does not change. A note says which rounding was used.
+- **Both warnings about stress that is higher than shown** (held warping, and any corner effect that is not
+  included) show **in Simple mode too when the missing stress is more than about 10 %** of the highest
+  stress shown; below that only in Advanced mode. This differs from the rule above that accuracy warnings
+  are for Advanced mode only.
+
+### 5. Results
+- **Shell stress:** the plot opens with the **higher value of the two sides** at each point. A list
+  changes it to top, middle or bottom.
+- **Beams:** drawn with their real cross-section and coloured by stress, movement or factor of safety,
+  together with the shells and solids. **Graphs** along a selected beam: pull, shear, bending moment
+  and torque, with the highest and lowest values.
+
+### 6. Together with other features
+- **Must work in 0.9.6:** bolts and pins through holes in shells (the area near the hole gets the "not
+  reliable" mark), adaptive meshing on shells, and a design study (for example sheet thicknesses and
+  tube sizes).
+
+### 7. Simple and Advanced mode, examples
+- **Simple mode:** make a shell from faces or a surface file, thickness, draw beams, basic sections,
+  stress and movement plots. **Advanced mode** adds the top / middle / bottom list, the position of the
+  thickness, beam end hinges, and the force and moment graphs.
+- **Examples:** two new ones with a short tour: a sheet metal bracket as a shell, and a small tube frame
+  drawn as beams.
+
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip
 button. On results the cut face is filled with the result colours. (Owner decision 2026-12-18.)

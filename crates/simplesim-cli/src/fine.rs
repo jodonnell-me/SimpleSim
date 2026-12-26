@@ -285,7 +285,7 @@ fn add(args: &[String], out: &mut impl Write) -> Result<(), CliError> {
     }
     if let Some(why) = project
         .study(study)
-        .and_then(simplesim_core::fine_model::refusal)
+        .and_then(|s| simplesim_core::fine_model::refusal(&project, s))
     {
         return Err(CliError::Failed(why));
     }

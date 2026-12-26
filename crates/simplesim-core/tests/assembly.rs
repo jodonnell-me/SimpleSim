@@ -233,6 +233,8 @@ fn pair(a: PartId, b: PartId) -> FoundJoint {
             area: 36.0,
             gap: 0.0,
             overlap: 0.0,
+            length: None,
+            distance: None,
         },
     }
 }
@@ -275,6 +277,7 @@ impl World {
                 key: joints_key(self.p(), self.study).unwrap(),
                 gap_limit: 0.01,
                 pairs,
+                sheets: Vec::new(),
                 by_hand: Vec::new(),
                 overlaps: Vec::new(),
             },
@@ -431,18 +434,8 @@ fn what_does_not_work_with_several_parts_is_refused_both_ways() {
         parameter: DesignParameter::MeshSize,
         values: DesignValues::List { values: vec![2.0] },
     };
-    assert_eq!(
-        w.no(sweep(w.study)),
-        "Design study 'Sweep' uses study 'Static'. A design study does not work yet with \
-         several parts."
-    );
-    w.parts(&[w.a]);
+    // Works since 0.9.6 (issue #370).
     w.ok(sweep(w.study));
-    let e = w.no(Command::SetStudyParts {
-        study: w.study,
-        parts: vec![w.a, w.b],
-    });
-    assert!(e.contains("A design study does not work yet"), "{e}");
     w.s.undo().unwrap();
 
     // A 2D study.

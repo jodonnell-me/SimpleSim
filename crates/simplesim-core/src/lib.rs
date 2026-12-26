@@ -10,11 +10,13 @@ pub mod assistant;
 pub mod assistant_ask;
 pub mod assistant_summary;
 pub mod axis_support;
+pub mod beams;
 pub mod bodies;
 pub mod bolt_holes;
 pub mod cells;
 pub mod command;
 pub mod coords;
+pub mod cross_section;
 pub mod deflate;
 pub mod design;
 pub mod design_table;
@@ -36,6 +38,7 @@ pub mod materials;
 pub mod mesh_controls;
 pub mod model;
 pub mod orthotropic;
+pub mod patches;
 pub mod placement;
 pub mod reimport;
 pub mod report;
@@ -44,28 +47,33 @@ pub mod results_sampling;
 pub mod run;
 pub mod section_forces;
 pub mod session;
+pub mod sheet_holes;
+pub mod shell;
 pub mod split;
 pub mod strain;
 pub mod stress;
 #[cfg(test)]
 mod test_png;
+pub mod thin_results;
 pub mod timing;
 pub mod units;
 pub mod validate;
 
 pub use assembly::{
     Assembly, Bolt, BoltEnd, BoltSize, BoltStrength, Connector, ConnectorKind, FoundJoint,
-    FoundJoints, Joint, JointFacts, JointKind, JointSearch, PartOverlap, Pin, RigidLink, Spring,
-    Tightening,
+    FoundJoints, FoundSheetJoint, Joint, JointFacts, JointKind, JointSearch, PartOverlap, Pin,
+    RigidLink, Spring, StudyItem, Tightening,
 };
 pub use assistant::{
     Applied, Assistant, LogEntry, LogKind, Question, QuestionId, SuggestedChange, Suggestion,
     SuggestionId, ago_text,
 };
 pub use assistant_ask::{AskDetails, AskSubject, Spot, ask_details, question_text};
+pub use beams::{Beam, BeamFrame, BeamPoint, FrameSource, NewFrameFile};
 pub use bodies::{BodyReplacement, NewBody};
 pub use command::{CellKind, Command, CommandError, Outcome, SectionEdges};
 pub use coords::{CoordinateSystem, CsDefinition};
+pub use cross_section::{CrossSection, SectionOutline, SectionShape};
 pub use design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, DesignValues, FixtureField, LoadField,
     RowState,
@@ -80,6 +88,7 @@ pub use model::*;
 pub use placement::Placement;
 pub use report::{ReportPlot, ReportSettings, ResultComponent};
 pub use session::{Group, Session};
+pub use shell::{Shell, ShellFace, ShellSource, SurfacePosition};
 pub use split::{
     DividedPart, DividedSection, EdgeEnd, EdgePieces, FacePiece, FacePieces, PartDivision,
     SectionDivision, SectionEdgePieces, SplitAt, SplitLine, SplitLineKind, SplitPlane, SplitPoint,

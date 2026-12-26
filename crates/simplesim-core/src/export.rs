@@ -19,6 +19,8 @@ use crate::run::{FeMesh, RunResults};
 use crate::stress::FosCriterion;
 use crate::units::{DisplayUnits, Quantity};
 
+/// VTK cell type of a straight line with two nodes.
+pub const VTK_LINE: u8 = 3;
 /// VTK cell type of a 4-node tetrahedron (`VTK_TETRA`).
 pub const VTK_TETRA: u8 = 10;
 /// VTK cell type of a 10-node tetrahedron (`VTK_QUADRATIC_TETRA`).
@@ -57,30 +59,41 @@ pub struct VtkCell {
 /// type 24 with the four corners and then the mid-edge nodes: SimpleSim stores them in the
 /// same order as VTK (`TET_EDGES`: 01, 12, 02, 03, 13, 23), so no reordering is needed.
 ///
-/// 2D meshes give triangles: Tri3 is type 5, Tri6 is type 22 (see `triangle_cells`).
+/// 2D meshes give triangles: Tri3 is type 5, Tri6 is type 22 (see `triangle_cells`). So do
+/// shells, after the solids, and then come beams as lines (type 3).
 pub fn vtk_cells(mesh: &FeMesh) -> Vec<VtkCell> {
     if mesh.is_2d() {
         return triangle_cells(mesh);
     }
     let quadratic = mesh.is_quadratic();
-    mesh.tets
-        .iter()
-        .enumerate()
-        .map(|(i, corners)| {
-            let mut nodes = corners.to_vec();
-            if quadratic && let Some(mid) = mesh.mid.get(i) {
-                nodes.extend_from_slice(mid);
-            }
-            VtkCell {
-                kind: if quadratic {
-                    VTK_QUADRATIC_TETRA
-                } else {
-                    VTK_TETRA
-                },
-                nodes,
-            }
-        })
-        .collect()
+    let solids = mesh.tets.iter().enumerate().map(|(i, corners)| {
+        let mut nodes = corners.to_vec();
+        if quadratic && let Some(mid) = mesh.mid.get(i) {
+            nodes.extend_from_slice(mid);
+        }
+        VtkCell {
+            kind: if quadratic {
+                VTK_QUADRATIC_TETRA
+            } else {
+                VTK_TETRA
+            },
+            nodes,
+        }
+    });
+    // Shells: VTK 5 and 22 with the nodes as in 2D. Beams: straight lines, VTK 3.
+    let shells = (0..mesh.shells.tris.len()).map(|e| {
+        let nodes = mesh.shells.nodes_of(e);
+        let kind = match nodes.len() {
+            6 => VTK_QUADRATIC_TRIANGLE,
+            _ => VTK_TRIANGLE,
+        };
+        VtkCell { kind, nodes }
+    });
+    let beams = (mesh.beams.elements.iter()).map(|e| VtkCell {
+        kind: VTK_LINE,
+        nodes: e.to_vec(),
+    });
+    solids.chain(shells).chain(beams).collect()
 }
 
 /// 2D meshes: Tri3 is VTK 5; Tri6 is VTK 22 with the mid-edge nodes of edges (0,1), (1,2),
@@ -549,6 +562,7 @@ mod tests {
             error_estimate: None,
             adaptive: None,
             assembly: None,
+            thin: None,
             strain: vec![[0.0; 6]; n],
             reactions: Vec::new(),
             study: StudyId(1),

@@ -61,7 +61,8 @@ pub fn hint(app: &mut SimpleSimApp, ui: &mut Ui) {
         "Adds a finer mesh size near the highlighted faces. Run the study again to see \
              the effect. You can undo it. {GUIDE_NOTE}"
     ));
-    let why = (app.doc.project().study(study)).and_then(crate::fine::refusal);
+    let why =
+        (app.doc.project().study(study)).and_then(|s| crate::fine::refusal(app.doc.project(), s));
     let closer = ui.add_enabled(why.is_none(), egui::Button::new(crate::fine::LOOK_CLOSER));
     let closer = match &why {
         Some(why) => closer.on_disabled_hover_text(why),
@@ -116,6 +117,7 @@ mod tests {
         RunResults {
             adaptive: None,
             assembly: None,
+            thin: None,
             error_estimate: share
                 .map(|s| ErrorEstimate::from_energies(vec![s], vec![1.0 - s], vec![1.0])),
             strain: Vec::new(),

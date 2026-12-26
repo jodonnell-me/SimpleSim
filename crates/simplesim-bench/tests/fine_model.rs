@@ -56,6 +56,7 @@ fn quarter_tube() -> Part {
         edges: Arc::new(cad.edges),
         division: None,
         split_lines: Vec::new(),
+        shell: None,
     }
 }
 

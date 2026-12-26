@@ -473,11 +473,11 @@ fn only_a_3d_study_with_one_part_can_have_fine_models() {
             s: Session::new(w.p().clone()),
             ..w
         };
-        assert_eq!(refusal(a.st()), None);
+        assert_eq!(refusal(a.p(), a.st()), None);
         a.ok(change.clone());
         let e = a.no(add_to(a.study, "A"));
         assert!(e.starts_with(why) && e.contains("one part"), "{e}");
-        assert_eq!(refusal(a.st()), Some(e));
+        assert_eq!(refusal(a.p(), a.st()), Some(e));
         // With them the change is refused, and works after deleting them.
         let mut b = World {
             s: Session::new(w.p().clone()),

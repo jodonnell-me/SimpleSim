@@ -111,7 +111,7 @@ pub fn run_fine_model(
 ) -> Result<FineRun, RunError> {
     let s = project.study(study).ok_or(RunError::NoStudy)?;
     let refuse = |why: String| RunError::Solve(SolveError::NotSupported(why));
-    if let Some(why) = fine_model::refusal(s) {
+    if let Some(why) = fine_model::refusal(project, s) {
         return Err(refuse(why));
     }
     if full.study != study || study_inputs_hash(project, study).as_ref() != Some(&full.inputs_hash)

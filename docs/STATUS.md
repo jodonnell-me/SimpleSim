@@ -69,8 +69,42 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 
 ## Next
 
-The owner tries 0.9.4 and 0.9.5 (the rolling "latest" build). **0.9.6 — shells and beams** is being
-built on `feat/0.9.6-engine` (file format 12).
+The owner tries 0.9.4 and 0.9.5 (the rolling "latest" build).
+
+**0.9.6 — shells and beams: started** on `feat/0.9.6-engine` (0.9.4 and 0.9.5 are merged in). Owner decisions 2026-12-23 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23").
+GitHub milestone "0.9.6". File format 12.
+- #361 done (engine branch): solver `beam` (stiffness, uniform line load and end forces of a straight
+  beam with shear; axes and signs in its module comment). Not used by a study yet (#365). Channels and
+  angles need more than it has.
+- #362 done (engine branch): core `shell`, `beams`, `cross_section`; file format 12;
+  `docs/DATA_MODEL.md` "Shells and beams". Fine models (0.9.5) refuse studies with shells or beams.
+- #363 done (engine branch, accepted after four reviews): `simplesim_mesh` reads solids, surfaces and
+  lines of a CAD file (`read_cad`), measures sheets (`pick_shell`), meshes shells and frames
+  (`mesh_study`); `FeMesh.shells` and `FeMesh.beams`.
+- #364 and #365 done (engine branch), reviewed: shells and frames run in a study (solver `thin`), results
+  in `RunResults::thin` (`simplesim_core::thin_results`). NAFEMS LE3 and LE5 are gated as shells: fine
+  mesh -0.93 % and +2.83 % (limits 1 % and 3 %). `docs/BENCHMARKS.md` has the other cases.
+- #366 (joints between sheets, beams and solids) done: beams that stand on a sheet are within about 6 to
+  8 % of solids (before up to 54 %), a thick solid bar on a thin sheet up to 12 %.
+- #367 (limits 10 and 3, measured in `docs/BENCHMARKS.md` section 19) built, in review.
+- #369 (adaptive meshing on shells) built, corrected after its review: draft shell elements are refused with
+  adaptive meshing, and without a second look at coarse curved sheets the target does not count as reached. Known
+  low estimates are in `docs/BENCHMARKS.md` section 18. Open: a study with solids only can stop with "no area is
+  left that a finer mesh would improve" just above the target.
+- #368 (bolts and pins in sheets) built and reviewed, corrected: folded sheets of picked faces end where their
+  middles meet (`thin/middles.rs`), the joint of an angle on another part holds its corner (pads in
+  `thin/joints.rs`). An angle on a block moves about 5 % more than solids at 10 thicknesses (before up to
+  30 %), about 10 % with a foot thicker than the upright or below 90°.
+  Open: angles below 90° cannot be picked from a solid (`pick_shell` takes the faces for two sides of a
+  sheet); no pad where two separate sheets meet at a corner.
+- In work: the pressure on a sheet as part of its stress (tubes under
+  pressure now show 12 % too little at diameter/thickness 10); #370 design study.
+- Next: corrections of #369, finer mesh at held edges of curved sheets, loose lines without effect on a
+  solid's mesh; then the final engine review and PR, then the screens.
+- To keep in mind: near a held edge of a thin tube the elements must be about 0.2 √(R t) for 3 %; the
+  automatic size does not know this (#367). Three-node elements are not fit for thin curved sheets.
+- Solver: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
+  rotations (module comment of `thin`). Studies of solids do not change.
 
 ## Open points (small follow-ups)
 - Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a
@@ -116,6 +150,11 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-24 | Owner (0.9.6): pressure on a curved sheet acts on the drawn surface, also when that is the middle of the wall (stress about 8 % too high for a tube of 10 times its wall with pressure inside, 4 % at 20). |
+| 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |
+| 2026-12-23 | Owner (0.9.6): the corner peak in inside corners of beam sections counts in the highest stress and the factor of safety, for a rounding as large as the wall; warnings about stress higher than shown appear in Simple mode too when more than about 10 % is missing. |
+| 2026-12-23 | Owner (0.9.6): the extra stress of twisted open beam sections at a held end (held warping) is not calculated in 0.9.6; the results warn with the beam's name and an estimated number. |
+| 2026-12-23 | Owner (0.9.6 question session): shells and beams both in 0.9.6; shells from picked faces and surface files, thickness measured and changeable; beams drawn or from CAD lines, basic sections with typed sizes; beams with shells and shells with solids, not beams with solids; warn below about 10 times, stop below about 3 times, both to be checked against solids; stress plot opens with the higher of both sides; shells start at high quality; bolts, adaptive meshing and design study work with shells. Details: docs/UI.md "0.9.6 — owner decisions 2026-12-23". |
 | 2026-12-23 | Owner (0.9.5 question session): a fine model is a box inside its full study, from a hot spot, picked faces or by hand; loads and fixtures copied and locked; cut check warns above 5 % (Advanced can change it) and never hides results; a draft full run is run again at high quality first, for the fine model only (changed the same day after a test showed 58 % error); the cut check uses the difference that 95 % of a cut face stays within, as a share of the highest stress away from sharp corners and fixture edges; out of date = marked, Run does both; results in the see-through part, small table and side by side; 3D with one part only, same CAD shape. Details: docs/UI.md "0.9.5 — owner decisions 2026-12-23". |
 | 2026-12-22 | Owner (0.9.4 question session): bonded parts, then rigid links, springs, pins and bolts (welds later); shared mesh where faces touch, tied meshes otherwise with a note; joints found automatically, bonded / sliding / not joined; gap limit 0.01 mm or 0.01 % of the assembly size; larger overlap or a loose part stops the run; joint edges and areas near bolts and pins marked not reliable; 3D only; adaptive meshing works with assemblies, split lines and design studies do not yet. Details: docs/UI.md "0.9.4 — owner decisions 2026-12-22". |
 | 2026-12-21 | Owner (0.9.3 question session): adaptive meshing and split lines both in 0.9.3; target = overall estimated error 5 %, limits 5 passes and 300 000 nodes, error at the highest stress shown too; sharp corners are marked and left out of the target with a message; high-quality elements by default; re-importing a changed CAD file removes all splits. Details: docs/UI.md "0.9.3 — owner decisions 2026-12-21". |

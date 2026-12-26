@@ -95,6 +95,10 @@ fn target_text(p: &Project, t: &Target) -> String {
         },
         Target::Body => "on the whole part".into(),
         Target::PartEdges { edges, .. } => format!("on {}", plural(edges.len(), "edge", "edges")),
+        Target::Beams { beams, .. } => format!("on {}", plural(beams.len(), "beam", "beams")),
+        Target::BeamPoints { points, .. } => {
+            format!("on {}", plural(points.len(), "point", "points"))
+        }
     }
 }
 

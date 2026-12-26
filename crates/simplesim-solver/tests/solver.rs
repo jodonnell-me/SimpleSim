@@ -562,6 +562,56 @@ fn run_refuses_targets_on_another_part() {
     );
 }
 
+/// A shell is never calculated as the solid it was made from, and beams are never left out: a
+/// mesher for one solid gets neither. What is missing is said before anything is meshed.
+#[test]
+fn a_mesher_for_one_solid_gets_no_shell_and_no_frame() {
+    use simplesim_core::{Beam, BeamId, BeamPoint, BeamPointId, ShellFace, Vec3};
+    let run = |s: &Session, study| {
+        let mesher = |_: &_, _: &_, _: &_| panic!("it must not be meshed");
+        run_study(s.project(), study, mesher, &RunControl::new()).unwrap_err()
+    };
+    let wrong = "needs a mesher for them";
+    let (mut s, study) = bar_project(true);
+    let part = s.project().study(study).unwrap().part.unwrap();
+    let shell = |typed| Command::SetPartShell {
+        part,
+        faces: vec![ShellFace {
+            typed,
+            ..ShellFace::new(FaceId(1))
+        }],
+        edges: Vec::new(),
+    };
+    s.apply(shell(None)).unwrap();
+    let why = run(&s, study);
+    assert!(matches!(why, RunError::Assembly(_)), "{why}");
+    assert!(why.to_string().contains("no thickness"), "{why}");
+    s.apply(shell(Some(2.0))).unwrap();
+    let why = run(&s, study).to_string();
+    assert!(why.contains(wrong), "{why}");
+    s.apply(Command::SetPartSolid { part }).unwrap();
+    let at = |id, x| BeamPoint {
+        id: BeamPointId(id),
+        position: Vec3::new(x, 0.0, 0.0),
+    };
+    // Without the part, which would be loose beside it.
+    s.apply(Command::SetStudyPart { study, part: None })
+        .unwrap();
+    s.apply(Command::AddFrame {
+        name: "Rack".into(),
+        points: vec![at(1, 0.0), at(2, 100.0)],
+        beams: vec![Beam::new(BeamId(1), BeamPointId(1), BeamPointId(2))],
+        source: None,
+        studies: vec![study],
+    })
+    .unwrap();
+    let why = run(&s, study).to_string();
+    assert!(
+        why.contains("1 beam of frame 'Rack' has no cross-section"),
+        "{why}"
+    );
+}
+
 /// A study with several parts whose joints are not found, or with a loose part, is refused.
 #[test]
 fn run_refuses_a_study_with_several_parts() {
@@ -593,6 +643,7 @@ fn run_refuses_a_study_with_several_parts() {
         key: simplesim_core::assembly::joints_key(s.project(), study).unwrap(),
         gap_limit: 0.01,
         pairs: Vec::new(),
+        sheets: Vec::new(),
         by_hand: Vec::new(),
         overlaps: Vec::new(),
     };

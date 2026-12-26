@@ -6,13 +6,15 @@ use crate::assembly::{Solved, SolvedJoint, sorted, triangles};
 use crate::element;
 use crate::solve::{SolveError, SolveInput, SolvedFields};
 use crate::surface::{add_scaled, dot, norm, sub};
-use simplesim_core::assembly::{self, ConnectorKind, JointKind, Tightening};
+use crate::thin::{SheetTie, sheets_at};
+use crate::ties::Grid;
+use simplesim_core::assembly::{self, ConnectorKind, JointKind, StudyItem, Tightening};
 use simplesim_core::assembly_results::{
     AreaCause, AssemblyResults, AtNode, ConnectorEnd, ConnectorResult, ConnectorType,
     FASTENER_LIMITS, JointMethod, JointPull, JointResult, PartResult, UnreliableArea,
 };
 use simplesim_core::error_estimate::ErrorEstimate;
-use simplesim_core::run::{FeMesh, Point, tet_volume};
+use simplesim_core::run::{FeMesh, Point, RunControl, tet_volume};
 use simplesim_core::stress::Strengths;
 use simplesim_core::units::Quantity;
 use simplesim_core::{Project, Study};
@@ -31,11 +33,13 @@ const NEAR: f64 = 1.5;
 /// The error estimate of the whole study: each group of parts of one elasticity on its own,
 /// with the nodes at Bonded joints of one mesh taken together, so that it never smooths the
 /// stress where the solution does not, and equals that of one solid where the parts are one.
+/// Then the shells ([`crate::thin::estimate`]). Beams have none.
 pub(crate) fn error_estimate(
     project: &Project,
     study: &Study,
     mesh: &FeMesh,
     solved: &Solved,
+    control: &RunControl,
 ) -> Result<ErrorEstimate, SolveError> {
     let n = mesh.tets.len();
     let (mut error, mut energy, mut volume) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
@@ -78,6 +82,10 @@ pub(crate) fn error_estimate(
                 elements.push(e);
             }
         }
+        if elements.is_empty() {
+            // Shells.
+            continue;
+        }
         let missing = || SolveError::Numerical("a part of the study is not in the mesh.".into());
         let part = mesh.parts[class].keys.part;
         let (material, _) = project.part_material(study, part).ok_or_else(missing)?;
@@ -101,7 +109,24 @@ pub(crate) fn error_estimate(
             volume[e] = part.element_volume[i];
         }
     }
-    Ok(ErrorEstimate::from_energies(error, energy, volume))
+    let mut in_edge_layer = BTreeMap::new();
+    if !mesh.shells.tris.is_empty() {
+        let missing = || SolveError::Numerical("the shells have no results.".into());
+        let (inside, thin) =
+            (solved.inside.as_ref().zip(solved.thin.as_ref())).ok_or_else(missing)?;
+        let shells = inside.estimate(mesh, &thin.shells, control)?;
+        error.extend(shells.error);
+        energy.extend(shells.energy);
+        volume.extend(shells.volume);
+        in_edge_layer = shells.in_edge_layer;
+    }
+    let mut out = ErrorEstimate::from_energies(error, energy, volume);
+    out.in_edge_layer = (in_edge_layer.into_iter())
+        .map(|(e, x)| (n + e, x))
+        .collect();
+    out.beams_left_out = mesh.beams.elements.len();
+    out.draft_shells = !mesh.shells.tris.is_empty() && mesh.shells.tri_mid.is_empty();
+    Ok(out)
 }
 
 /// The elements with a node in `marked`.
@@ -158,6 +183,29 @@ fn joint_edge(project: &Project, mesh: &FeMesh, j: &SolvedJoint) -> Vec<[usize; 
     out
 }
 
+/// The elements of solids and of shells near a joint with a sheet or beams.
+fn near_joint(mesh: &FeMesh, tie: &SheetTie) -> (Vec<usize>, Vec<usize>) {
+    if tie.solids.is_empty() {
+        return (Vec::new(), tie.shells.iter().copied().collect());
+    }
+    // Every element at the joint, and all within the reach of what is not right there.
+    let grown = |x: Point, by: f64| (x.map(|v| v - by), x.map(|v| v + by));
+    let boxes: Vec<_> = tie.points.iter().map(|p| grown(*p, tie.reach)).collect();
+    let grid = Grid::new(&boxes, tie.reach);
+    let close = |n: &usize| {
+        tie.reach > 0.0 && {
+            let x = mesh.nodes[*n];
+            let mut near = grid.near((x, x)).into_iter();
+            near.any(|i| norm(sub(x, tie.points[i])) <= tie.reach)
+        }
+    };
+    let parts = (mesh.parts.iter()).filter(|p| tie.solids.iter().any(|n| p.nodes.contains(n)));
+    let around: Vec<usize> = parts.flat_map(|p| p.nodes.clone().filter(close)).collect();
+    let marked = tie.solids.iter().copied().chain(around);
+    let shells = tie.shells.iter().copied().collect();
+    (elements_at(mesh, marked), shells)
+}
+
 fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<UnreliableArea> {
     let mut out = Vec::new();
     for j in &solved.joints {
@@ -166,6 +214,7 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
         out.push(UnreliableArea {
             cause: AreaCause::JointEdge(j.joint.id),
             elements: elements_at(mesh, edge.iter().flatten().copied()),
+            shells: Vec::new(),
             pieces: edge.iter().map(|e| e.map(|n| mesh.nodes[n])).collect(),
             text: format!("the edge of joint '{name}'"),
         });
@@ -173,21 +222,33 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
             out.push(UnreliableArea {
                 cause: AreaCause::TiedJoint(j.joint.id),
                 elements: t.elements(),
+                shells: Vec::new(),
                 pieces: Vec::new(),
                 text: format!("joint '{name}', where two meshes are tied"),
             });
         }
     }
+    for j in &solved.sheet_joints {
+        let (elements, shells) = near_joint(mesh, &j.tie);
+        out.push(UnreliableArea {
+            cause: AreaCause::TiedJoint(j.joint.id),
+            elements,
+            shells,
+            pieces: Vec::new(),
+            text: format!("joint '{}'", j.joint.name),
+        });
+    }
     for l in &solved.links {
         out.push(UnreliableArea {
             cause: AreaCause::Connector(l.connector.id),
             elements: elements_at(mesh, l.nodes.iter().copied()),
+            shells: sheets_at(mesh, l.nodes.iter().copied()),
             pieces: Vec::new(),
             text: format!("rigid link '{}'", l.connector.name),
         });
     }
     for c in &solved.connected {
-        let elements = match (c.line(), c.hole) {
+        let (elements, shells) = match (c.line(), c.hole) {
             (Some([a, b]), Some(hole)) => {
                 let length = norm(sub(b, a));
                 let d = if length > 0.0 {
@@ -202,13 +263,24 @@ fn unreliable(project: &Project, mesh: &FeMesh, solved: &Solved) -> Vec<Unreliab
                         && norm(add_scaled(r, -z, d)) <= NEAR * hole
                 };
                 let nodes = (0..mesh.nodes.len()).filter(|n| near(mesh.nodes[*n]));
-                elements_at(mesh, nodes.chain(c.nodes()))
+                let nodes: Vec<usize> = nodes.chain(c.nodes()).collect();
+                (
+                    elements_at(mesh, nodes.iter().copied()),
+                    sheets_at(mesh, nodes.into_iter()),
+                )
             }
-            _ => elements_at(mesh, c.nodes()),
+            // A spring pulls on the picked face evenly, like a load, and a load marks nothing. In
+            // a sheet the elements below the face are all there is, so marking them would hide the
+            // stress of the whole sheet.
+            _ => (elements_at(mesh, c.nodes()), Vec::new()),
         };
+        if elements.is_empty() && shells.is_empty() {
+            continue;
+        }
         out.push(UnreliableArea {
             cause: AreaCause::Connector(c.connector.id),
             elements,
+            shells,
             pieces: Vec::new(),
             text: format!("{} '{}'", c.connector.kind.noun(), c.connector.name),
         });
@@ -277,7 +349,7 @@ fn pulls(j: &SolvedJoint, highest: f64) -> Option<JointPull> {
 }
 
 /// The node of `nodes` with the largest value.
-fn highest(
+pub(crate) fn highest(
     mesh: &FeMesh,
     nodes: impl Iterator<Item = usize>,
     value: impl Fn(usize) -> f64,
@@ -307,6 +379,9 @@ pub(crate) fn report(
             m.iter().for_each(|n| near[*n] = true);
         }
     }
+    for e in areas.iter().flat_map(|a| &a.shells) {
+        (mesh.shells.nodes_of(*e).iter()).for_each(|n| near[*n] = true);
+    }
     let vm = &solved.fields.von_mises;
     let stress = |n: usize| vm[n];
     let mut parts = Vec::new();
@@ -316,9 +391,13 @@ pub(crate) fn report(
         else {
             continue;
         };
-        let volume = (p.elements.clone())
-            .map(|e| volume_of(mesh, e))
-            .sum::<f64>();
+        let own = (solved.thin.iter().flat_map(|t| &t.items))
+            .find(|i| i.item == StudyItem::Part(part.id))
+            .filter(|_| project.is_shell(part.id));
+        let volume = match own {
+            Some(sheet) => sheet.volume,
+            None => p.elements.clone().map(|e| volume_of(mesh, e)).sum(),
+        };
         let all = highest(mesh, p.nodes.clone(), stress);
         let elsewhere = highest(mesh, p.nodes.clone().filter(|n| !near[*n]), stress);
         let strengths = Strengths::of(material);
@@ -331,7 +410,11 @@ pub(crate) fn report(
             })
         };
         let error_percent = estimate.map(|e| {
-            let sum = |v: &[f64]| v[p.elements.clone()].iter().sum::<f64>();
+            let sheet = (mesh.shells.parts.iter()).find(|s| s.part == part.id);
+            let own = sheet.map_or(p.elements.clone(), |s| {
+                mesh.shell_number(s.elements.start)..mesh.shell_number(s.elements.end)
+            });
+            let sum = |v: &[f64]| v[own.clone()].iter().sum::<f64>();
             let (error, energy) = (sum(&e.element_error_energy), sum(&e.element_energy));
             if error + energy > 0.0 {
                 100.0 * (error / (error + energy)).sqrt()
@@ -359,7 +442,7 @@ pub(crate) fn report(
         });
     }
     let top = vm.iter().copied().fold(0.0, f64::max);
-    let joints: Vec<JointResult> = (solved.joints.iter())
+    let mut joints: Vec<JointResult> = (solved.joints.iter())
         .map(|j| JointResult {
             joint: j.joint.id,
             name: j.joint.name.clone(),
@@ -369,16 +452,49 @@ pub(crate) fn report(
             } else {
                 JointMethod::Tied
             },
-            parts: j.parts.map(|p| mesh.parts[p].keys.part),
+            items: j.parts.map(|p| StudyItem::Part(mesh.parts[p].keys.part)),
+            names: j.parts.map(|p| project.part_name(mesh.parts[p].keys.part)),
             force: j.force,
             moment: j.moment,
             point: j.point,
             area: j.area,
+            length: None,
+            distance: None,
             gap: j.joint.facts.map_or(0.0, |f| f.gap),
             pulls: pulls(j, top),
         })
         .collect();
+    let mut notes = Vec::new();
+    for j in &solved.sheet_joints {
+        let Some((a, b)) = (project.target_item(&j.joint.a)).zip(project.target_item(&j.joint.b))
+        else {
+            continue;
+        };
+        let result = JointResult {
+            joint: j.joint.id,
+            name: j.joint.name.clone(),
+            kind: j.joint.kind,
+            method: JointMethod::Tied,
+            items: [a, b],
+            names: [a, b].map(|i| project.item_name(i)),
+            force: j.force,
+            moment: j.moment,
+            point: j.tie.centre,
+            area: j.tie.area,
+            length: Some(j.tie.length).filter(|l| *l > 0.0),
+            distance: j.joint.facts.and_then(|f| f.distance),
+            gap: j.joint.facts.map_or(0.0, |f| f.gap),
+            pulls: j.tie.pulls(&j.loads, PULLS, NOTHING * top),
+        };
+        notes.extend(j.tie.notes.iter().cloned());
+        if let Some(p) = result.pulls {
+            notes.push(pull_note(project, &result, &p));
+        }
+        joints.push(result);
+    }
     // In the study's order.
+    let place = |id| study.active_joints().position(|j| j.id == id);
+    joints.sort_by_key(|j| place(j.joint));
     let mut connectors = Vec::new();
     for c in study.assembly.connectors.iter().filter(|c| !c.suppressed) {
         let link = solved.links.iter().find(|l| l.connector.id == c.id);
@@ -407,7 +523,14 @@ pub(crate) fn report(
         }
         connectors.extend(other.map(|o| o.result(mesh)));
     }
-    let notes = notes(project, study, mesh, solved, &joints, &connectors);
+    notes.extend(self::notes(
+        project,
+        study,
+        mesh,
+        solved,
+        &joints,
+        &connectors,
+    ));
     AssemblyResults {
         highest_stress_elsewhere: highest(mesh, (0..near.len()).filter(|n| !near[*n]), stress),
         parts,
@@ -419,7 +542,7 @@ pub(crate) fn report(
     }
 }
 
-fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
+pub(crate) fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
     let Some(mid) = mesh.mid.get(e) else {
         return tet_volume(&mesh.nodes, &mesh.tets[e]);
     };
@@ -432,6 +555,16 @@ fn volume_of(mesh: &FeMesh, e: usize) -> f64 {
         .sum()
 }
 
+fn pull_note(project: &Project, j: &JointResult, p: &JointPull) -> String {
+    format!(
+        "Sliding joint '{}' pulls on {:.0} % of its area (up to {}). Real \
+         faces would open there, so the result is not right near it.",
+        j.name,
+        100.0 * p.area / j.area,
+        (project.display_units).value_text(Quantity::Stress, p.stress)
+    )
+}
+
 fn notes(
     project: &Project,
     study: &Study,
@@ -442,7 +575,10 @@ fn notes(
 ) -> Vec<String> {
     let units = project.display_units;
     let mut out = Vec::new();
-    for (j, s) in joints.iter().zip(&solved.joints) {
+    for s in &solved.joints {
+        let Some(j) = joints.iter().find(|j| j.joint == s.joint.id) else {
+            continue;
+        };
         let name = &j.name;
         if j.method == JointMethod::Tied {
             out.push(format!(
@@ -485,12 +621,7 @@ fn notes(
             ));
         }
         if let Some(p) = j.pulls {
-            out.push(format!(
-                "Sliding joint '{name}' pulls on {:.0} % of its area (up to {}). Real \
-                 faces would open there, so the result is not right near it.",
-                100.0 * p.area / j.area,
-                units.value_text(Quantity::Stress, p.stress)
-            ));
+            out.push(pull_note(project, j, &p));
         }
     }
     if joints.iter().any(|j| j.kind == JointKind::Sliding) {
@@ -514,7 +645,31 @@ fn notes(
                  not right."
             )),
             ConnectorKind::Spring(_) => {}
-            ConnectorKind::Pin(_) => fasteners = true,
+            ConnectorKind::Pin(_) => {
+                fasteners = true;
+                let solved = solved.connected.iter().find(|o| o.connector.id == c.id);
+                for w in solved.iter().flat_map(|o| &o.short_walls) {
+                    let (hole, share) = (w.hole, w.share);
+                    if w.goes_on {
+                        out.push(format!(
+                            "Pin '{name}': only {:.0} % of the wall of hole {} is picked. The pin is joined to \
+                             that part of the wall, pushing and pulling, and not to the rest. Pick the \
+                             other faces or edges of the hole too.",
+                            100.0 * share,
+                            hole + 1
+                        ));
+                        continue;
+                    }
+                    out.push(format!(
+                        "Pin '{name}': hole {} is only {:.0} % of a full circle. The pin is joined to \
+                         that part of the wall, pushing and pulling, so it also holds where a real \
+                         pin would come out of the opening. The result is right only if the load \
+                         pushes the pin against the wall.",
+                        hole + 1,
+                        100.0 * share
+                    ));
+                }
+            }
             ConnectorKind::Bolt(b) => {
                 fasteners = true;
                 if let Tightening::Torque { .. } = b.tightening {

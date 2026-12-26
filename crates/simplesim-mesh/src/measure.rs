@@ -26,7 +26,7 @@ use simplesim_core::{DisplayUnits, FaceId, FaceKind, Part, PartEdgeId, Quantity}
 
 use crate::MeshError;
 use crate::fit::{V, add, cross, dot, norm, scale, sub, unit};
-use crate::import::{TempFile, cad_extension, open_part_file};
+use crate::import::{TempFile, cad_extension, open_with_lines};
 use crate::session::Session;
 use crate::split::Tags;
 
@@ -296,7 +296,7 @@ fn with_solid<T>(
     if !cached {
         let file = TempFile::write(&ext, bytes)?;
         count_read(key);
-        volumes = open_part_file(&mut s, file.path(), part)?;
+        volumes = open_with_lines(&mut s, file.path(), part)?;
     }
     let Some(&(_, volume)) = volumes.first() else {
         return Err(MeshError::Input(

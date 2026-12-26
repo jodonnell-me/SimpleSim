@@ -159,6 +159,7 @@ pub fn spinning_disc_2d() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::PlaneStress { thickness: H },
             section: SectionSpec {
@@ -196,6 +197,7 @@ pub fn spinning_disc_axisym() -> Case {
         fine_level: Level::Pr,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: Some(TwoD {
             dimension: Dimension::Axisymmetric,
             section: SectionSpec {
@@ -246,6 +248,7 @@ pub fn spinning_disc_3d() -> Case {
         fine_level: Level::Nightly,
         extra_constraints: None,
         part_edge_fixtures: Vec::new(),
+        part_edge_loads: Vec::new(),
         two_d: None,
     }
 }

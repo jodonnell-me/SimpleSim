@@ -247,7 +247,11 @@ fn add_fixture(
             };
             reach
         }
-        Target::Body | Target::Edges { .. } | Target::EdgeGroup { .. } => {
+        Target::Body
+        | Target::Edges { .. }
+        | Target::EdgeGroup { .. }
+        | Target::Beams { .. }
+        | Target::BeamPoints { .. } => {
             return Err(refuse(format!(
                 "'{}' is not set on faces or edges of a 3D part, so a fine model cannot use it.",
                 fx.name
@@ -478,7 +482,11 @@ fn part_of(full: &SolveInput, target: &Target) -> PartId {
         Target::FaceGroup { group } => (full.face_groups.iter())
             .find(|g| g.id == *group)
             .map_or(PartId(0), |g| g.part),
-        Target::Body | Target::Edges { .. } | Target::EdgeGroup { .. } => PartId(0),
+        Target::Body
+        | Target::Edges { .. }
+        | Target::EdgeGroup { .. }
+        | Target::Beams { .. }
+        | Target::BeamPoints { .. } => PartId(0),
     }
 }
 

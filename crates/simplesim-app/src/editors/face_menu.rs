@@ -204,7 +204,7 @@ pub fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
 fn look_closer_entry(app: &mut SimpleSimApp, ui: &mut Ui, face: FaceId) {
     let why = match (app.setup.editor.is_some(), app.doc.active_study()) {
         (true, _) => Some("Finish or cancel the open editor first".to_owned()),
-        (false, Some(study)) => crate::fine::refusal(study),
+        (false, Some(study)) => crate::fine::refusal(app.doc.project(), study),
         (false, None) => Some("Add a study first.".to_owned()),
     };
     let button = ui.add_enabled(why.is_none(), Button::new(crate::fine::LOOK_CLOSER));

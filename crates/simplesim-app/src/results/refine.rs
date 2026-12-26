@@ -50,8 +50,11 @@ pub fn hint_text(hint: &RefineHint) -> String {
     } else {
         "edges"
     };
+    let remarks: String = (error_estimate::remarks(hint.beams_left_out, hint.draft_shells).iter())
+        .map(|r| format!(", {r}"))
+        .collect();
     format!(
-        "The mesh may be too coarse near the highlighted {what} (estimated error {} %).",
+        "The mesh may be too coarse near the highlighted {what} (estimated error {} %{remarks}).",
         error_estimate::percent_text(hint.overall_percent)
     )
 }
@@ -218,6 +221,8 @@ mod tests {
 
     fn hint(percents: &[(f64, f64)]) -> RefineHint {
         RefineHint {
+            beams_left_out: 0,
+            draft_shells: false,
             overall_percent: 12.0,
             target_percent: DEFAULT_TARGET_PERCENT,
             elements_above_target: percents.len(),
@@ -247,6 +252,15 @@ mod tests {
             hint_text(&h),
             "The mesh may be too coarse near the highlighted faces (estimated error 12 %)."
         );
+        let mut with_beams = h.clone();
+        with_beams.beams_left_out = 3;
+        assert!(hint_text(&with_beams).ends_with("(estimated error 12 %, without the beams)."));
+        let mut draft = h.clone();
+        draft.draft_shells = true;
+        assert!(hint_text(&draft).ends_with(
+            "(estimated error 12 %, with draft shell elements the real error can be 2 \
+             times as large or more)."
+        ));
         let mut two_d = h;
         two_d.faces.clear();
         two_d.edges = vec![simplesim_core::ids::EdgeId(1)];

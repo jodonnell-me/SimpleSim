@@ -313,6 +313,7 @@ fn results(dimension: Dimension, frame: PlaneFrame, states: &[[f64; 4]]) -> RunR
         error_estimate: None,
         adaptive: None,
         assembly: None,
+        thin: None,
         strain: Vec::new(),
         reactions: Vec::new(),
         study: StudyId(1),

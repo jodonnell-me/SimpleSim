@@ -1,8 +1,10 @@
 //! From the solved equations to what the user sees of shells and beams
 //! ([`simplesim_core::thin_results`]).
 
+use super::draft_folds::draft_folds;
 use super::frames::{Frame, Rod};
 use super::limits::Limits;
+use super::linked::Linked;
 use super::push::add_across;
 use super::{Groups, SheetTie, Thin};
 use crate::assembly_report::{highest, volume_of};
@@ -53,7 +55,7 @@ pub(crate) struct Sheets {
     /// The work of bending, pulling and shearing every element (N·mm).
     pub(super) work: Vec<f64>,
     /// For every element the first one of its smooth sheet.
-    pub(super) region: Vec<usize>,
+    pub region: Vec<usize>,
 }
 
 impl Sheets {
@@ -181,6 +183,23 @@ impl Sheets {
                 (0..2).for_each(|side| to[side] += push[side]);
             }
         }
+    }
+
+    /// For every value the mean of the middles of the elements round it. With three nodes an element has one value of the moment, that
+    /// of its middle, so this is where the moment of the value is.
+    pub(super) fn middles(&self, mesh: &FeMesh) -> Vec<Point> {
+        let mut sums = vec![([0.0; 3], 0.0_f64); self.sums.len()];
+        for (k, v) in self.value_of.iter().enumerate() {
+            let corners = mesh.shells.tris[k / self.nodes].map(|n| mesh.nodes[n]);
+            let (sum, count) = &mut sums[*v as usize];
+            corners
+                .iter()
+                .for_each(|c| *sum = add_scaled(*sum, 1.0 / 3.0, *c));
+            *count += 1.0;
+        }
+        sums.iter()
+            .map(|(s, n)| s.map(|c| c / n.max(1.0)))
+            .collect()
     }
 
     pub(super) fn values(&self) -> Vec<SheetValue> {
@@ -407,13 +426,17 @@ pub(crate) fn report(
         let share = |of: f64| w.extra > NOT_WORTH * of;
         shown > NOTHING * most && (share(shown) || strength.is_some_and(share))
     });
+    let linked = Linked::of(project, study);
     for f in &thin.frames {
         let own = (out.items.iter()).find(|i| i.item == StudyItem::Frame(f.frame.id));
         if own.is_some_and(|i| highest(i) > NOTHING * most) {
-            out.soft_corners.extend(thin.soft_corners(f, u));
+            let moved = linked.moved(StudyItem::Frame(f.frame.id));
+            out.soft_corners.extend(thin.soft_corners(f, u, moved));
         }
     }
-    out.sheet_corners = thin.sheet_corners(sheets, ties, u);
+    let name = |i: usize| thin.shells[i].name.to_owned();
+    out.draft_folds = draft_folds(mesh, sheets, &out.shells, name, project.display_units);
+    out.sheet_corners = thin.sheet_corners(sheets, ties, u, &linked);
     let order = study.items();
     (out.items).sort_by_key(|i| order.iter().position(|x| *x == i.item));
     out.coarse_edges = limits.coarse_edges;
@@ -429,6 +452,8 @@ pub(crate) fn report(
         .extend(out.pushed_sides.iter().map(|d| d.text.clone()));
     out.notes.extend(out.covered.iter().map(|c| c.text.clone()));
     out.notes.extend(limits.notes.iter().cloned());
+    out.notes
+        .extend(out.draft_folds.iter().map(|c| c.text.clone()));
     out.notes
         .extend(out.sheet_corners.iter().map(|c| c.text.clone()));
     out.notes

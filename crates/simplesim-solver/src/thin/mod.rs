@@ -32,7 +32,9 @@
 //! * Materials that are stiffer in one direction.
 //! * Beams that touch a solid ([`touching`]).
 
+mod coarse_tees;
 mod cover;
+mod draft_folds;
 pub(crate) mod estimate;
 mod frames;
 mod hats;
@@ -40,6 +42,7 @@ mod held;
 mod holes;
 mod joints;
 mod limits;
+mod linked;
 mod middles;
 mod push;
 mod relief;
@@ -48,6 +51,7 @@ mod rims;
 mod sheet_corners;
 mod shells;
 mod sides;
+mod sunk;
 #[cfg(test)]
 mod tests;
 mod touching;
@@ -69,11 +73,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::OnceLock;
 
+pub(crate) use coarse_tees::{add_coarse_tees, tell_together};
 pub(crate) use frames::beam_elements;
 pub(crate) use held::held_sheets;
 pub(crate) use holes::{Grips, SheetHole, sheets_at};
 pub(crate) use joints::SheetTie;
+pub(crate) use linked::Linked;
 pub(crate) use report::{Sheets, Solution, away_from_joints, report};
+pub(crate) use sunk::add_sunk_sheets;
 
 /// No turning node.
 const NONE: usize = usize::MAX;

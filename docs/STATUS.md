@@ -34,13 +34,27 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   (accepted by the owner), 14 % to 47 % for thicker feet and sharper angles (owner: "Just show a note").
 - Adaptive meshing of solids can stop just above the target: #381, later (owner).
 - A channel pushed along its web, as beams, moves far too much where held warping matters; a warning is shown.
-- One part with two sheet thicknesses at a corner moves 12 % to 40 % too much. A note gives the estimate, within
-  6 points of the solids. One tested shape has no note: a round pot with a 4 mm wall and a 12 mm lid (+12 %).
-- Two parts, a thin wall with a thick lid that goes beyond it: 13 % too much (4 and 12 mm, no note) and 15 %
-  (6 and 12 mm, the note says 10 %; no note with draft elements).
-- A sheet wall that goes about one thickness into a solid block moves up to 11 % too much, without a note.
-- Large elements (40 mm) on a T joint make it 10 % to 12 % too stiff, without a note.
-- Draft shell elements at a fold show up to 22 % too little stress; the error estimate says so.
+- One part with two sheet thicknesses at a corner moves up to 40 % too much. From about 10 % on a note gives the
+  estimate, within 7 points of the solids.
+- Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
+- A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
+  draft elements a wall in a solid can also move up to 17 % too little, without a note.
+- A sheet wall one thickness or more deep in a solid moves 19 % to 45 % too little (draft up to 74 %), without a note, if an
+  upright end of it is inside the solid too: two blocks (touching or 20 mm apart), or a wall longer than its block. The joint
+  search (mesh `sheet_joints`) joins that end to a face across the wall. It is right with that joint switched off, at the
+  surface, up to 0.75 thickness deep, and with one block under the whole wall.
+- The note on sheets in a solid (`thin/sunk.rs`) is silent where another edge of the sheet is held below the surface (an edge
+  with a step 14 % to 31 %, a rib in a corner up to 38 %), for S-shaped walls (14 % to 21 %), and for a wall over two blocks
+  with 25 mm elements (21 % to 24 %).
+- A sheet wall that leans by more than 30° against a solid moves 9 % to 37 % too much also if it ends at the surface, without a note.
+- Large elements at a T of shells make it too stiff. From about 10 % on there is a note (some cases of 10 % to
+  14 % have none). With two parts and very large elements it often warns although the movement is right by chance.
+- Shells with small elements at a T that is held only at the end of its plate move 16 % to 24 % more than a solid,
+  without a note of their own.
+- Shells with a U shape or ribs that stand on a solid move 17 % to 27 % more than one solid when pushed down, without a
+  note. The cause is not known yet.
+- Draft shell elements at a fold show up to half too little stress; a note tells it with an estimate. Where a sheet is
+  held they show too little too (15 % with the automatic mesh in two tests), without a note.
 - Not tried yet: CAD files from other programs, and the window with a real mouse. Windows is tested by CI.
 
 To keep in mind: a shell or beam node has a second "turning" node at the same point, whose three unknowns are its
@@ -108,9 +122,10 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 
 ## Next
 
-The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Then notes for the known limits of 0.9.6
-that have none yet (owner, 2026-12-26). After that stop and ask the owner: 1.0 or more 0.9.x releases
-(`docs/ROADMAP.md`).
+The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Notes for five of the known limits of
+0.9.6 are done (owner, 2026-12-26; branch `fix/0.9.6-accuracy-notes`; solver `thin/coarse_tees.rs`,
+`sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`): wait for the owner's yes to merge. After that one more 0.9.x release, not
+1.0 (owner, 2026-12-26). Its features are not decided: ask the owner first (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)
 - Fine models: the first "cut too near" inputs gave a false alarm (5.07 % against 5 % on a

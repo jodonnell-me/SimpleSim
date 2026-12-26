@@ -83,6 +83,12 @@ pub struct ThinResults {
     pub soft_corners: Vec<SoftCorners>,
     /// Folded and joined sheets that are calculated much softer than the real part.
     pub sheet_corners: Vec<SheetCorners>,
+    /// Sheets that stand on others, with elements too large for the stress there: the movement is less exact.
+    pub coarse_tees: Vec<CoarseTee>,
+    /// Sheets that go only a little way into a solid and so bend too much there.
+    pub sunk_sheets: Vec<SunkSheet>,
+    /// Parts with draft elements that show too little stress at their folds.
+    pub draft_folds: Vec<DraftFold>,
     /// Where a pressure pushes on a side of the sheets that has another area than the drawn surface.
     pub pushed_sides: Vec<PushedSide>,
     /// How much of the pressures does not count, as sheets stand on the faces: one for each part.
@@ -657,14 +663,57 @@ impl SoftCorners {
 }
 
 /// Folded or joined sheets with short sides: each is calculated up to the middle of the other one, but the real
-/// corner is a block that hardly bends. Only there if it matters more than [`WORTH_TELLING`]; Simple mode
-/// shows it too.
+/// corner is a block that hardly bends. Only there if it matters more than [`WORTH_TELLING`], or a little less for thin
+/// round walls, where the estimate is too low; Simple mode shows it too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetCorners {
     /// The part, or the parts that joints connect.
     pub parts: Vec<PartId>,
+    /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads. If a fixture gives a
+    /// movement, it is only about how soft the corners are, and the note has no number.
+    pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+/// Where a sheet stands on another one (a T), the elements are too large for the high stress at the end of that line, so
+/// that the calculation is too stiff. With two parts in a joint, which gives way too, it can also be too soft. Only there if the
+/// estimate is more than [`WORTH_TELLING`]; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoarseTee {
+    /// The part, or the parts that joints connect.
+    pub parts: Vec<PartId>,
+    /// A rough estimate of how much the movement would change with small elements (0.1 = 10 %), for these loads: more in one part,
+    /// more or less in two. If a fixture gives a movement, it is only about the mesh, and the note has no number.
+    pub share: f64,
+    /// Whether the movement can also be too large: with two parts in a joint, which gives way too.
+    pub both_ways: bool,
+    /// The note in plain English.
+    pub text: String,
+}
+
+/// A sheet goes less than 1.5 of its thicknesses into a solid. The calculation lets it bend from below the surface on. Only there if that
+/// matters more than [`WORTH_TELLING`] for the movement; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SunkSheet {
+    /// The part, or the parts that joints connect.
+    pub parts: Vec<PartId>,
     /// A rough estimate of how much too large the calculated movement is (0.1 = 10 %), for these loads.
     pub share: f64,
+    /// The note in plain English.
+    pub text: String,
+}
+
+/// Draft elements show too little stress at the folds of a sheet. Only there if the highest stress of the part is probably more than
+/// [`WORTH_TELLING`] higher than shown; Simple mode shows it too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftFold {
+    /// The part.
+    pub part: PartId,
+    /// How much higher the highest stress probably is than shown (0.1 = 10 %).
+    pub share: f64,
+    /// That stress (von Mises, MPa).
+    pub stress: f64,
     /// The note in plain English.
     pub text: String,
 }
@@ -740,6 +789,9 @@ impl ThinResults {
             .chain(covered.map(|c| c.text.as_str()))
             .chain(stress.map(|w| w.text.as_str()))
             .chain(self.sheet_corners.iter().map(|c| c.text.as_str()))
+            .chain(self.coarse_tees.iter().map(|c| c.text.as_str()))
+            .chain(self.sunk_sheets.iter().map(|c| c.text.as_str()))
+            .chain(self.draft_folds.iter().map(|c| c.text.as_str()))
             .chain(corners.map(|c| c.text.as_str()))
             .collect()
     }

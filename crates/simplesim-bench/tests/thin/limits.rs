@@ -1756,6 +1756,61 @@ fn soft_corners() {
     }
 }
 
+/// If a fixture gives the movement of the end, the corners change the forces and not the movement; the notes say that, without a number.
+#[test]
+fn soft_corners_with_a_given_movement() {
+    let l = 200.0;
+    let run = |shape, l: f64, given: bool| {
+        let m = Model::new();
+        let c = m.section("Bar", shape);
+        let f = m.frame(
+            "Frame",
+            &[[0.0; 3], [l, 0.0, 0.0], [l, 0.0, l]],
+            vec![beam(1, 1, 2, c), beam(2, 2, 3, c)],
+        );
+        m.fix(points(f, &[1]), FixtureKind::Fixed);
+        if given {
+            let kind = FixtureKind::Displacement {
+                x: Some(2.5435),
+                y: None,
+                z: None,
+                system: None,
+            };
+            m.fix(points(f, &[3]), kind);
+            // A run needs a load.
+            m.force(points(f, &[2]), [0.0, 0.0, -0.01]);
+        } else {
+            m.force(points(f, &[3]), [100.0, 0.0, 0.0]);
+        }
+        let r = m.run();
+        let force = r.reactions.last().unwrap().force[0].abs();
+        (thin(&r).soft_corners[0].text.clone(), force)
+    };
+    let tube = SectionShape::RoundTube {
+        diameter: HIGH,
+        wall: 1.0,
+    };
+    let (text, _) = run(tube, l, false);
+    assert!(text.contains("The real movement can be about"));
+    // The solid of `soft_corners` moves so far with 100 N.
+    let (text, force) = run(tube, l, true);
+    println!("{force:.1} N instead of 100; {text}");
+    assert!(force > 105.0);
+    assert!(
+        text.contains("The real forces that a movement given by a fixture needs can be smaller")
+    );
+    assert!(!text.contains('%'));
+    // Solid bars, whose corner is stiffer than calculated.
+    let bar = SectionShape::RoundBar { diameter: 30.0 };
+    let (text, _) = run(bar, 100.0, false);
+    println!("{text}");
+    assert!(text.contains("the calculated movement is probably about"));
+    let (text, _) = run(bar, 100.0, true);
+    println!("{text}");
+    assert!(text.contains("The forces that the fixture needs are usually too small"));
+    assert!(!text.contains('%'));
+}
+
 /// Corners at other angles, and joints that have no number. The movements of the solids are from
 /// `limits_solids::table_angles` and `table_joints` with the finest mesh: 200 mm from the corner to the held
 /// end and to the load, for a T 150 mm of the member that stands on the middle of another one, 100 N.

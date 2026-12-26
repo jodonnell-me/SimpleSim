@@ -22,6 +22,6 @@ The **Results** tab gives the force in each connector. For a pin or bolt it give
 - The check is **not a check to a design code**. Thread stripping, fatigue and slip are not checked.
 - There is **no contact**. The pressure on a hole wall, plates that open and load carried by friction cannot be shown.
 - The stress within about one hole diameter of a bolt or pin is marked **not reliable**.
-- Refused with several parts or a connector: **2D studies**, **split lines** and **design studies**.
+- Refused with several parts or a connector: **2D studies** and **split lines**.
 
 A bolt through a bonded joint would do nothing, so the editor offers to make that joint **Sliding**. See [Joints](joints).

@@ -64,6 +64,8 @@ pub const WORTH_TELLING: f64 = 0.10;
 /// Everything about the shells and beams of one run.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThinResults {
+    /// The display units the warnings and notes are written in: the run's.
+    pub units: Option<crate::units::DisplayUnits>,
     /// The turn of every node of the mesh (rad, small, as a vector by the right-hand rule); zero
     /// for the nodes of solids, which have none.
     pub rotation: Vec<Point>,

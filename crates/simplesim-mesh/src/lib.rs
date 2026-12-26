@@ -10,6 +10,7 @@
 
 mod angles;
 mod assembly;
+pub mod background;
 mod beam_mesh;
 pub mod bodies;
 mod build;
@@ -25,6 +26,7 @@ pub mod joints;
 mod lines;
 mod loose;
 mod measure;
+mod newer;
 mod open_parts;
 mod quality;
 mod reimport;
@@ -67,6 +69,9 @@ pub use measure::{
     PartFacts, Pick, Row, Section, cad_reads, face_kind_words, measure, solid_topology, topology,
     with_unit,
 };
+pub use newer::{
+    NewPartFile, NewerFile, measure_shell, read_newer_file, read_newer_lines, unmeasured_shell,
+};
 pub use quality::{
     MeshQuality, count_worse_than, mesh_quality, tet_aspect_ratio, tet10_scaled_jacobian,
     tri_aspect_ratio, tri6_scaled_jacobian,
@@ -77,7 +82,9 @@ pub use section::{
     plane_from_axis, section_shape, suggest_axes,
 };
 pub use section_size::COARSE_NOTE_2D;
-pub use session::{FOLDED_ELEMENTS, POOR_SHAPES_NOTE, is_available, library_path, wait_idle};
+pub use session::{
+    FOLDED_ELEMENTS, POOR_SHAPES_NOTE, is_available, library_path, shutdown, wait_idle,
+};
 pub use sheet::{
     COVERED, FaceThickness, NARROW, PickedShell, SAME_THICKNESS, SAMPLES, SAMPLES_CURVED,
     SheetThickness, WallBehind, measure_thickness, pick_shell,

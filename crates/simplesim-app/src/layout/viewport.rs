@@ -78,6 +78,11 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     } else {
         (part, message)
     };
+    // Beams alone are no missing part, and results of beams need no words over them.
+    let beams_only = (app.doc.active_study())
+        .is_some_and(|s| s.parts().is_empty() && !s.frames().is_empty())
+        || matches!(app.setup.editor, Some(editors::Editor::Beams(_)));
+    let message = message.filter(|_| !(beams_only && part.is_none()));
     // The import window lights up the body under the pointer.
     if app.setup.choose_bodies.is_some() {
         app.view.lit_part = app.setup.choose_bodies.as_ref().and_then(|c| c.lit());
@@ -158,6 +163,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
         );
     }
     crate::layout::connector_marks::show(app, ui, area);
+    crate::layout::draw_plane::show(app, ui, area);
     if !flat {
         crate::fine::box_view::show(app, ui, area);
     }
@@ -193,6 +199,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui) {
     crate::layout::corner_cube::show(app, &ctx, area);
     crate::layout::explode_slider::show(app, &ctx, area);
     crate::diagram::show(app, &ctx);
+    crate::beam_graphs::show(app, &ctx);
     if app.parts.is_loading() {
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }

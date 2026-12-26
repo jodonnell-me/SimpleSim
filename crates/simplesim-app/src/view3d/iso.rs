@@ -265,6 +265,10 @@ pub fn apply(
     if !state.level.is_finite() {
         return Err("The level is not a number.".into());
     }
+    // The drawing of shells and beams has no elements to cut.
+    if !base.mesh.shells.tris.is_empty() {
+        return Err("Iso / clip works for studies of solids only.".into());
+    }
     let mesh = &base.mesh;
     let total = mesh.element_count();
     let side = match state.mode {

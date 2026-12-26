@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::newer_tools::{measure_again, replace_one};
 use serde_json::{Value, json};
 use simplesim_core::assembly::{
     Bolt, BoltEnd, BoltSize, BoltStrength, ConnectorKind, JointKind, Pin, RigidLink, Spring,
@@ -20,6 +21,7 @@ use simplesim_core::{
     Command, ConnectorId, FaceGroupId, FaceId, JointId, MaterialId, Part, PartEdgeId, PartId,
     Project, Quantity, Session, StepFile, StudyId, Target,
 };
+use simplesim_mesh::NewerFile;
 
 use crate::tools::{
     custom_material, find_builtin, present, required_str, study_id, study_schema, tool,
@@ -154,7 +156,7 @@ fn length(args: &Value, key: &str) -> Result<Option<f64>, String> {
 }
 
 /// `{"face_group": id}` or `{"part": .., "faces": [..]}`.
-fn faces_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String> {
+pub(crate) fn faces_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String> {
     if let Some(g) = present(v, "face_group") {
         return Ok(Target::FaceGroup {
             group: FaceGroupId(number(g, "face_group")?),
@@ -211,7 +213,7 @@ fn round_pick(project: &Project, v: &Value, what: &str) -> Result<Target, String
 
 /// A material of the call (`library`, `material_id` or `custom`): the command that adds it
 /// when the project does not have it, and its id. `None` when none is given.
-fn material_pick(
+pub(crate) fn material_pick(
     project: &Project,
     args: &Value,
 ) -> Result<Option<(Vec<Command>, MaterialId)>, String> {
@@ -336,7 +338,14 @@ fn pin(project: &Project, args: &Value, extra: &mut Vec<Command>) -> Result<Conn
     let holes = (need(args, "holes")?.as_array())
         .ok_or("\"holes\" must be a list, one entry per part.")?
         .iter()
-        .map(|h| faces_pick(project, h, "holes"))
+        .map(|h| {
+            // A hole in a sheet has no wall: it is given by its round edge.
+            if present(h, "edge").is_some() || present(h, "circle_at").is_some() {
+                round_pick(project, h, "holes")
+            } else {
+                faces_pick(project, h, "holes")
+            }
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let material = material_pick(project, args)?.map(|(add, id)| {
         extra.extend(add);
@@ -569,8 +578,8 @@ pub(crate) fn commands(
                 Some(v) => v.as_str().ok_or("\"name\" must be text.")?.to_string(),
                 None => String::new(),
             },
-            a: faces_pick(project, need(args, "a")?, "a")?,
-            b: faces_pick(project, need(args, "b")?, "b")?,
+            a: crate::thin_tools::joint_pick(project, need(args, "a")?, "a")?,
+            b: crate::thin_tools::joint_pick(project, need(args, "b")?, "b")?,
             kind: joint_kind(args)?.unwrap_or_default(),
             gap_limit: gap_of(args)?.flatten(),
         }],
@@ -582,7 +591,7 @@ pub(crate) fn commands(
             let id = JointId(named_id(args, "joint", &all, "joint")?);
             let (_, old) = project.joint(id).ok_or("That joint does not exist.")?;
             let pick = |key: &str, old: &Target| match present(args, key) {
-                Some(v) => faces_pick(project, v, key),
+                Some(v) => crate::thin_tools::joint_pick(project, v, key),
                 None => Ok(old.clone()),
             };
             vec![Command::UpdateJoint {
@@ -792,12 +801,35 @@ fn replace_part(
         Some(v) => part_named(project, v)?,
         None => match project.parts.as_slice() {
             [only] => only.id,
+            [] if !project.frames.is_empty() => {
+                return Err(
+                    "The project has no part. To replace the lines of a frame of beams, use \
+                     replace_frame."
+                        .into(),
+                );
+            }
             [] => return Err("The project has no part.".into()),
             _ => return Err("The project has several parts. Say which one with \"part\".".into()),
         },
     };
-    let mut update = simplesim_mesh::replace_file(project, part, &file_name, &bytes)
-        .map_err(|e| e.to_string())?;
+    // Read as the window reads it. Saying bodies always matches body by body.
+    let mut update = if present(args, "bodies").is_some() {
+        simplesim_mesh::replace_file(project, part, &file_name, &bytes)
+            .map_err(|e| e.to_string())?
+    } else {
+        match simplesim_mesh::read_newer_file(project, part, &file_name, &bytes)? {
+            NewerFile::One(new) => {
+                let done = replace_one(session, part, &file_name, bytes, *new)?;
+                let mut lines = vec![format!("{}:", done.part_name)];
+                lines.extend(done.lines);
+                return Ok((
+                    format!("Done: {}. {}", done.description, lines.join(" ")),
+                    json!({"description": done.description, "created": [], "report": lines}),
+                ));
+            }
+            NewerFile::Bodies(update) => *update,
+        }
+    };
     let mut choices = Vec::new();
     if let Some(v) = present(args, "bodies") {
         for row in v
@@ -853,9 +885,16 @@ fn replace_part(
         lines.push(format!("{}:", project.part_name(*id)));
         lines.extend(r.lines());
     }
-    let outcome = session
-        .apply(update.command(studies))
+    let before = project.clone();
+    let command = update.command(studies);
+    let (outcome, notes) = session
+        .apply_group(command.describe_in(&before), |g| {
+            let outcome = g.apply(command)?;
+            let notes = measure_again(g, &before);
+            Ok((outcome, notes))
+        })
         .map_err(|e| e.to_string())?;
+    lines.extend(notes);
     Ok((
         format!("Done: {}. {}", outcome.description, lines.join(" ")),
         json!({"description": outcome.description, "created": outcome.created,
@@ -920,14 +959,14 @@ fn connector_properties() -> Value {
     json!({
         "name": {"type": "string"},
         "kind": {"type": "string", "enum": ["rigid_link", "spring", "pin", "bolt"]},
-        "a": pick_schema("Rigid link and spring: one end"),
+        "a": pick_schema("Rigid link and spring: one end (faces, also on a shell)"),
         "b": pick_schema("Rigid link: the other end. Spring: the other end, left out for the ground"),
         "stiffness": {"type": "object", "description": "Spring: {\"value\", \"unit\"} in N/mm, N/m or lbf/in along its line."},
         "sideways_stiffness": {"type": "object"},
         "turning_stiffness": {"type": "object", "description": "N*mm/rad, N*m/rad or lbf*in/rad."},
         "start_force": {"type": "object", "description": "Force in the spring before any load."},
         "direction": {"type": "object", "description": "Spring line {x, y, z}; needed for a spring to the ground (it points from the part to the ground)."},
-        "holes": {"type": "array", "items": {"type": "object"}, "description": "Pin: the round hole faces, one {part, faces} per part, at least two."},
+        "holes": {"type": "array", "items": {"type": "object"}, "description": "Pin: the holes, at least two: the round faces {part, faces} of a solid, or in a part calculated as a shell the round edge {part, edge} or {part, circle_at}."},
         "diameter": {"type": "object", "description": "Pin: diameter; the smallest hole's when left out."},
         "library": {"type": "string", "description": "Pin: its material (or material_id or custom)."},
         "material_id": {"type": "integer"},
@@ -955,8 +994,8 @@ pub(crate) fn definitions() -> Vec<Value> {
     };
     let joint = json!({
         "name": {"type": "string"},
-        "a": pick_schema("The faces on one part"),
-        "b": pick_schema("The faces on the other part"),
+        "a": pick_schema("The faces on one part (of shells and beams also {\"part\", \"edges\"} or {\"frame\", \"beams\"|\"points\"})"),
+        "b": pick_schema("The faces on the other part (or edges, as a)"),
         "type": {"type": "string", "enum": ["bonded", "sliding", "not_joined"]},
         "gap_limit": {"description": "The gap that counts as touching for this joint: a length, or \"default\"."},
     });

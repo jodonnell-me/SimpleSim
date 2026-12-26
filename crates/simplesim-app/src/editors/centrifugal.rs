@@ -288,9 +288,11 @@ impl CentrifugalEditor {
         if picked > 1 {
             return Err("Pick only one round face or round edge: it gives the axis.".into());
         }
-        let shown = project
-            .part(part)
-            .ok_or_else(|| "Import a part first.".to_owned())?;
+        let shown = project.part(part).ok_or_else(|| {
+            "A face or an edge of a part gives this axis, and there is no part here. Choose X, Y \
+             or Z."
+                .to_owned()
+        })?;
         if let Some(face) = self.faces.iter().next() {
             let f = shown
                 .find_face(*face)
@@ -310,7 +312,10 @@ impl CentrifugalEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+        // The whole model turns or falls: beams alone need no part (an id that no part
+        // has then stands for "no faces").
+        let beams = (!study.frames().is_empty()).then_some(PartId(0));
+        let part = (self.part.or(beams)).ok_or_else(|| "Import a part first.".to_owned())?;
         let name = self.name.trim();
         if name.is_empty() {
             return Err("Give the load a name.".into());
@@ -921,17 +926,7 @@ mod tests {
         );
     }
 
-    fn gmsh() -> bool {
-        if simplesim_mesh::is_available() {
-            return true;
-        }
-        assert!(
-            std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-            "Gmsh is required but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
-        false
-    }
+    use crate::testing::gmsh;
 
     /// Runs the active 2D study with the real mesher and solver.
     fn run_2d(doc: &Document) -> Result<simplesim_core::run::RunResults, String> {

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The example projects (milestone 8, issue #214, 0.9.4, #350, and 0.9.5, #360): the committed `examples/`
+//! The example projects (milestone 8, issue #214, 0.9.4, #350, 0.9.5, #360, and 0.9.6, #374): the committed `examples/`
 //! folder, the `examples build` command, and (nightly only) a real run of every example.
 //! Tests that need Gmsh are skipped with a note when it is missing, but fail when
 //! `SIMPLESIM_REQUIRE_GMSH=1`.
@@ -45,7 +45,7 @@ fn shipped() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
 
-const IDS: [&str; 10] = [
+const IDS: [&str; 12] = [
     "bracket",
     "plate-with-hole",
     "shaft-torsion",
@@ -56,10 +56,12 @@ const IDS: [&str; 10] = [
     "vessel-axisymmetric",
     "bolted-bracket",
     "plate-fine-model",
+    "sheet-bracket",
+    "tube-frame",
 ];
 
 #[test]
-fn the_list_has_the_ten_examples_in_order_with_their_kinds() {
+fn the_list_has_the_twelve_examples_in_order_with_their_kinds() {
     let list = load_manifest(&shipped()).unwrap();
     let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, IDS);
@@ -75,6 +77,8 @@ fn the_list_has_the_ten_examples_in_order_with_their_kinds() {
             ExampleKind::Solid3d,
             ExampleKind::PlaneStress,
             ExampleKind::Axisymmetric,
+            ExampleKind::Solid3d,
+            ExampleKind::Solid3d,
             ExampleKind::Solid3d,
             ExampleKind::Solid3d,
         ]
@@ -113,8 +117,12 @@ fn every_example_opens_is_valid_and_ready_to_run_and_has_a_picture() {
         };
         assert_eq!(project.studies.len(), expected_studies, "{}", example.id);
         for study in &project.studies {
-            // Ready to run: a part, a material, a way to stop it moving and a load.
-            assert!(study.part.is_some(), "{}: no part", example.id);
+            // Ready to run: a part or a frame, a material, a way to stop it moving and a load.
+            assert!(
+                study.part.is_some() || !study.frames().is_empty(),
+                "{}: no part and no frame",
+                example.id
+            );
             let material = project.material_cell(study.material_cell).unwrap();
             assert!(material.material.is_some(), "{}: no material", example.id);
             let fixtures = project.fixture_cell(study.fixture_cell).unwrap();

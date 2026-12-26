@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use simplesim_core::assembly_edit::add_parts_to_study;
-use simplesim_core::{Command, CommandError, Dimension, Face, PartEdge, PartId, StepFile, StudyId};
-use simplesim_mesh::{CadBody, MeshError};
+use simplesim_core::{
+    Command, CommandError, Dimension, Face, PartEdge, PartId, ShellFace, StepFile, StudyId,
+};
+use simplesim_mesh::{CadBody, CadFile, MeshError};
 
 use crate::document::Document;
 
@@ -27,8 +29,8 @@ pub struct ImportDone {
     pub file_name: String,
     /// The file contents, kept so they can be embedded in the project.
     pub bytes: Vec<u8>,
-    /// The solid bodies of the file (one or more), or a plain-English message.
-    pub result: Result<Vec<CadBody>, String>,
+    /// What the file holds (solid bodies, surfaces, lines), or a plain-English message.
+    pub result: Result<CadFile, String>,
 }
 
 /// A read in progress. Poll it every frame.
@@ -47,10 +49,10 @@ impl ImportJob {
         let (tx, rx): (Sender<ImportDone>, Receiver<ImportDone>) = channel();
         let thread_name = file_name.clone();
         let thread_bytes = bytes.clone();
-        std::thread::Builder::new()
-            .name("cad-import".into())
-            .spawn(move || run_import(&thread_name, thread_bytes, &tx))
-            .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
+        simplesim_mesh::background::spawn("cad-import", move || {
+            run_import(&thread_name, thread_bytes, &tx)
+        })
+        .map_err(|e| format!("Could not start reading '{file_name}'. {e}"))?;
         Ok(Self { file_name, rx })
     }
 
@@ -79,7 +81,7 @@ impl ImportJob {
 /// The body of the background thread: read the CAD file, send the answer.
 fn run_import(file_name: &str, bytes: Vec<u8>, tx: &Sender<ImportDone>) {
     let result =
-        simplesim_mesh::read_bodies(file_name, &bytes).map_err(|e| import_message(file_name, &e));
+        simplesim_mesh::read_cad(file_name, &bytes).map_err(|e| import_message(file_name, &e));
     let _ = tx.send(ImportDone {
         file_name: file_name.to_owned(),
         bytes,
@@ -232,6 +234,129 @@ pub fn add_bodies(
         doc.set_active_study(study);
     }
     Ok(parts)
+}
+
+/// Why surfaces and lines cannot go into a 2D study.
+pub const SHELLS_NOT_IN_2D: &str = "Surfaces and lines become shells and beams, which work in 3D studies only. Switch to a 3D \
+     study first.";
+
+/// What to add from a file with surfaces or lines.
+pub struct Mixed<'a> {
+    /// The solid bodies of the file.
+    pub bodies: &'a [CadBody],
+    /// The ticked ones.
+    pub ticked: &'a [u32],
+    /// The ticked surfaces with their thickness (mm).
+    pub surfaces: Option<(&'a simplesim_mesh::CadSurfaces, f64)>,
+    /// The ticked lines.
+    pub lines: Option<&'a simplesim_mesh::CadLines>,
+}
+
+/// What [`add_mixed`] added.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    /// The parts from solid bodies.
+    pub bodies: Vec<PartId>,
+    /// The part from the surfaces.
+    pub surface: Option<PartId>,
+    /// The frame from the lines.
+    pub frame: Option<simplesim_core::FrameId>,
+}
+
+/// Adds the ticked bodies, surfaces and lines of a file as one undo step. They join the
+/// active study; without a study, "Study 1" is made for them.
+pub fn add_mixed(
+    doc: &mut Document,
+    file_name: &str,
+    bytes: Vec<u8>,
+    what: &Mixed<'_>,
+) -> Result<Added, String> {
+    let new = simplesim_mesh::new_bodies(doc.project(), file_name, what.bodies, what.ticked);
+    let active = doc.active_study().map(|s| (s.id, s.dimension.is_2d()));
+    let thin = what.surfaces.is_some() || what.lines.is_some();
+    if new.is_empty() && !thin {
+        return Err("Tick at least one item.".into());
+    }
+    if active.is_some_and(|a| a.1) {
+        return Err(if thin { SHELLS_NOT_IN_2D } else { ONE_PART_2D }.into());
+    }
+    let stem = part_name_for(file_name);
+    // One thing alone takes the name of the file; beside others it says what it is, so that
+    // a part and beams from one file are not called the same.
+    let things =
+        new.len() + usize::from(what.surfaces.is_some()) + usize::from(what.lines.is_some());
+    let name_of = |kind: &str| {
+        if things == 1 {
+            stem.clone()
+        } else {
+            format!("{stem} {kind}")
+        }
+    };
+    let surface_name = free_part_name(doc, &name_of("surfaces"));
+    let frame_name = {
+        let base = name_of("lines");
+        let taken = |n: &str| doc.project().frames.iter().any(|f| f.name == n);
+        let mut name = base.clone();
+        let mut k = 2;
+        while taken(&name) {
+            name = format!("{base} {k}");
+            k += 1;
+        }
+        name
+    };
+    let step = StepFile::new(file_name, bytes);
+    let (added, made) = doc
+        .apply_group(format!("Import '{file_name}'"), |g| {
+            let (study, made) = match active {
+                Some((study, _)) => (study, None),
+                None => {
+                    let created = g.apply(Command::NewStudy {
+                        name: "Study 1".into(),
+                        dimension: Dimension::Solid3d,
+                        part: None,
+                        section: None,
+                    })?;
+                    let id = StudyId(created.created[0]);
+                    (id, Some(id))
+                }
+            };
+            let mut added = Added::default();
+            if !new.is_empty() {
+                let done = g.apply(Command::AddBodies {
+                    step: step.clone(),
+                    bodies: new,
+                    studies: Vec::new(),
+                })?;
+                added.bodies = done.created.into_iter().map(PartId).collect();
+                add_parts_to_study(g, study, &added.bodies)?;
+            }
+            if let Some((surfaces, thickness)) = what.surfaces {
+                let done = g.apply(surfaces.add_part(&surface_name, step.clone(), vec![study]))?;
+                let part = PartId(done.created[0]);
+                let faces = (surfaces.part.faces.iter())
+                    .map(|f| ShellFace {
+                        typed: Some(thickness),
+                        ..ShellFace::new(f.id)
+                    })
+                    .collect();
+                g.apply(Command::SetPartShell {
+                    part,
+                    faces,
+                    edges: surfaces.part.edges.iter().map(|e| e.id).collect(),
+                })?;
+                added.surface = Some(part);
+            }
+            if let Some(lines) = what.lines {
+                let done = g.apply(lines.add_frame(&frame_name, step.clone(), vec![study]))?;
+                added.frame = done.created.first().copied().map(simplesim_core::FrameId);
+            }
+            Ok((added, made))
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(study) = made {
+        doc.set_active_study(study);
+    }
+    Ok(added)
 }
 
 /// Asks for a CAD file to import.

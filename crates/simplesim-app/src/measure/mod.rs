@@ -40,12 +40,10 @@ impl<T: Send + 'static> Job<T> {
     /// Starts `work` on its own thread; `None` if the thread cannot start.
     fn start(name: &str, work: impl FnOnce() -> T + Send + 'static) -> Option<Self> {
         let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _ = tx.send(work());
-            })
-            .ok()?;
+        simplesim_mesh::background::spawn(name, move || {
+            let _ = tx.send(work());
+        })
+        .ok()?;
         Some(Self { rx })
     }
 
@@ -682,12 +680,7 @@ mod tests {
     #[test]
     fn clicking_in_the_view_picks_and_measures_a_real_part() {
         use simplesim_mesh::{Solid, build_step, import_cad};
-        if !simplesim_mesh::is_available() {
-            assert!(
-                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-                "Gmsh is required but could not be loaded"
-            );
-            eprintln!("SKIPPED: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return;
         }
         let _idle = crate::testing::WaitForGmsh;

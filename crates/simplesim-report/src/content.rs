@@ -6,6 +6,7 @@ use std::sync::Arc;
 use simplesim_core::design::{
     DesignParameter, DesignRow, DesignStudy, DesignValue, FixtureField, LoadField, RowState,
 };
+use simplesim_core::noise;
 use simplesim_core::report::{ComponentQuantity, ReportPlot};
 use simplesim_core::result_components::{component_label, component_values};
 use simplesim_core::run::RunResults;
@@ -54,6 +55,8 @@ pub struct ReportInput<'a> {
     /// True when the study has results but they no longer match the study as it is now
     /// (they are then not passed in `results`).
     pub results_stale: bool,
+    /// The report is made in Advanced mode: it has the graphs of the forces along beams.
+    pub advanced: bool,
 }
 
 /// The name of a plot, as in the Results tab.
@@ -135,7 +138,22 @@ pub fn plot_stats(
     let su = units.unit_label(Quantity::Stress);
     let lu = units.unit_label(Quantity::Length);
     let name = plot_title(project, plot);
-    let with_unit = |values: Vec<f64>, unit: &str| -> Result<PlotStat, String> {
+    // With shells and beams, what is only rounding reads 0 as on the screens. A stress of a
+    // beam has its own limit there. The factor of safety does not come this way.
+    let beams = noise::beam_nodes(results);
+    let stress_plot = match plot {
+        ReportPlot::Displacement | ReportPlot::EquivalentStrain => false,
+        ReportPlot::Component { component } => component.quantity == ComponentQuantity::Stress,
+        _ => true,
+    };
+    let with_unit = |mut values: Vec<f64>, unit: &str| -> Result<PlotStat, String> {
+        // The error estimate has a value per element, which the screens show as it is.
+        if results.thin.is_some() && *plot != ReportPlot::ErrorEstimate {
+            noise::drop_noise(&mut values);
+            if stress_plot {
+                noise::drop_beam_noise(&mut values, &beams);
+            }
+        }
         let (lo, hi) = range(values.into_iter()).ok_or("There are no values to show.")?;
         let fmt = number;
         Ok(PlotStat {
@@ -150,7 +168,13 @@ pub fn plot_stats(
     };
     match plot {
         ReportPlot::VonMises => {
-            with_unit(results.von_mises.iter().map(|&v| stress(v)).collect(), su)
+            let mut stat = with_unit(results.von_mises.iter().map(|&v| stress(v)).collect(), su)?;
+            // A beam can have its peak between two nodes, and nodes of sheets have the value of
+            // both sides already.
+            if results.thin.is_some() {
+                stat.max = number(stress(results.highest_von_mises()));
+            }
+            Ok(stat)
         }
         ReportPlot::Displacement => with_unit(
             results
@@ -181,10 +205,16 @@ pub fn plot_stats(
             let values = results
                 .factor_of_safety_by(criterion)
                 .map_err(|e| e.to_string())?;
+            // The lowest between the nodes of beams counts too.
+            let between = (results.thin.as_ref())
+                .filter(|_| criterion == FosCriterion::VonMises)
+                .and_then(|_| results.lowest_factor_of_safety());
             let (lo, hi) = range(
                 values
                     .iter()
-                    .map(|v| if v.is_infinite() { 10.0 } else { *v }),
+                    .copied()
+                    .chain(between)
+                    .map(|v| if v.is_infinite() { 10.0 } else { v }),
             )
             .ok_or("There are no values to show.")?;
             let cap = |v: f64| {
@@ -239,9 +269,9 @@ fn mark_unreliable(results: &RunResults, plot: &ReportPlot, stat: &mut PlotStat)
 
 /// A force whose components are rounding noise next to the largest one (below a billionth
 /// of it) shows as 0, so "3.474e-11 N" does not appear beside "5000 N".
-fn tidy(v: [f64; 3]) -> [f64; 3] {
-    let scale = v.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
-    v.map(|c| if c.abs() <= 1e-9 * scale { 0.0 } else { c })
+fn tidy(mut v: [f64; 3]) -> [f64; 3] {
+    noise::drop_noise(&mut v);
+    v
 }
 
 /// What a fixture or load acts on. With several parts (`name_part`) the part of the faces
@@ -342,6 +372,48 @@ fn magnitude_text(m: &Magnitude) -> String {
     }
 }
 
+/// How a force is spread over what it acts on: faces, edges, beams or points.
+fn shared_words(target: &Target, distribution: simplesim_core::ForceDistribution) -> String {
+    let (count, one, many) = match target {
+        Target::PartEdges { edges, .. } => (edges.len(), "edge", "edges"),
+        Target::Beams { beams, .. } => (beams.len(), "beam", "beams"),
+        Target::BeamPoints { points, .. } => (points.len(), "point", "points"),
+        _ => (0, "face", "faces"),
+    };
+    match distribution {
+        simplesim_core::ForceDistribution::PerFace => format!("on each {one}"),
+        simplesim_core::ForceDistribution::Total if count == 1 => format!("on the {one}"),
+        simplesim_core::ForceDistribution::Total => format!("shared between the {many}"),
+    }
+}
+
+/// "3D solid", or what the 3D study is made of when it has shells or beams.
+fn model_text(project: &Project, study: &Study) -> String {
+    let shells = (study.parts().iter())
+        .filter_map(|id| project.part(*id))
+        .filter(|p| p.shell.is_some())
+        .count();
+    let solids = study.parts().len() - shells;
+    let beams = !study.frames().is_empty();
+    if study.dimension != Dimension::Solid3d || (shells == 0 && !beams) {
+        return dimension_text(&study.dimension, project.display_units);
+    }
+    let made_of: Vec<&str> = [
+        (solids > 0, "solid"),
+        (shells > 0, "shells"),
+        (beams, "beams"),
+    ]
+    .into_iter()
+    .filter_map(|(there, word)| there.then_some(word))
+    .collect();
+    match made_of.split_last() {
+        Some((last, rest)) if !rest.is_empty() => {
+            format!("3D {} and {last}", rest.join(", "))
+        }
+        _ => format!("3D {}", made_of.concat()),
+    }
+}
+
 fn load_row(project: &Project, l: &Load, name_part: bool) -> Vec<String> {
     let units = project.display_units;
     let force = |n: f64| {
@@ -362,10 +434,7 @@ fn load_row(project: &Project, l: &Load, name_part: bool) -> Vec<String> {
                 ForceDirection::Normal { magnitude } => force(magnitude.abs()),
                 ForceDirection::Vector { force: f, .. } => force(vec_len(f)),
             };
-            let how = match distribution {
-                simplesim_core::ForceDistribution::Total => "shared between the faces",
-                simplesim_core::ForceDistribution::PerFace => "on each face",
-            };
+            let how = shared_words(&l.target, *distribution);
             ("Force", format!("{size}, {how}"))
         }
         LoadKind::Pressure { value } => (
@@ -758,10 +827,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
         ("Project".to_owned(), project.name.clone()),
         ("Study".to_owned(), study.name.clone()),
         ("Study type".to_owned(), "Linear static stress".to_owned()),
-        (
-            "Model".to_owned(),
-            dimension_text(&study.dimension, project.display_units),
-        ),
+        ("Model".to_owned(), model_text(project, study)),
         ("Units shown".to_owned(), units_text(project)),
     ];
     let several = crate::assembly::applies(study);
@@ -770,7 +836,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     } else if let Some(part) = part {
         pairs.push(("Part".to_owned(), part.name.clone()));
         pairs.push(("CAD file".to_owned(), part.step.file_name.clone()));
-    } else {
+    } else if study.frames().is_empty() {
         pairs.push(("Part".to_owned(), "none yet".to_owned()));
     }
     blocks.push(Block::Pairs(pairs));
@@ -794,6 +860,7 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
     if several {
         blocks.extend(crate::assembly::set_up(project, study, input.results));
     }
+    blocks.extend(crate::thin::set_up(project, study));
     if study.is_assembly() {
         let used = crate::assembly::materials(project, study);
         blocks.push(Block::SubHeading("Materials".into()));
@@ -876,15 +943,20 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             let mut pairs = vec![
                 (
                     "Element type".to_owned(),
-                    format!(
-                        "{} ({})",
-                        mesh.element_name(),
-                        if mesh.is_quadratic() {
-                            "quadratic, high quality"
-                        } else {
-                            "linear, draft"
-                        }
-                    ),
+                    // A beam element is exact between its ends: it has no draft quality.
+                    if mesh.element_name() == "Beam" {
+                        "Beam".to_owned()
+                    } else {
+                        format!(
+                            "{} ({})",
+                            mesh.element_name(),
+                            if mesh.is_quadratic() {
+                                "quadratic, high quality"
+                            } else {
+                                "linear, draft"
+                            }
+                        )
+                    },
                 ),
                 ("Elements".to_owned(), elements.to_string()),
                 ("Nodes".to_owned(), mesh.nodes.len().to_string()),
@@ -905,27 +977,30 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                     pairs.push(("Local refinements".to_owned(), s.controls.len().to_string()));
                 }
             }
-            let quality = simplesim_mesh::mesh_quality(mesh);
-            let poor = quality.count_aspect_worse_than(10.0);
-            let worst = quality
-                .aspect_ratio
-                .iter()
-                .copied()
-                .filter(|v| v.is_finite())
-                .fold(f64::NAN, f64::max);
-            pairs.push((
-                "Element quality".to_owned(),
-                match poor {
-                    0 => "No elements worse than 10:1 (aspect ratio)".to_owned(),
-                    1 => "1 element worse than 10:1 (aspect ratio)".to_owned(),
-                    n => format!("{n} elements worse than 10:1 (aspect ratio)"),
-                },
-            ));
-            if worst.is_finite() {
+            // Worked out for solids and 2D shapes, not for sheets or beams.
+            if mesh.is_2d() || !mesh.tets.is_empty() || !mesh.has_shells_or_beams() {
+                let quality = simplesim_mesh::mesh_quality(mesh);
+                let poor = quality.count_aspect_worse_than(10.0);
+                let worst = quality
+                    .aspect_ratio
+                    .iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .fold(f64::NAN, f64::max);
                 pairs.push((
-                    "Worst aspect ratio".to_owned(),
-                    format!("{}:1 (1 is a perfect element)", number(worst)),
+                    "Element quality".to_owned(),
+                    match poor {
+                        0 => "No elements worse than 10:1 (aspect ratio)".to_owned(),
+                        1 => "1 element worse than 10:1 (aspect ratio)".to_owned(),
+                        n => format!("{n} elements worse than 10:1 (aspect ratio)"),
+                    },
                 ));
+                if worst.is_finite() {
+                    pairs.push((
+                        "Worst aspect ratio".to_owned(),
+                        format!("{}:1 (1 is a perfect element)", number(worst)),
+                    ));
+                }
             }
             if let Some(est) = &results.error_estimate {
                 pairs.push((
@@ -947,6 +1022,9 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
             blocks.push(Block::Pairs(pairs));
             for note in &mesh.notes {
                 blocks.push(Block::Text(note.clone()));
+            }
+            if let Some(line) = results.units_note(project.display_units) {
+                blocks.push(Block::Text(line));
             }
             if let Some(picture) = &input.pictures.mesh {
                 blocks.push(picture_block(
@@ -1062,6 +1140,10 @@ pub fn build(input: &ReportInput<'_>) -> Result<Document, String> {
                 blocks.push(Block::Bullets(left_out));
             }
 
+            blocks.extend(crate::thin::results(project, results));
+            if input.advanced {
+                blocks.extend(crate::thin_graphs::graphs(project, results));
+            }
             blocks.extend(crate::assembly::results(project, results));
 
             // 4. Solve checks.

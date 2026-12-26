@@ -255,6 +255,8 @@ pub struct MeshEditor {
     pub auto_each: Vec<f64>,
     /// The automatic size is only the plain rule (2D studies).
     pub auto_is_approximate: bool,
+    /// Shells have draft elements (high quality at the start, unlike solids).
+    pub draft_shells: bool,
     /// Adaptive meshing: the tick box and its limits.
     pub adaptive: AdaptiveDraft,
     /// The local sizes.
@@ -290,6 +292,7 @@ impl MeshEditor {
         };
         let mut editor = Self {
             element: settings.element,
+            draft_shells: settings.draft_shells,
             stored: settings.size,
             touched: false,
             slider: CENTRE,
@@ -509,13 +512,22 @@ impl MeshEditor {
             .mesh_cell(study.mesh_cell)
             .map(|c| c.settings.clone())
             .unwrap_or_default();
-        let settings = MeshSettings {
+        let mut settings = MeshSettings {
             element: self.element,
+            draft_shells: self.draft_shells,
             size: self.overall(project.display_units)?,
             controls: self.controls()?,
             adaptive: self.adaptive.settings()?,
             ..current
         };
+        // Refused by the command; said here, so that it shows as soon as both are chosen.
+        if settings.adaptive.is_some() && settings.draft_shells {
+            if crate::thin_scene::has_shell(project, study) {
+                return Err(simplesim_core::adaptive::NO_DRAFT_SHELLS.into());
+            }
+            // Without a shell there is no choice on screen, and nothing that it would change.
+            settings.draft_shells = false;
+        }
         if let Some(problem) = simplesim_core::mesh_control_problems(&settings, "Mesh").first() {
             return Err(problem.clone());
         }
@@ -752,7 +764,8 @@ impl MeshEditor {
             self.estimate.slot = Arc::new(Mutex::new(None));
             let slot = self.estimate.slot.clone();
             let ctx = ui.ctx().clone();
-            std::thread::spawn(move || {
+            // A thread that cannot start drops the sender, which the window notices.
+            let _ = simplesim_mesh::background::spawn("mesh-estimate", move || {
                 let r = (asked.iter())
                     .map(|(part, settings)| {
                         simplesim_mesh::estimate_element_count(part, settings)
@@ -832,7 +845,19 @@ pub fn draw(
     let units = project.display_units;
     let u = units.unit_label(Quantity::Length);
     ui.add_space(4.0);
+    // Only what the study has is offered.
+    let solids = study
+        .is_none_or(|s| s.dimension.is_2d() || s.parts().iter().any(|p| !project.is_shell(*p)));
+    let shells = study.is_some_and(|s| crate::thin_scene::has_shell(project, s));
+    if !solids && !shells && study.is_some_and(|s| !s.frames().is_empty()) {
+        ui.label(
+            RichText::new("Beams need no choice of elements: each line is cut into pieces.").weak(),
+        );
+    }
     ui.horizontal(|ui| {
+        if !solids && (shells || study.is_some_and(|s| !s.frames().is_empty())) {
+            return;
+        }
         ui.label("Element:");
         use crate::ui_help::{meta_text, more::ids};
         // The table holds the 3D texts; a 2D study has triangles instead of tetrahedra.
@@ -855,6 +880,26 @@ pub fn draw(
                 .then_some("Tri6 elements: slower, more accurate results."),
         );
     });
+    // Shells have their own choice: they start at high quality, solids at draft.
+    if shells {
+        ui.horizontal(|ui| {
+            ui.label("Shells:");
+            ui.radio_value(&mut editor.draft_shells, true, "Draft (fast)");
+            ui.radio_value(&mut editor.draft_shells, false, "High quality");
+        });
+        let solid_note = if solids {
+            "\"Element\" above is for the solids. "
+        } else {
+            ""
+        };
+        ui.label(
+            RichText::new(format!(
+                "{solid_note}Draft shells have flat elements, which are not exact enough for \
+                 curved sheets. Adaptive meshing needs High quality shells."
+            ))
+            .weak(),
+        );
+    }
     editor.adaptive.draw(ui, mode, &mut editor.element);
     ui.add_space(6.0);
     ui.label(RichText::new("Overall size").strong());
@@ -965,7 +1010,7 @@ pub fn draw(
             .weak(),
         );
     }
-    if editor.element == ElementOrder::Linear {
+    if solids && editor.element == ElementOrder::Linear || shells && editor.draft_shells {
         ui.add_space(6.0);
         ui.label(
             RichText::new(

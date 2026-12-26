@@ -959,8 +959,8 @@ Each connects faces of one part to faces of another part.
 - **Adaptive meshing works** with assemblies: all parts are refined together, and joint edges and the
   areas near connectors are left out of the target, like sharp corners.
 - **Refused with a clear message in 0.9.4:** several parts or connectors in a **2D study** (one part, as
-  before), **split lines** on a part of an assembly study, and a **design study** of an assembly study.
-  All three work as before with one part.
+  before) and **split lines** on a part of an assembly study. Both work as before with one part.
+- A **design study** of an assembly study was refused too until 0.9.6; it works now (see 0.9.6).
 
 ## 0.9.5 — owner decisions 2026-12-23
 Fine model (submodelling): a small area of a part gets its own fine mesh. Its cut faces move as
@@ -1110,7 +1110,7 @@ section wins.
   2026-12-24): a foot thicker than its upright (measured +9.5 % for 5 and 3 mm) and an angle between the legs
   below 90° (measured +10.8 % for 60°). No better method for them in 0.9.6. Beyond that it is more, and
   the note says the larger figure: +13.7 % for 6 and 3 mm, +23.5 % for 8 and 3 mm, +21 % for 45°, +47 % for
-  30°. The owner has not been asked about these yet.
+  30°. Owner decision 2026-12-25 for these: "Just show a note". The run does not stop.
 - **Twisted beams with an open section** (I, channel) held at an end get extra stress there (held
   warping). 0.9.6 does not calculate it. When it matters, the results and the report **warn with a
   number**: they name the beam and give an estimate of the extra stress ("about 10 MPa more at the held
@@ -1141,6 +1141,114 @@ section wins.
   thickness, beam end hinges, and the force and moment graphs.
 - **Examples:** two new ones with a short tour: a sheet metal bracket as a shell, and a small tube frame
   drawn as beams.
+
+**As built (#371; details chosen by Claude).**
+- **Toolbar:** a new group with **Shell** and **Beams**, stacked, between New study and Material; in
+  both modes, grey with "3D studies only" in a 2D study. Also: right-click a face → "Make a shell
+  from this face"; right-click a Part row → "Calculate as a shell…", "Change the shell…",
+  "Calculate as a solid again".
+- **Shell editor:** one row per face (name, thickness box with the measured value in grey, ×),
+  "All faces … Set all" for several faces, the reader's notes and what would lose faces below.
+  While it is open the CAD shape is shown; after OK the sheet with its thickness. "Surface is the
+  middle / top / bottom" (Advanced, surfaces from a file) is one choice for all picked faces.
+- **CAD files:** a file with surfaces or lines opens the Import window: solids ticked at the start
+  when there are any, one tick for all surfaces with one thickness for them (change single faces
+  afterwards), one tick for all lines, and the reader's messages under the list. A file with solids
+  only imports as before.
+- **Beams editor:** clicks put points on a drawing plane (X–Y, X–Z or Y–Z at a typed height) with a
+  grid; positions are rounded to 1 mm (0.1 in). "Join each new point to the one before" is on.
+  A click on a beam picks it; its cross-section, turn and hinges are changed in the editor. A point
+  typed on the middle of a line is named, with a button that divides the line there. OK is one
+  undo step.
+- **Cross-section editor:** kind, name (made from the sizes when left empty), sizes and a picture.
+  "New cross-section…" in the Beams editor comes back to it.
+- **Turning a section** and **end hinges** show in Advanced mode, and in Simple mode when already
+  set.
+- **Fixtures and loads on beams:** Fixed, Prescribed displacement, Force and Torque take clicked
+  beams or points of one frame (a torque: points only); Force and Torque also edges of a shell.
+- **Work tree:** a shell has a line "Shell, 2 mm" under the part; folders **Beams** (frames, their
+  beams) and **Cross-sections**; **Joints** shows also for one shell with joints, or shells with
+  beams. A frame's menu: Edit, Rename, Material, Replace with a newer STEP file, Remove from this
+  study, Delete.
+- **Mesh editor:** in a study with a shell, "Shells: Draft / High quality"; "Element" is then for
+  the solids.
+- **Design study:** "Setting to vary" also lists the thickness of each shell of the study (all
+  faces; faces that share a thickness; single faces up to 12) and every size of each cross-section
+  that its beams have. A row whose value changes which joints there are says so under the table
+  ("Run 2: joint … is gone …").
+- **Number boxes** of the shell, beam and cross-section editors are as wide as their number.
+  Lengths are shown rounded (mm: 3 decimals, inch: 5, m: 6); the stored value stays exact
+  while the box is not changed. A new cross-section in an inch project starts with round
+  inch sizes.
+- **An unfinished drawing of beams** is not lost by accident: "Beams" again keeps it, Ctrl+Z
+  and Ctrl+Y take its last step back and forward, and another editor, New, Open or closing
+  the window first ask "Keep the beams you are drawing?" (OK / Discard / Stay). Cancel does
+  not ask. In a project without a study, OK makes one in the same undo step.
+- New beams go into the study that is shown when OK is clicked, and the editor says which
+  ("OK adds these beams to study 'x'", or that OK makes Study 1). Boxes of an open shell,
+  cross-section or beams editor are rewritten when the units change. An editor panel ends
+  above the Studies area and the status bar and scrolls.
+- A box that holds no number ("1,5", "abc") says so and places or turns nothing. OK and
+  Cancel of the Beams editor stay in sight; the list of points and lines scrolls by itself.
+- **Deleting beams** (menu of the beams, also of the grey rows "(not in this study)") takes
+  them out of their studies in one undo step; it is refused, naming the user, while a fixture,
+  load, joint made by hand or design study uses them. Deleting the last line deletes the
+  beams.
+- On screen the things drawn are called **beams**, never "frame" (command and file names
+  keep "frame"). A part and beams from one file are called "name surfaces" and "name lines",
+  and joints on beams name both sides ("Beams 'x' point 2 – Part 'y' face 1").
+- A study without solids offers no solid element choice and no "Draft (Tet4)".
+- Pictures of these screens: `docs/screenshots/0.9.6-*.png`, made with
+  `SIMPLESIM_THIN=shell-editor|shell|import|tree|beams|section|load|mesh|menu|question|design` (add `-dark`) and
+  `simplesim --screenshot out.bmp`.
+
+**As built (#372, result screens; details chosen by Claude).**
+- **Side of the sheets:** the list "Side of the sheets:" at the top of the Results tab (Advanced):
+  Highest of both sides, Top, Middle, Bottom. A view choice for the session, not saved, no command;
+  Simple mode always shows the highest of both sides. The colour bar's title ends with "highest of
+  both sides", "top side", "middle" or "bottom side" ("sheets: …" when the study has solids too).
+  Plots of movement, mesh quality and error estimate have no sides.
+- **Drawing:** both faces of a sheet show the chosen side. Beams have their real outline, ends
+  closed. In the deformed shape every corner moves by its turn and movement. Mesh quality and error
+  estimate draw what has no value grey. Iso / clip is refused, with a message, for studies with
+  shells or beams. Mesh quality is worked out for solids only.
+- **Graphs:** "Graphs along a beam…" in the Results tab (Advanced) opens a window "Forces along a
+  beam": Pull, Shear (along y and z), Bending moment (about y and z), Torque, each with its highest
+  and lowest value marked and written under it. A beam is chosen in the list or by clicking it.
+  "Go on along the straight line" (on at the start) also takes the beams that go on in a straight
+  line where exactly two meet, so that a load there shows as a step.
+- **Warnings:** the plot's name and the line with the highest and lowest value come first.
+  Under them the warnings for Simple mode, in both modes, under a header "N warnings" (open at
+  the start) in a box of about 120 points that scrolls, so that they never push the result or
+  the plot list out of sight. Under the box, when the display units changed after the run, the
+  line that says in which units the warnings are. Advanced adds "All warnings and notes". Simple mode leaves the other shell and beam notes out of
+  "Notes about this run" and of the parts' notes.
+- **Report:** set-up and plot pictures draw sheets and beams; a report made in Advanced mode (and
+  from the command line or an AI program) has graphs for up to 6 straight rows of beams, those with
+  the highest stress. Plot pictures show the highest of both sides. "Model" says what the study
+  is made of ("3D shells and beams"); a force says "on the point", "shared between the beams"
+  and so on. The CSV export says that sheet stress is the higher of both sides.
+- **Picked points:** a point on a sheet or a beam keeps what was clicked (the side of the
+  sheet, the place on the cross-section). The table shows the clicked place on the surface and
+  reads what the probe reads, also after a new run. Nothing is saved with the project.
+- **Numbers that are only rounding** read 0: below a billionth of the plot's highest value (a
+  stress of a beam: below a millionth of the highest stress of the beams); in the graphs below
+  a millionth of the largest force or moment anywhere in the group of beams. The report of a study
+  with shells or beams reads the same way, and so do the forces and moments of joints and
+  connectors in the Results tab and in every report (below a billionth of the largest of their
+  kind). A factor of safety
+  is never rounded.
+- **Joint along a beam:** the graphs go in vertical steps there, and a kept point on a step
+  keeps its side of it.
+- **Section view:** a study with shells or beams adds "Sheets and beams get no cut face, so a
+  solid bar looks hollow."
+- **Compare** shows the same values as the single view, with the side of the sheets chosen there,
+  and its colour bar says which. Where a sheet meets a solid, every pane reads the body that was
+  clicked. Compare always shows all parts. Beams that overlap at a corner are
+  drawn a hair (at most 0.2 %) thinner one than the other, so that the picture does not speckle.
+- Pictures: `docs/screenshots/0.9.6-results-*.png` and `0.9.6-graphs*.png`, made with
+  `SIMPLESIM_THIN=results-sheet|results-sheet-side|results-beams|results-beams-advanced|results-shapes|graphs|graphs-cantilever`
+  (add `-dark`) and `simplesim --screenshot out.bmp`.
 
 ## Section view
 One cutting plane normal to X, Y or Z, moved with a slider or a typed position, with a flip

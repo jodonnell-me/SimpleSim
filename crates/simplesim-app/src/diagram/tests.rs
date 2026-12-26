@@ -9,17 +9,7 @@ use simplesim_core::{
     Command, FixtureKind, ForceDirection, ForceDistribution, LoadKind, Target, Vec3,
 };
 
-pub(crate) fn gmsh_ready() -> bool {
-    if simplesim_mesh::is_available() {
-        return true;
-    }
-    assert!(
-        !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-        "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-    );
-    eprintln!("SKIPPED: the Gmsh library is not available");
-    false
-}
+pub(crate) use crate::testing::gmsh as gmsh_ready;
 
 /// A 100 x 10 x 10 mm bar along X, fixed at x = 0 with 1000 N pulling down (-Z) at x = 100.
 pub(crate) fn cantilever() -> (Document, RunResults) {

@@ -177,7 +177,8 @@ impl RunWorker {
         let control = RunControl::new();
         let worker_control = control.clone();
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
+        // A thread that cannot start drops the sender, which the window notices.
+        let _ = simplesim_mesh::background::spawn("run", move || {
             // The window may have closed the run already: nobody is listening then.
             let _ = tx.send(work(&worker_control));
         });
@@ -345,6 +346,11 @@ impl SimpleSimApp {
         };
         if self.design.is_running() {
             self.error = Some(crate::design::BUSY.into());
+            return;
+        }
+        if crate::shell_measure::is_busy(self) {
+            self.status_note =
+                "Still measuring the thickness of a shell. Run again when that is done.".into();
             return;
         }
         if crate::joint_search::waiting(self) {
@@ -535,6 +541,13 @@ impl SimpleSimApp {
                         .and_then(|r| r.mesh.nodes.get(node))
                         .copied()
                         .unwrap_or(point);
+                    // While the graphs along beams are open, a click on a beam chooses it.
+                    if self.beam_graphs.open
+                        && let Some(crate::results::thin_draw::DrawnOn::Beam(frame, beam, _)) =
+                            (self.results.thin_drawn()).and_then(|d| d.on.get(node).copied())
+                    {
+                        self.beam_graphs.beam = Some((frame, beam));
+                    }
                     if !crate::diagram::take_pick(self, at) {
                         self.results.set_probe(node, point, value);
                     }
@@ -547,6 +560,8 @@ impl SimpleSimApp {
         let hidden = crate::editors::is_open(self)
             || self.measure.open
             || self.setup.choose_bodies.is_some();
+        let advanced = self.settings.mode == crate::settings::UiMode::Advanced;
+        self.results.set_advanced(advanced);
         self.results
             .sync(self.doc.project(), &mut self.view, color_map, hidden);
         crate::fine::view::after_sync(self);

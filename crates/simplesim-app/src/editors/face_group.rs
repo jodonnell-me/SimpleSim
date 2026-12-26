@@ -240,6 +240,20 @@ pub fn rename_window(app: &mut SimpleSimApp, ctx: &egui::Context) {
         .is_some()
     {
         "Rename fine model"
+    } else if app
+        .doc
+        .project()
+        .frame(simplesim_core::FrameId(dialog.id))
+        .is_some()
+    {
+        "Rename beams"
+    } else if app
+        .doc
+        .project()
+        .cross_section(simplesim_core::CrossSectionId(dialog.id))
+        .is_some()
+    {
+        "Rename cross-section"
     } else {
         "Rename face group"
     };

@@ -295,6 +295,18 @@ fn target_properties() -> Value {
     })
 }
 
+/// The arguments of a load or fixture on a frame of beams.
+fn frame_properties() -> Value {
+    json!({
+        "frame": {"description": "A set of beams (\"frame\"; name or id), with beams or points instead of faces.",
+            "oneOf": [{"type": "integer"}, {"type": "string"}]},
+        "beams": {"type": "array", "items": {"type": "integer"},
+            "description": "Beam numbers of the frame: the load or fixture is along their whole length."},
+        "points": {"type": "array", "items": {"type": "integer"},
+            "description": "Point numbers of the frame."},
+    })
+}
+
 /// The tool list for `tools/list`.
 pub(crate) fn definitions() -> Vec<Value> {
     let mut fixture = target_properties();
@@ -319,6 +331,7 @@ pub(crate) fn definitions() -> Vec<Value> {
         }),
     );
     merge(&mut fixture, crate::format7::fixture_properties());
+    merge(&mut fixture, frame_properties());
     let mut load = target_properties();
     merge(
         &mut load,
@@ -343,6 +356,12 @@ pub(crate) fn definitions() -> Vec<Value> {
         }),
     );
     merge(&mut load, crate::format7::load_properties());
+    merge(&mut load, frame_properties());
+    merge(
+        &mut load,
+        json!({"edges": {"type": "array", "items": {"type": "integer"},
+            "description": "Edge numbers of a part calculated as a shell, instead of faces: a force (with a direction) or torque along them."}}),
+    );
     let material_properties = json!({
         "name": {"type": "string"},
         "youngs_modulus": quantity_schema("Young's modulus (not needed with orthotropic: E1 is used)"),
@@ -470,10 +489,11 @@ pub(crate) fn definitions() -> Vec<Value> {
         ),
         tool(
             "set_mesh",
-            "Sets the mesh of a study: draft (linear) or high quality (quadratic) elements, and the size (a length, or \"auto\").",
+            "Sets the mesh of a study: draft (linear) or high quality (quadratic) elements, and the size (a length, or \"auto\"). Parts calculated as shells have high-quality elements unless shell_quality is draft.",
             json!({
                 "study": study_schema(),
-                "quality": {"type": "string", "enum": ["draft", "high"]},
+                "quality": {"type": "string", "enum": ["draft", "high"], "description": "Elements of the solids."},
+                "shell_quality": {"type": "string", "enum": ["draft", "high"], "description": "Elements of the parts calculated as shells."},
                 "size": {"description": "\"auto\" or a length like {\"value\": 5, \"unit\": \"mm\"}."},
             }),
             &[],
@@ -524,6 +544,8 @@ pub(crate) fn definitions() -> Vec<Value> {
     defs.push(crate::report_tool::definition());
     defs.extend(crate::format7::definitions());
     defs.extend(crate::assembly_tools::definitions());
+    defs.extend(crate::thin_tools::definitions());
+    defs.push(crate::thin_report::definition());
     defs.extend(crate::query::definitions());
     defs.extend(crate::splits_tools::definitions());
     defs.extend(crate::fine_tools::definitions());
@@ -560,6 +582,12 @@ pub(crate) fn call(state: &mut State, name: &str, args: &Value) -> ToolResult {
 fn dispatch(state: &mut State, name: &str, args: &Value) -> ToolResult {
     match name {
         "list_bodies" => crate::assembly_tools::list_bodies(state.project(), args, Path::new("")),
+        "list_cad_items" => crate::thin_tools::list_cad_items(args, Path::new("")),
+        "list_joints" => crate::thin_tools::list_joints(state.project(), args),
+        "beam_results" => crate::thin_report::beam_results(&*state, args),
+        other if crate::thin_tools::is_tool(other) => {
+            crate::thin_tools::run(&mut state.session, other, args, Path::new(""))
+        }
         other if crate::assembly_tools::is_tool(other) => {
             crate::assembly_tools::run(&mut state.session, other, args, Path::new(""))
         }
@@ -702,6 +730,13 @@ fn study_id_at(project: &Project, args: &Value, key: &str) -> Result<StudyId, St
 
 /// The target of a fixture or load: the faces (or face group) given in `args`.
 fn face_target(project: &Project, study: StudyId, args: &Value) -> Result<Target, String> {
+    if let Some(target) = crate::thin_tools::frame_target(project, args)? {
+        return Ok(target);
+    }
+    // Edges of a shell; core refuses a load on the edges of a solid.
+    if let Some(list) = present(args, "edges") {
+        return edge_target(project, study, args, list);
+    }
     if let Some(group) = present(args, "face_group") {
         let id = group
             .as_u64()
@@ -739,7 +774,7 @@ fn edge_target(
 ) -> Result<Target, String> {
     if present(args, "faces").is_some() || present(args, "face_group").is_some() {
         return Err(
-            "Give either \"edges\" or faces, not both. Add a second fixture for the other.".into(),
+            "Give either \"edges\" or faces, not both. Add a second one for the other.".into(),
         );
     }
     let part = crate::assembly_tools::study_part(project, study, args)?;
@@ -998,7 +1033,7 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
         .map(|m| json!({"id": m.id.0, "name": m.name}))
         .collect();
     let problems: Vec<String> = p.validate().into_iter().map(|x| x.message).collect();
-    let data = json!({
+    let mut data = json!({
         "name": p.name,
         "display_units": units_name(u),
         "file": state.file(),
@@ -1009,6 +1044,7 @@ pub(crate) fn project_info(state: &dyn Reader) -> (String, Value) {
         "sections": sections, "edge_groups": edge_groups,
         "problems": problems,
     });
+    crate::thin_report::add_project_data(p, &mut data);
     (
         format!(
             "Project '{}': {} part(s), {} study(ies).",
@@ -1985,6 +2021,13 @@ pub(crate) fn mesh_command(project: &Project, args: &Value) -> Result<Command, S
             other => return Err(format!("Unknown quality '{other}'. Use draft or high.")),
         };
     }
+    if let Some(q) = optional_str(args, "shell_quality")? {
+        settings.draft_shells = match q {
+            "draft" => true,
+            "high" => false,
+            other => return Err(format!("Unknown quality '{other}'. Use draft or high.")),
+        };
+    }
     match present(args, "size") {
         None => {}
         Some(Value::String(s)) if s == "auto" => settings.size = MeshSize::Auto,
@@ -2146,6 +2189,10 @@ fn headline(summary: &Value) -> String {
         get("max_von_mises"),
         get("max_displacement")
     );
+    for w in summary["warnings"].as_array().into_iter().flatten() {
+        text.push_str(" WARNING: ");
+        text.push_str(w.as_str().unwrap_or_default());
+    }
     for m in summary["adaptive"]["messages"]
         .as_array()
         .into_iter()
@@ -2255,7 +2302,8 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
     });
     let assembly =
         (r.assembly.as_deref()).map(|a| crate::assembly_report::results_data(project, a));
-    json!({
+    let thin = (r.thin.as_deref()).map(|t| crate::thin_report::results_data(project, t));
+    let mut out = json!({
         "study": {"id": study.0, "name": name},
         "assembly": assembly,
         "adaptive": adaptive,
@@ -2280,5 +2328,14 @@ fn summarize(units: DisplayUnits, project: &Project, study: StudyId, r: &RunResu
         "all_checks_ok": r.checks.all_ok(),
         "mesh_seconds": r.mesh_seconds,
         "solve_seconds": r.solve_seconds,
-    })
+    });
+    if let Some(note) = r.units_note(units) {
+        out["units_note"] = json!(note);
+    }
+    // Studies of solids only reply as before.
+    if let Some(thin) = thin {
+        out["warnings"] = thin["warnings"].clone();
+        out["shells_and_beams"] = thin;
+    }
+    out
 }

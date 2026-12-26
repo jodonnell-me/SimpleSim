@@ -607,7 +607,7 @@ fn a_mesher_for_one_solid_gets_no_shell_and_no_frame() {
     .unwrap();
     let why = run(&s, study).to_string();
     assert!(
-        why.contains("1 beam of frame 'Rack' has no cross-section"),
+        why.contains("1 beam of beams 'Rack' has no cross-section"),
         "{why}"
     );
 }

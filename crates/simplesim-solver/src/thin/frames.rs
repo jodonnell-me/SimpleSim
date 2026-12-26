@@ -187,7 +187,7 @@ impl<'a> Thin<'a> {
         let mesh = self.mesh;
         for m in &mesh.beams.frames {
             let missing =
-                || SolveError::Numerical("a frame of the mesh is not in the study.".into());
+                || SolveError::Numerical("beams of the mesh are not in the study.".into());
             let frame = project.frame(m.frame).ok_or_else(missing)?;
             let who = format!("Beams '{}'", frame.name);
             let material = (project.frame_material(study, frame.id))

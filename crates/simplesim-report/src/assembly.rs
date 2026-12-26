@@ -6,6 +6,7 @@ use simplesim_core::assembly::{BoltSize, BoltStrength, Connector, ConnectorKind,
 use simplesim_core::assembly_results::{
     AssemblyResults, FASTENER_FORMULA, FASTENER_LIMITS, FASTENER_SOURCE, JointMethod,
 };
+use simplesim_core::noise::JointNoise;
 use simplesim_core::run::RunResults;
 use simplesim_core::units::Quantity;
 use simplesim_core::{Material, Project, Study, Target};
@@ -25,10 +26,7 @@ fn value(project: &Project, q: Quantity, v: f64) -> String {
 
 fn vector(project: &Project, q: Quantity, v: [f64; 3]) -> String {
     let units = project.display_units;
-    let [x, y, z] = v.map(|c| {
-        let c = if c.abs() < 1e-9 { 0.0 } else { c };
-        number(units.to_display(q, c))
-    });
+    let [x, y, z] = v.map(|c| number(units.to_display(q, c)));
     format!("{x}, {y}, {z}")
 }
 
@@ -246,6 +244,7 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
         return Vec::new();
     };
     let units = project.display_units;
+    let noise = JointNoise::of(a, &results.mesh.nodes);
     let force = units.unit_label(Quantity::Force);
     let moment = units.unit_label(Quantity::Moment);
     let mut blocks = vec![
@@ -257,10 +256,15 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
          areas near joint edges and connectors."
             .into(),
     ));
-    if let Some(s) = a.highest_stress_elsewhere {
+    // With shells and beams the parts' own numbers know the peaks between the nodes of beams.
+    let elsewhere = match &results.thin {
+        Some(t) => t.highest_stress_away_from_joints().map(|p| p.value),
+        None => a.highest_stress_elsewhere.map(|at| at.value),
+    };
+    if let Some(s) = elsewhere {
         blocks.push(Block::Text(format!(
             "Highest stress away from joints and connectors: {}.",
-            value(project, Quantity::Stress, s.value)
+            value(project, Quantity::Stress, s)
         )));
     }
     if !a.joints.is_empty() {
@@ -279,11 +283,19 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                         JointMethod::SharedMesh => "one shared mesh",
                         JointMethod::Tied => "meshes tied by calculation",
                     };
+                    // Edges and beams on a sheet have a length, not an area.
+                    let how = match j.length {
+                        Some(l) => format!(
+                            "{how}, joined length {}",
+                            value(project, Quantity::Length, l)
+                        ),
+                        None => how.to_string(),
+                    };
                     vec![
                         j.name.clone(),
                         j.names[0].clone(),
-                        vector(project, Quantity::Force, j.force),
-                        vector(project, Quantity::Moment, j.moment),
+                        vector(project, Quantity::Force, noise.force(j.force)),
+                        vector(project, Quantity::Moment, noise.moment(j.moment)),
                         format!(
                             "{}, {how}, gap {}",
                             j.kind.label(),
@@ -320,8 +332,8 @@ pub fn results(project: &Project, results: &RunResults) -> Vec<Block> {
                         vec![
                             c.name.clone(),
                             on.map_or_else(|| "the ground".to_string(), |p| p.name.clone()),
-                            vector(project, Quantity::Force, e.force),
-                            vector(project, Quantity::Moment, e.moment),
+                            vector(project, Quantity::Force, noise.force(e.force)),
+                            vector(project, Quantity::Moment, noise.moment(e.moment)),
                         ]
                     })
                 })

@@ -1,4 +1,4 @@
-# SimpleSim 0.9.5 (test release)
+# SimpleSim 0.9.6 (test release)
 
 This is a test release. Please try it. Tell us what goes wrong. The list of known limits
 is at the end of these notes.
@@ -20,6 +20,7 @@ is at the end of these notes.
 - Make your own coordinate systems, for load and fixture directions and for results.
 - Group faces into face groups.
 - Split a face, so that a load or a fixture can act on a part of it.
+- Calculate thin parts as **shells** and long parts as **beams** (3D only).
 - Put several parts in one 3D study. Move and turn them, and give each its own material.
 - Look closer at a hole or corner with a fine model: a small area with a much finer mesh.
 - Join parts where their faces meet, and connect them with bolts, pins, springs and rigid
@@ -83,12 +84,57 @@ is at the end of these notes.
 ### Help and examples
 
 - The **Start page** opens when SimpleSim starts without a file.
-- Ten examples are ready to run. Each one opens as a new copy, with a short guided tour.
+- Twelve examples are ready to run. Each one opens as a new copy, with a short guided tour.
 - The help window has pages for each part of the program, with a search box. Press **?**
   or **F1**.
 - Hover over a button to see what it does. Press **F1** to open its help page.
 - If SimpleSim stops by accident, it offers to restore your last work the next time you
   start it.
+
+## What is new in 0.9.6
+
+Shells and beams: a much quicker way to calculate thin parts and frames.
+
+- **Shell.** A thin part (sheet metal, a tank, a thin wall) is calculated as a surface with a
+  thickness. Click **Shell** and pick the faces on one side of the part. SimpleSim measures the
+  thickness; you can type another. A STEP or IGES file with surfaces works too.
+- **Beams.** Tubes, bars and profiles are calculated as lines with a cross-section.
+  Click **Beams**, place points and join them, and type the sizes of the section. A CAD file with
+  lines works too.
+- **Together.** Beams work with shells, and shells with solids. Beams cannot be joined to solids.
+- **Results.** Sheets show the higher of their two sides. Beams are drawn with their real shape.
+  In Advanced mode you also get the top, middle and bottom of a sheet, and graphs of the forces
+  along a beam.
+- **Warnings.** A sheet or beam that is less than 10 times as long as thick gets a warning; below
+  3 times the run stops and tells you to use a solid. Other warnings say where the stress or the
+  movement can be larger than shown.
+- **Two new examples**, "Sheet metal bracket" and "Small tube frame", with tours, and new Help
+  pages on shells, beams, the graphs and the limits.
+- **Command line and AI.** Both can make shells and beams and read their results.
+- **Project files:** projects saved by 0.9.6 use file version 12. 0.9.5 and older projects open as
+  before. 0.9.5 cannot open a project saved by 0.9.6.
+
+### Accuracy in 0.9.6
+
+Studies with solids only give the same results as before. Shells and beams were checked against
+textbook formulas and against solid models (details in `docs/BENCHMARKS.md`):
+
+- **Plates, tanks and a bent bracket** as shells: mostly within 2 % of theory or of the solid
+  model. At the held edge of a tube the stress can read up to about 8 % low.
+- **Folded sheets:** the movement is mostly within 5 % of solid models when the legs are 10 times
+  as long as thick. It is 10 % to 47 % too large for sharp angles or a thick foot with a thin
+  upright, see "Known limits".
+- **Joints** of sheets and beams: mostly within 6 % of solid models. A thick bar standing on a
+  thin plate can move 12 % too much. With draft elements a post on a sheet can move up to 14 %
+  too little.
+- **Thin-walled tubes joined as beams** can move much more than calculated, because their walls give
+  way. At a corner of two short, thin-walled tubes the real movement can be twice the calculated
+  one. Where one tube stands on the side of another it can be more than 3 times. SimpleSim warns
+  about such places; it has a number only for some simple corners.
+- **Pressure on a curved or folded sheet** acts on the side of the real sheet that it pushes on,
+  wherever the drawn surface is. Parts that are joined edge to edge count as one closed shape. A
+  force per area with a direction keeps exactly that direction. Advanced mode shows a note when
+  the load differs by more than 1 % from the pressure times the drawn area.
 
 ## What is new in 0.9.5
 
@@ -348,21 +394,46 @@ These are the fixes from your list after trying 0.9.0.
 
 ## Not in this release
 
-The plan after 0.9.5 is below. The order can change after your comments.
+The plan after 0.9.6 is below. The order can change after your comments.
 
-- **0.9.6:** shells and beams.
+- **Next:** we ask you what comes next.
 - **Later:** welds, natural vibration modes, buckling, heat (thermal) and thermal stress,
   nonlinear behaviour and contact, and fluid flow (CFD).
 
 ## Known limits
 
+- **Shells and beams:** 3D studies only. Beams cannot be joined to solids. No buckling check: a
+  thin part that is pushed on can fold long before its stress is high. No iso or clip plots. No
+  standard steel profiles, and no middle surface made from a thin solid by itself.
+- **Shells and beams:** no shear and moment diagram (for drawn beams use **Graphs along a
+  beam**). With only shells and beams you can keep points on the plot, but the tool for values
+  along a line does not work. No fine models.
+- **Adaptive meshing** refuses draft shells. Set the shells to High quality.
+- **Adaptive meshing of solids** can stop just above the target error, with the message that no
+  area is left that a finer mesh would improve. Look at the error that it shows.
+- **One shell part with two thicknesses** moves too much where the two meet at a corner: 12 % to 40 %
+  in our tests. A note tells you the estimate. One tested shape has no note: a round pot with a
+  4 mm wall and a 12 mm lid (12 % too much). Two parts with a joint are more exact (up to 6 %) if
+  the lid ends at the wall. If a thick lid goes beyond a thin wall, they move 13 % to 15 % too much,
+  and not every such shape has a note.
+- **A sheet that goes only a little way into a solid** (about one sheet thickness) moves up to 11 %
+  too much. There is no note. Draw it to the surface, or at least 1.5 thicknesses deep.
+- **Large elements at a T joint** of shells (40 mm in our test) make it 10 % to 12 % too stiff. There
+  is no note. Use a smaller element size there.
+- **Draft shells at a fold** can show up to about 22 % too little stress. Use High quality.
+- **Some bracket shapes on a solid block** move too much: a foot thicker than the upright, or less
+  than 90 degrees between the legs. Our tests with a 3 mm upright gave 10 % for a 5 mm foot, 14 %
+  for 6 mm and 24 % for 8 mm. An angle of 60 degrees gave 11 %, 45 degrees 21 % and 30 degrees
+  47 %. The results have a note. Use a solid for such a bracket if the movement is important.
+- **Twisted open beam sections** (I, channel) held at an end: the extra stress there is only
+  estimated, and warned about.
 - **Fine models:** 3D studies with one part and no connectors only. They do not work in 2D
   studies or with assemblies. They do not work with soft springs. The box has its sides along
   X, Y and Z. The fine model uses the same CAD shape as the full study.
 - **Fine models:** a passed cut check is no proof that the answer is right. The PDF report has
   no section on fine models. A design study does not run them.
 - **Assemblies:** 3D studies only. There is no contact and no friction. A study with several
-  parts or a connector cannot use split lines or a design study, and has no welds.
+  parts or a connector cannot use split lines, and has no welds.
 - **Measure** reads one part at a time. It cannot measure from one part to another.
 - **Very big models** may not fit in the memory of your computer. SimpleSim then says
   "too big for the memory on this computer" and suggests a larger element size.
@@ -403,6 +474,6 @@ The plan after 0.9.5 is below. The order can change after your comments.
    You need a free GitHub account. Click **New issue**.
 2. Write the steps you took, one step per line.
 3. Write what you expected, and what happened instead.
-4. Write the version: 0.9.5.
+4. Write the version: 0.9.6.
 5. If you can, attach the project file (`.ssim`) or a picture of the screen.
    Remove any private information first. Anyone can read an issue.

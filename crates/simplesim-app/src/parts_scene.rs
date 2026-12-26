@@ -74,16 +74,34 @@ pub fn shown(app: &SimpleSimApp) -> Option<Shown> {
         });
     }
     let project = app.doc.project();
-    let all = assembly_parts(project, app.doc.active_study());
-    if all.is_empty() {
+    let mut all = assembly_parts(project, app.doc.active_study());
+    // A study with a shell or beams is drawn as a scene too, also with one part.
+    if crate::thin_scene::in_use(app) {
+        if all.is_empty() {
+            all = (app
+                .doc
+                .active_study()
+                .map(Study::parts)
+                .unwrap_or_default()
+                .into_iter())
+            .filter(|id| project.part(*id).is_some())
+            .collect();
+        }
+        all.extend(
+            (crate::thin_scene::frames(app).iter()).map(|f| crate::thin_scene::frame_part(f.id)),
+        );
+    }
+    if all.is_empty() && !crate::thin_scene::in_use(app) {
         return None;
     }
     let mut ready = Vec::new();
     let mut message = None;
     for id in &all {
         let typed = preview_of(app, *id);
+        let thin = app.thin.get(*id).map(|d| PartState::Ready(Arc::clone(d)));
         match typed
             .map(PartState::Ready)
+            .or(thin)
             .as_ref()
             .or_else(|| app.parts.get(*id))
         {
@@ -115,7 +133,7 @@ pub fn shown(app: &SimpleSimApp) -> Option<Shown> {
             see_through: view.see_through.contains(&id),
         })
         .collect();
-    if parts.is_empty() && message.is_none() {
+    if parts.is_empty() && !all.is_empty() && message.is_none() {
         message = Some((
             "All parts are hidden. Right-click a part in the work tree and choose Show all."
                 .to_string(),
@@ -132,7 +150,12 @@ pub fn shown(app: &SimpleSimApp) -> Option<Shown> {
 pub fn symbols(project: &Project, study: &Study, scene: &AssemblyScene) -> Vec<Symbol> {
     let mut out = Vec::new();
     for part in &scene.parts {
-        let mut own = symbols_for(project, study, part.id, &part.display);
+        let frame = simplesim_core::FrameId(part.id.0);
+        let mut own = if project.part(part.id).is_some() {
+            symbols_for(project, study, part.id, &part.display)
+        } else {
+            crate::view3d::symbols::frame_symbols(project, study, frame)
+        };
         for symbol in &mut own {
             symbol.anchor += part.offset;
         }

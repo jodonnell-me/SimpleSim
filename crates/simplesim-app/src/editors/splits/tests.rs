@@ -14,17 +14,7 @@ use crate::editors::load::{LoadChoice, LoadEditor};
 use crate::editors::section::{SectionPanel, StudyType, compute};
 use crate::editors::split_line::{PlaneWay, SplitLineEditor, Way};
 
-fn gmsh_ready() -> bool {
-    if simplesim_mesh::is_available() {
-        return true;
-    }
-    assert!(
-        std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-        "Gmsh is required (SIMPLESIM_REQUIRE_GMSH) but could not be loaded"
-    );
-    eprintln!("SKIPPED: the Gmsh library is not available");
-    false
-}
+use crate::testing::gmsh as gmsh_ready;
 
 fn app_with_plate() -> SimpleSimApp {
     let bytes = build_step(&Solid::cuboid([0.0; 3], [40.0, 30.0, 10.0])).unwrap();

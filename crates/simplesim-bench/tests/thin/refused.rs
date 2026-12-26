@@ -64,7 +64,7 @@ fn what_is_missing_is_said() {
     let f = m.frame("Arm", &[[0.0; 3], [100.0, 0.0, 0.0]], vec![bare]);
     m.fix(points(f, &[1]), FixtureKind::Fixed);
     m.force(points(f, &[2]), [0.0, 0.0, -10.0]);
-    says(&m, "1 beam of frame 'Arm' has no cross-section");
+    says(&m, "1 beam of beams 'Arm' has no cross-section");
 
     let m = Model::new();
     arm(&m, [[0.0; 3], [100.0, 0.0, 0.0]]);
@@ -348,7 +348,7 @@ fn a_frame_on_a_solid_is_not_told_to_be_joined() {
     m.force(points(f, &[2]), [1.0, 0.0, 0.0]);
     let why = m.refused();
     println!("{why}");
-    assert!(why.contains("The frame 'Post' is not held") && !why.contains("Add a joint"));
+    assert!(why.contains("The beams 'Post' are not held") && !why.contains("Add a joint"));
     assert!(why.contains("beams cannot be joined to a solid"));
 }
 

@@ -2,6 +2,58 @@
 
 All notable user-visible changes. Newest first.
 
+## v0.9.6 — shells and beams
+- **Shells (#362 to #364, #371).** A thin part can be calculated as a surface with a thickness.
+  Make one from picked faces of a thin solid (the thickness is measured and can be changed), or
+  import a STEP or IGES file with surfaces. Sheets that touch are joined by themselves, and each
+  joint is in the work tree. Shells start at high quality, and the automatic mesh is finer at held
+  edges of curved sheets.
+- **Beams (#361, #365, #371).** Tubes, bars and profiles can be drawn point by point or read
+  from the lines of a CAD file. Sections have typed sizes. A beam end can be a hinge
+  (Advanced mode).
+- **Deleting and leaving (#371).** Beams can be deleted from the work tree, unless a load, a
+  fixture, a hand-made joint or a design study uses them. Leaving a half-drawn set of beams asks
+  "Keep the beams you are drawing?".
+- **Together (#366, #368).** Beams with shells and shells with solids work in one study, bolts and
+  pins go through holes in shells, and beams with solids are refused.
+- **Pressure on a curved or folded sheet (#365).** The pressure acts on the side of the real sheet
+  that it pushes on, wherever the drawn surface is. Parts that are joined edge to edge count as one
+  closed shape. A force per area with a direction keeps exactly that direction. Advanced mode shows
+  a note when the load differs by more than 1 % from the pressure times the drawn area.
+- **Limits (#367).** Below about 10 times (size against thickness, or length against section height)
+  a run warns; below about 3 times it stops. Warnings also tell where the stress can be higher than
+  shown (twisted open beam sections held at an end) and where thin-walled tube corners give way.
+- **Adaptive meshing and design studies (#369, #370).** Adaptive meshing refines shells at high
+  quality; it refuses draft shells. A design study can vary the thickness of a shell and the sizes
+  of a beam section.
+- **Command line and AI tools (#373).** Both can import surfaces and lines, make shells, draw
+  beams, set sections and read the results; the report shows shells and beams.
+- **Result screens for shells and beams (#372).** Sheets are drawn with their thickness and show
+  the higher of both sides; Advanced mode adds a list with the top, the middle and the bottom.
+  Beams are drawn with their real cross-section, coloured by the result, also bent. Advanced mode
+  adds graphs of pull, shear, bending moment and torque along a beam. The warnings of the run are
+  in the Results tab, and the report has pictures, values and (made in Advanced mode) the graphs.
+- **Examples, tours and help (#374).** Two new examples, "Sheet metal bracket" (a shell) and
+  "Small tube frame" (beams), each with a short tour; Help pages on shells, beams, the graphs and
+  the limits; version 0.9.6.
+- **Project files.** File format 12: projects made with 0.9.5 and earlier open as before. Projects
+  saved by 0.9.6 do not open in 0.9.5.
+- **Not in this version.** Beams joined to solids, buckling, the automatic middle surface of a thin
+  solid, standard steel profiles, and iso or clip plots for shells and beams. No shear and moment
+  diagram in a study with shells or beams, and no fine models. In a study with only shells and
+  beams you can keep points on the plot, but the tool for values along a line does not work. The extra stress of a twisted open beam section at a held
+  end is only estimated.
+- **Known limits.** Some bracket shapes on a solid block move too much: a foot thicker than the
+  upright, or less than 90 degrees between the legs. Two shapes are about 10 % too high (foot 5 mm
+  and upright 3 mm; 60 degrees). Others are 14 % (6 and 3 mm), 24 % (8 and 3 mm), 21 % (45 degrees)
+  and 47 % (30 degrees) too high. The results have a note. One shell part with two thicknesses at a
+  corner moves 12 % to 40 % too much, with a note in nearly all tested shapes. Adaptive meshing of a solid can stop just
+  above the target error (#381).
+- **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
+  curved elements could be made for a part. Now the run goes on with a note, or stops and says what
+  to do: a smaller element size, or draft elements.
+- **Help** pages now show numbered steps as a list.
+
 ## v0.9.5 — fine models (2026-12-23)
 - **Fine models (#353 to #358).** A fine model is a small area of a part with its own much finer
   mesh. It moves at its cut faces as the full study moved there. Make one with **Look closer

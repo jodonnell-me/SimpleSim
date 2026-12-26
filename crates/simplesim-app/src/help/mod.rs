@@ -24,6 +24,11 @@ pub const PAGES: &[(&str, &str)] = &[
     ("import-part", "Import part"),
     ("parts", "Parts"),
     ("joints", "Joints"),
+    ("shells-and-beams", "Shells and beams"),
+    ("shells", "Shells"),
+    ("beams", "Beams"),
+    ("beam-graphs", "Forces along a beam"),
+    ("thin-limits", "Limits of shells and beams"),
     ("connectors", "Connectors"),
     ("new-study", "New study"),
     ("material", "Material"),
@@ -62,6 +67,14 @@ const SOURCES: &[(&str, &str)] = &[
     ("import-part", include_str!("../../help/import-part.md")),
     ("parts", include_str!("../../help/parts.md")),
     ("joints", include_str!("../../help/joints.md")),
+    (
+        "shells-and-beams",
+        include_str!("../../help/shells-and-beams.md"),
+    ),
+    ("shells", include_str!("../../help/shells.md")),
+    ("beams", include_str!("../../help/beams.md")),
+    ("beam-graphs", include_str!("../../help/beam-graphs.md")),
+    ("thin-limits", include_str!("../../help/thin-limits.md")),
     ("connectors", include_str!("../../help/connectors.md")),
     ("new-study", include_str!("../../help/new-study.md")),
     ("material", include_str!("../../help/material.md")),
@@ -176,7 +189,7 @@ fn clean_line(line: &str) -> String {
         Some(render::Block::Heading { spans, .. }) | Some(render::Block::Paragraph(spans)) => {
             render::plain(spans)
         }
-        Some(render::Block::List(items)) => {
+        Some(render::Block::List(items) | render::Block::Numbered(items)) => {
             items.first().map(|i| render::plain(i)).unwrap_or_default()
         }
         None => String::new(),

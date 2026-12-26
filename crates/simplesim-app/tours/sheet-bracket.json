@@ -1,0 +1,15 @@
+{
+  "id": "sheet-bracket",
+  "title": "Sheet metal bracket",
+  "summary": "A bent bracket of 2 mm steel sheet, calculated as a shell.",
+  "steps": [
+    { "target": "viewport", "text": "This bracket is bent from 2 mm sheet. It is calculated as a shell: a surface with a thickness. This tour does not change your project." },
+    { "target": "action.shell", "text": "Shell. It was made from a solid STEP file by clicking the faces on one side. SimpleSim measured the 2 mm." },
+    { "target": "tree.part", "text": "The part. The line under it says Shell, 2 mm. Right-click the part to change the thickness or calculate it as a solid." },
+    { "target": "tree.fixtures", "text": "Fixtures. The edges of the two screw holes are held fixed, as if screws hold the flat leg down." },
+    { "target": "tree.loads", "text": "Loads. A force of 30 N pushes the top edge of the upright leg sideways." },
+    { "target": "action.run", "text": "Run. Click Run. A shell runs far quicker than a fine solid mesh." },
+    { "target": "right-panel", "text": "Results. The highest stress is at the screw holes. There the sheet is held perfectly rigid, which real screws do not do. In the bend it is about 65 MPa." },
+    { "target": null, "text": "Limits. A shell wants a part at least 10 times as long as thick. The Help pages on shells say more." }
+  ]
+}

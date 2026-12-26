@@ -5,6 +5,12 @@ use crate::MeshError;
 use crate::import::TempFile;
 use crate::session::Session;
 
+/// Holds the process-wide Gmsh lock until what it gives is dropped, as a study that is being
+/// meshed does: for tests of what must not wait for it.
+pub fn hold_gmsh() -> Result<impl Sized, MeshError> {
+    Session::new()
+}
+
 fn export(
     build: impl FnOnce(&mut Session) -> Result<(), MeshError>,
     unit: &str,

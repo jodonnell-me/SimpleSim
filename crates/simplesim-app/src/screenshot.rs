@@ -479,6 +479,7 @@ pub fn deformed_from_env(value: Option<&str>) -> bool {
 /// shows the deformed shape at the suggested scale and the
 /// legend carries its "Shown N× larger" label; otherwise the shape is at true size.
 pub fn legend_for_results(
+    project: &simplesim_core::Project,
     results: &simplesim_core::run::RunResults,
     view: &mut ViewState,
     deformed: bool,
@@ -489,12 +490,32 @@ pub fn legend_for_results(
     if deformed {
         view.deform_scale = plots::rounded_scale(plots::suggested_scale(results));
     }
-    plots::plot_data(results, plot, criterion).map(|data| LegendSpec {
+    let mut spec = plots::plot_data(results, plot, criterion).map(|data| LegendSpec {
         plot,
         title: plots::legend_title(plot, criterion),
         range: data.range,
         deform: deformed.then(|| plots::deform_label(view.deform_scale)),
-    })
+    })?;
+    // Shells and beams: the range of what is drawn, and the side of the sheets.
+    if results.thin.is_some() {
+        spec.range = crate::results::thin_draw::draw(
+            results,
+            &crate::results::thin_draw::Materials::of(project, results),
+            plot,
+            criterion,
+            ColorMap::Viridis,
+            None,
+            Default::default(),
+            &crate::results::thin_draw::Shown::all(),
+        )?
+        .view
+        .range;
+        let sheets = results.thin.as_ref().is_some_and(|t| !t.shells.is_empty());
+        if sheets && crate::results::thin_draw::has_sides(plot) {
+            spec.title = format!("{}, highest of both sides", spec.title);
+        }
+    }
+    Some(spec)
 }
 
 /// The plot named by the `SIMPLESIM_PLOT` hook: `von-mises` (also when unset),
@@ -637,6 +658,14 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         // For checks: the split line and split point editors and the work tree folder (see
         // `screenshot_split`).
         return crate::screenshot_split::run(out, loaded, &text);
+    }
+    if let Ok(text) = std::env::var("SIMPLESIM_START") {
+        // For checks: the Start page (see `screenshot_start`).
+        return crate::screenshot_start::run(out, &text);
+    }
+    if let Ok(text) = std::env::var("SIMPLESIM_THIN") {
+        // For checks: the screens of shells and beams (see `screenshot_thin`).
+        return crate::screenshot_thin::run(out, &text);
     }
     if let Ok(text) = std::env::var("SIMPLESIM_PARTS") {
         // For checks: the screens of a study with several parts (see `screenshot_parts`).
@@ -781,6 +810,20 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
         )?;
         crate::results::plane2d::aim_camera(&results, shape, &mut view);
         view.set_results(simplesim_core::timing::time("results: plot values", || {
+            // Shells and beams with the project, as the window draws them.
+            if results.thin.is_some() {
+                return crate::results::thin_draw::draw(
+                    &results,
+                    &crate::results::thin_draw::Materials::of(loaded.doc.project(), &results),
+                    plot,
+                    criterion,
+                    ColorMap::Viridis,
+                    component.as_ref(),
+                    Default::default(),
+                    &crate::results::thin_draw::Shown::all(),
+                )
+                .map(|d| d.view);
+            }
             plots::build_view_with(
                 &results,
                 plot,
@@ -795,6 +838,7 @@ pub fn run(out: &Path, input: Option<&Path>, solve: bool) -> Result<(), String> 
             std::env::var("SIMPLESIM_ANIMATE_PHASE").ok().as_deref(),
         );
         legend_spec = legend_for_results(
+            loaded.doc.project(),
             &results,
             &mut view,
             phase.is_some()
@@ -997,12 +1041,7 @@ mod tests {
     /// where either is missing unless `SIMPLESIM_REQUIRE_GMSH=1` / `SIMPLESIM_REQUIRE_GPU=1`).
     #[test]
     fn the_screenshot_command_draws_a_step_file() {
-        if !simplesim_mesh::is_available() {
-            assert!(
-                !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-                "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-            );
-            eprintln!("skipped: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return;
         }
         if device().is_none() {
@@ -1120,6 +1159,7 @@ mod tests {
         // Default: true size, colour bar only, no label.
         let mut view = ViewState::new();
         let plain = legend_for_results(
+            &simplesim_core::Project::new("p"),
             &results,
             &mut view,
             deformed_from_env(None),
@@ -1132,6 +1172,7 @@ mod tests {
         // With SIMPLESIM_DEFORMED=1: the deformed shape and its label.
         let mut view = ViewState::new();
         let shown = legend_for_results(
+            &simplesim_core::Project::new("p"),
             &results,
             &mut view,
             deformed_from_env(Some("1")),

@@ -101,19 +101,26 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     }
     if editors::is_open(app) {
-        // Keep the same height as the tree. A shorter editor would shrink the overlay, and
-        // the tree would come back cut short.
-        let mut full = (ui.ctx().content_rect().height() - 170.0).max(120.0);
-        // The fine model editor ends where the tree ends and scrolls: its words would
-        // otherwise lie over the study manager's.
-        if matches!(app.setup.editor, Some(editors::Editor::FineModel(_))) {
-            full = full.min(ui.available_height());
+        // The panel ends where the 3D view ends: above the Studies area and the status bar,
+        // however high they are.
+        let bottom = app.export.view_rect.map_or_else(
+            || ui.ctx().content_rect().bottom() - app.settings.study_height - STATUS_BAR,
+            |view| view.bottom(),
+        );
+        // Less the panel's own margin.
+        let room = (bottom - ui.cursor().top() - 8.0).max(40.0);
+        ui.set_min_height(room);
+        ui.set_max_height(room);
+        // The beams editor keeps OK and Cancel in sight and scrolls below them.
+        if matches!(app.setup.editor, Some(editors::Editor::Beams(_))) {
+            editors::show(app, ui);
+            return;
         }
-        ui.set_min_height(full);
         // A tall editor in a low window scrolls, so that nothing is cut off.
         egui::ScrollArea::vertical()
             .id_salt("editor_overlay_scroll")
-            .max_height(ui.available_height())
+            .max_height(room)
+            .min_scrolled_height(20.0)
             .auto_shrink([false, true])
             .show(ui, |ui| editors::show(app, ui));
         return;
@@ -143,7 +150,7 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
         let at = rows.len().saturating_sub(1);
         rows.insert(at, crate::status::coordinate_systems_row(app.doc.project()));
     }
-    ScrollArea::vertical()
+    let shown = ScrollArea::vertical()
         .id_salt("work_tree_rows")
         .max_height(f32::INFINITY)
         .auto_shrink([false, false])
@@ -154,11 +161,31 @@ fn contents(app: &mut SimpleSimApp, ui: &mut Ui) {
                 } else {
                     draw_row(app, ui, row, dark);
                 }
+                if row.title == "Part" {
+                    crate::layout::thin_tree::shell_line(app, ui);
+                }
+                if row.title == "Part" || row.title == parts_tree::FOLDER {
+                    crate::layout::thin_tree::draw(app, ui);
+                }
                 if row.title == "Results" {
                     crate::fine::tree::draw(app, ui);
                 }
             }
         });
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(rows_view_id(), shown.inner_rect));
+}
+
+/// Where the window keeps the part of the screen that shows the tree's rows.
+fn rows_view_id() -> egui::Id {
+    egui::Id::NULL.with("work tree rows view")
+}
+
+/// The part of the screen that showed the tree's rows in the last pass. A row outside it is
+/// scrolled away.
+#[cfg(test)]
+pub(crate) fn rows_view(ctx: &Context) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp(rows_view_id()))
 }
 
 fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
@@ -198,6 +225,9 @@ fn draw_row(app: &mut SimpleSimApp, ui: &mut Ui, row: &TreeRow, dark: bool) {
                 editors::open_coord_system(app);
             }
             if row.title == "Part" {
+                if let Some(part) = app.doc.active_study().and_then(|s| s.part) {
+                    crate::layout::thin_tree::shell_menu(app, ui, part);
+                }
                 parts_tree::part_row_menu(app, ui);
                 crate::reimport::part_menu(app, ui);
                 editors::splits::part_menu(app, ui);

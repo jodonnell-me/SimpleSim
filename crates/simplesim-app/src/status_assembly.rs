@@ -18,7 +18,10 @@ pub fn rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
         return Vec::new();
     };
     let connectors = &study.assembly.connectors;
-    if !study.is_assembly() && connectors.is_empty() {
+    // Joints also join the sheets of one shell and beams to sheets.
+    let sheets = study.active_joints().next().is_some()
+        || (crate::thin_scene::has_shell(project, study) && !study.frames().is_empty());
+    if !study.is_assembly() && connectors.is_empty() && !sheets {
         return Vec::new();
     }
     let joints: Vec<TreeChild> = study
@@ -88,8 +91,12 @@ pub fn rows(project: &Project, study: Option<&Study>) -> Vec<TreeRow> {
         },
         children: joints,
     });
-    if !study.is_assembly() {
+    if !study.is_assembly() && !sheets {
         out.clear();
+    }
+    // A shell with beams has joints but no connectors.
+    if !study.is_assembly() && connectors.is_empty() {
+        return out;
     }
     out.push(TreeRow {
         title: CONNECTORS,

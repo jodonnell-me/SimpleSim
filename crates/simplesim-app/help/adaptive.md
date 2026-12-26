@@ -6,6 +6,8 @@ SimpleSim can improve the mesh by itself. It runs the study, finds where the est
 
 Click **Mesh** in the toolbar. Tick **Improve the mesh automatically** and click **OK**. The elements change to **High quality**, because draft elements often give a stress that is too low. Click **Run**. The status line shows the pass number.
 
+Shells must be at **High quality**. With draft shells, SimpleSim refuses.
+
 ## What the target means
 
 The target is the **estimated error of the whole model**, 5 % at the start. It is an estimate, not the true error. The error at the highest stress can be larger than the average, so SimpleSim shows it too and warns when it is above the target.

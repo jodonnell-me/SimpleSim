@@ -188,12 +188,7 @@ fn the_panel_tells_when_the_level_has_no_line_and_when_lines_are_not_drawn() {
 /// close but not equal (the sub-triangles are straight-sided).
 #[test]
 fn the_lines_of_a_real_run_read_back_at_the_level() {
-    if !simplesim_mesh::is_available() {
-        assert!(
-            !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-            "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-        );
-        eprintln!("SKIPPED: the Gmsh library is not available");
+    if !crate::testing::gmsh() {
         return;
     }
     let _gmsh = crate::testing::WaitForGmsh;

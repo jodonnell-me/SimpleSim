@@ -266,6 +266,7 @@ pub(crate) fn report(
         rotation[*n] = [u[t], u[t + 1], u[t + 2]];
     }
     let mut out = ThinResults {
+        units: Some(project.display_units),
         rotation,
         ..ThinResults::default()
     };

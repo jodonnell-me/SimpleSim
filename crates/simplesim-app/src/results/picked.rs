@@ -2,8 +2,9 @@
 //! and the point joins a table (number, X Y Z, the shown plot's value, displacement) that
 //! can be copied, exported as CSV or cleared.
 //!
-//! Only the point's place is kept. The values are read from the shown results each time,
-//! so after a re-run the table holds the new numbers at the same places. A point the new
+//! The point's place is kept, and for shells and beams what was clicked (see
+//! [`super::picked_thin`]). The values are read from the shown results each time, so after
+//! a re-run the table holds the new numbers at the same places. A point the new
 //! mesh does not reach reads "outside the part"; a point just outside (on a curved face)
 //! reads its nearest element's value and says so. Nothing is saved with the project.
 
@@ -12,27 +13,51 @@ use simplesim_core::run::{Point, RunResults};
 use simplesim_core::stress::FosCriterion;
 use simplesim_core::units::{DisplayUnits, Quantity};
 
+use super::component::ComponentPlot;
+use super::picked_thin::{self, On};
 use super::plots::{self, Plot};
+use super::thin_draw::{Drawn, NOISE};
+
+/// What the table is read for.
+pub struct Shown<'a> {
+    /// The shown plot.
+    pub plot: Plot,
+    /// The criterion of the factor of safety.
+    pub criterion: FosCriterion,
+    /// The component of the component plot.
+    pub component: Option<&'a ComponentPlot>,
+    /// For a run with shells or beams: the drawing of the whole study.
+    pub drawn: Option<&'a Drawn>,
+}
 
 /// The kept points of this session (a view setting, not saved).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PickedPoints {
     points: Vec<Point>,
+    on: Vec<On>,
 }
 
 impl PickedPoints {
     /// Keeps a point (mm). The same place twice is kept once. Returns its number (from 1).
     pub fn keep(&mut self, point: Point) -> usize {
-        if let Some(i) = self.points.iter().position(|p| *p == point) {
+        self.keep_on(point, On::Solid)
+    }
+
+    /// Keeps a point (mm) and what it is on.
+    pub fn keep_on(&mut self, point: Point, on: On) -> usize {
+        let kept = self.points.iter().zip(&self.on);
+        if let Some(i) = kept.into_iter().position(|(p, o)| (*p, *o) == (point, on)) {
             return i + 1;
         }
         self.points.push(point);
+        self.on.push(on);
         self.points.len()
     }
 
     /// Forgets every point.
     pub fn clear(&mut self) {
         self.points.clear();
+        self.on.clear();
     }
 
     /// The kept points.
@@ -111,33 +136,54 @@ pub const NOT_REACHED: &str = "The results do not reach this point.";
 pub fn rows(
     points: &PickedPoints,
     results: &RunResults,
-    plot: Plot,
-    criterion: FosCriterion,
+    shown: &Shown<'_>,
     fine_area: bool,
 ) -> Vec<Row> {
-    let data = plots::plot_data(results, plot, criterion);
+    let plot = shown.plot;
+    let data = plots::plot_data_with(results, plot, shown.criterion, shown.component);
     let displacement = results.displacement_magnitude();
     let locator = Locator::new(&results.mesh, &results.dimension);
-    points
-        .points()
-        .iter()
+    // Mesh quality and error are one value per element; a nodal one is not a value at a point.
+    let per_element = plot == Plot::MeshQuality || plot == Plot::ErrorEstimate;
+    // As on the screen: what is left of the arithmetic reads 0.
+    let largest = (shown.drawn).map_or(0.0, |d| d.data.min.abs().max(d.data.max.abs()));
+    let tidy = |v: f64| {
+        if plot != Plot::FactorOfSafety && v.abs() <= NOISE * largest {
+            0.0
+        } else {
+            v
+        }
+    };
+    (points.points.iter().zip(&points.on))
         .enumerate()
-        .map(|(i, &point)| Row {
-            number: i + 1,
-            point,
-            fine_area,
-            reading: locator.locate(point).map(|loc| Reading {
-                value: match &data {
-                    // Mesh quality is one value per element; the nodal "worst" is not a
-                    // value at a point.
-                    Some(d) if plot != Plot::MeshQuality && plot != Plot::ErrorEstimate => {
-                        Some(loc.value(&d.values))
+        .map(|(i, (&point, &on))| {
+            let mut point = point;
+            let reading = if on == On::Solid {
+                locator.locate(point).map(|loc| Reading {
+                    value: match &data {
+                        Some(d) if !per_element => Some(tidy(loc.value(&d.values))),
+                        _ => None,
+                    },
+                    displacement: loc.value(&displacement),
+                    inside: loc.inside,
+                })
+            } else {
+                let found = (shown.drawn).and_then(|d| picked_thin::read(results, d, on));
+                found.map(|f| {
+                    point = f.point;
+                    Reading {
+                        value: (!per_element && f.value.is_finite()).then_some(f.value),
+                        displacement: f.displacement,
+                        inside: f.inside,
                     }
-                    _ => None,
-                },
-                displacement: loc.value(&displacement),
-                inside: loc.inside,
-            }),
+                })
+            };
+            Row {
+                number: i + 1,
+                point,
+                fine_area,
+                reading,
+            }
         })
         .collect()
 }
@@ -334,6 +380,22 @@ mod tests {
             mesh_seconds: 0.0,
             solve_seconds: 0.0,
         }
+    }
+
+    fn rows(
+        points: &PickedPoints,
+        results: &RunResults,
+        plot: Plot,
+        criterion: FosCriterion,
+        fine_area: bool,
+    ) -> Vec<Row> {
+        let shown = Shown {
+            plot,
+            criterion,
+            component: None,
+            drawn: None,
+        };
+        super::rows(points, results, &shown, fine_area)
     }
 
     #[test]

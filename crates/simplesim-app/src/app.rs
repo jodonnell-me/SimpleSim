@@ -107,6 +107,10 @@ pub struct SimpleSimApp {
     pub auto: crate::auto_rerun::AutoState,
     /// The drawing of each part, read from its CAD file in the background.
     pub parts: PartDisplays,
+    /// The drawings of sheets and beams.
+    pub thin: crate::thin_scene::ThinCache,
+    /// Shells whose thickness is measured again.
+    pub shells: crate::shell_measure::ShellMeasurer,
     /// The set-up editors (Fixed, Force, Pressure, Mesh), the CAD import in progress and
     /// the Materials tab's search.
     pub setup: editors::Setup,
@@ -114,6 +118,8 @@ pub struct SimpleSimApp {
     pub measure: crate::measure::MeasureState,
     /// The Diagram window.
     pub diagram: crate::diagram::DiagramState,
+    /// The graphs along beams (0.9.6).
+    pub beam_graphs: crate::beam_graphs::BeamGraphs,
     /// The 2D shape panel, and the 2D shape drawn for the active 2D study.
     pub section: editors::section::SectionState,
     /// The graphics device the 3D view draws with (none in tests).
@@ -154,9 +160,15 @@ pub struct SimpleSimApp {
     /// not asked.
     pub ask_profile: bool,
     /// Set once the user has chosen to close without saving.
-    allow_close: bool,
+    /// The frame in which the window was asked to close: the request that follows it goes
+    /// through, and only that one, so that a window that stays open asks again.
+    allow_close: Option<u64>,
     /// The window title last sent to the window.
     last_title: String,
+    /// In tests: waits for the background threads when the app is dropped, so that no test
+    /// program ends while one of them is on its way into Gmsh.
+    #[cfg(test)]
+    _idle: crate::testing::WaitForGmsh,
 }
 
 impl SimpleSimApp {
@@ -221,9 +233,12 @@ impl SimpleSimApp {
             convergence: Default::default(),
             auto: Default::default(),
             parts: PartDisplays::new(),
+            thin: Default::default(),
+            shells: Default::default(),
             setup: editors::Setup::default(),
             measure: crate::measure::MeasureState::new(),
             diagram: crate::diagram::DiagramState::default(),
+            beam_graphs: Default::default(),
             section: Default::default(),
             render_state: None,
             view_cube: Default::default(),
@@ -242,8 +257,10 @@ impl SimpleSimApp {
             work_tree_folded: false,
             study_manager_folded: false,
             ask_profile: false,
-            allow_close: false,
+            allow_close: None,
             last_title: String::new(),
+            #[cfg(test)]
+            _idle: crate::testing::WaitForGmsh,
         }
     }
 
@@ -319,10 +336,19 @@ impl SimpleSimApp {
 
     /// Does `what` now if there are no unsaved changes, otherwise asks first.
     pub(crate) fn request_discard(&mut self, what: Discard) {
+        self.request_discard_in(what, None);
+    }
+
+    /// [`Self::request_discard`] from a place that can close the window.
+    pub(crate) fn request_discard_in(&mut self, what: Discard, ctx: Option<&egui::Context>) {
+        // A drawing of beams that is not finished is asked about first.
+        if crate::editors::unfinished::hold(self, what) {
+            return;
+        }
         if self.doc.is_modified() {
             self.confirm = Some(what);
         } else {
-            self.perform(what, None);
+            self.perform(what, ctx);
         }
     }
 
@@ -336,10 +362,11 @@ impl SimpleSimApp {
                     self.open_path(&path);
                 }
             }
+            // Nothing changes unless the window is really asked to close. The recovery
+            // copy goes when the app exits (`on_exit`).
             Discard::Close => {
-                self.allow_close = true;
-                self.recovery.close();
                 if let Some(ctx) = ctx {
+                    self.allow_close = Some(ctx.cumulative_frame_nr());
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
             }
@@ -410,6 +437,9 @@ impl SimpleSimApp {
 
     /// Undo (Ctrl+Z).
     pub fn undo(&mut self) {
+        if crate::editors::unfinished::undo_redo(self, false) {
+            return;
+        }
         if let Some(desc) = self.doc.undo() {
             self.setup.close_editor();
             self.status_note = format!("Undid: {desc}");
@@ -418,6 +448,9 @@ impl SimpleSimApp {
 
     /// Redo (Ctrl+Y).
     pub fn redo(&mut self) {
+        if crate::editors::unfinished::undo_redo(self, true) {
+            return;
+        }
         if let Some(desc) = self.doc.redo() {
             self.setup.close_editor();
             self.status_note = format!("Redid: {desc}");
@@ -430,7 +463,7 @@ impl SimpleSimApp {
         // A key button of Settings > Keys and mouse waiting for a key takes it first.
         crate::keys::capture::run(self, ctx);
         // While a question or message is on screen, the shortcuts must not act behind it.
-        if self.confirm.is_some() || self.error.is_some() {
+        if self.confirm.is_some() || self.error.is_some() || self.setup.asking.is_some() {
             return;
         }
         self.start_page_keys(ctx);
@@ -444,9 +477,16 @@ impl SimpleSimApp {
     /// Catches the window's close button while there are unsaved changes.
     fn intercept_close(&mut self, ctx: &egui::Context) {
         let close_requested = ctx.input(|i| i.viewport().close_requested());
-        if close_requested && self.doc.is_modified() && !self.allow_close {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.confirm = Some(Discard::Close);
+        // The close that this app asked for arrives within a frame or two.
+        let asked_for = (self.allow_close)
+            .is_some_and(|frame| ctx.cumulative_frame_nr().saturating_sub(frame) <= 2);
+        if close_requested && !asked_for {
+            if crate::editors::unfinished::hold(self, Discard::Close) {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.doc.is_modified() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.confirm = Some(Discard::Close);
+            }
         }
     }
 
@@ -547,6 +587,7 @@ impl SimpleSimApp {
 
     /// The "Save changes?" question and the error message.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
+        crate::editors::unfinished::dialog(self, ctx);
         if let Some(what) = self.confirm {
             let question = format!("Save changes to \"{}\"?", self.doc.display_name());
             let mut choice = None;
@@ -640,7 +681,9 @@ impl eframe::App for SimpleSimApp {
         crate::measure::frame(self, &ctx);
         editors::section::frame(self, &ctx);
         editors::frame(self, &ctx);
+        crate::shell_measure::frame(self, &ctx);
         crate::joint_search::frame(self, &ctx);
+        crate::thin_scene::sync(self);
         crate::measure::after_editors(self);
 
         egui::Panel::top("quick_access").show(ui, |ui| layout::quick_access::show(self, ui));
@@ -698,9 +741,9 @@ impl eframe::App for SimpleSimApp {
     fn on_exit(&mut self) {
         // A normal exit: the window only closes after Save, Don't save or no changes.
         self.recovery.close();
-        // Background reads and measurements may still be inside Gmsh; let them finish
-        // before the process shuts down.
-        simplesim_mesh::wait_idle();
+        // Background reads and measurements may still be inside Gmsh, or on their way
+        // there: wait for the one inside and let no other in before the process ends.
+        simplesim_mesh::shutdown();
     }
 }
 

@@ -77,6 +77,8 @@ pub struct Request<'a> {
     pub criterion: FosCriterion,
     /// The study has results, but they no longer match it (they are not in `results`).
     pub results_stale: bool,
+    /// Advanced mode: the report has the graphs of the forces along beams.
+    pub advanced: bool,
 }
 
 /// A finished report and the notes to show the person (pictures left out and why).
@@ -136,26 +138,36 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
     } else {
         shown_part(project, Some(study)).into_iter().collect()
     };
-    let parts: Vec<(PartId, Arc<PartDisplay>)> = (part_ids.iter())
+    let thin = simplesim_core::assembly::has_shells_or_beams(project, study);
+    let mut parts: Vec<(PartId, Arc<PartDisplay>)> = (part_ids.iter())
         .filter_map(|id| {
             let drawn = simplesim_mesh::split::import_part(project.part(*id)?).ok()?;
             Some((*id, Arc::new(PartDisplay::new(Arc::new(drawn.display)))))
         })
         .collect();
+    if thin {
+        parts = crate::report_thin::parts(project, study);
+    }
     // Several parts are drawn together.
-    let scene = study.is_assembly().then(|| AssemblyScene {
-        parts: (parts.iter())
-            .map(|(id, display)| ScenePart {
-                id: *id,
-                display: Arc::clone(display),
-                offset: glam::Vec3::ZERO,
-                see_through: false,
-            })
-            .collect(),
-        all: part_ids.clone(),
+    let scene = thin.then(|| crate::report_thin::scene(&parts));
+    let scene = scene.or_else(|| {
+        study.is_assembly().then(|| AssemblyScene {
+            parts: (parts.iter())
+                .map(|(id, display)| ScenePart {
+                    id: *id,
+                    display: Arc::clone(display),
+                    offset: glam::Vec3::ZERO,
+                    see_through: false,
+                })
+                .collect(),
+            all: part_ids.clone(),
+        })
     });
     if let Some((first, display)) = parts.first() {
         let symbols_of = |fixture: &dyn Fn(FixtureId) -> bool, load: &dyn Fn(LoadId) -> bool| {
+            if let Some(s) = scene.as_ref().filter(|_| thin) {
+                return crate::report_thin::symbols(project, study, s, fixture, load);
+            }
             (parts.iter())
                 .flat_map(|(id, d)| symbols_for_only(project, study, *id, d, fixture, load))
                 .collect::<Vec<_>>()
@@ -220,8 +232,31 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
                 crate::results::plane2d::aim_camera(results, shape, &mut view);
             }
             view.style = style;
-            let built =
-                plots::build_view_with(results, plot, req.criterion, ColorMap::Viridis, component)?;
+            // Shells and beams: with the project for the strains, and beams grey where a
+            // plot has no value for them.
+            let drawn = crate::results::thin_draw::draw(
+                results,
+                &crate::results::thin_draw::Materials::of(project, results),
+                plot,
+                req.criterion,
+                ColorMap::Viridis,
+                component,
+                Default::default(),
+                &crate::results::thin_draw::Shown::all(),
+            );
+            if let Some(d) = drawn.as_ref().filter(|d| d.view.element_values.is_some()) {
+                view.plain_faces.clone_from(&d.plain_faces);
+            }
+            let built = match &drawn {
+                Some(d) => d.view.clone(),
+                None => plots::build_view_with(
+                    results,
+                    plot,
+                    req.criterion,
+                    ColorMap::Viridis,
+                    component,
+                )?,
+            };
             let built = match shape {
                 Some(shape) if results.dimension != Dimension::Solid3d => {
                     crate::results::plane2d::shaped_view(built, shape).view
@@ -236,10 +271,27 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
                     range: plots::plot_data_with(results, plot, req.criterion, Some(c))?.range,
                     deform: None,
                 },
-                None => {
-                    screenshot::legend_for_results(results, &mut view, false, plot, req.criterion)?
-                }
+                None => screenshot::legend_for_results(
+                    project,
+                    results,
+                    &mut view,
+                    false,
+                    plot,
+                    req.criterion,
+                )?,
             };
+            let mut spec = spec;
+            if let Some(d) = &drawn {
+                spec.range = d.view.range;
+                let sheets = results.thin.as_ref().is_some_and(|t| !t.shells.is_empty());
+                // Component plots have no words for the sides yet; the others do.
+                if sheets
+                    && crate::results::thin_draw::has_sides(plot)
+                    && !spec.title.ends_with("highest of both sides")
+                {
+                    spec.title = format!("{}, highest of both sides", spec.title);
+                }
+            }
             let mut image =
                 screenshot::render_image(&mut view, &input, &device, &queue, [WIDTH, HEIGHT])
                     .ok()?;
@@ -247,7 +299,8 @@ fn draw_pictures(req: &Request<'_>, notes: &mut Vec<String>) -> Pictures {
             Some(picture(image))
         };
         pictures.mesh = plot_picture(Plot::MeshQuality, None, DisplayStyle::Mesh);
-        if pictures.mesh.is_none() {
+        // Sheets and beams have no mesh quality to draw.
+        if pictures.mesh.is_none() && crate::results::has_quality(&results.mesh) {
             skipped = true;
         }
         for report_plot in &project.report.plots {
@@ -298,6 +351,7 @@ pub fn write(req: &Request<'_>) -> Result<Written, String> {
         date: simplesim_report::text::today(),
         criterion: req.criterion,
         results_stale: req.results_stale,
+        advanced: req.advanced,
     };
     let document = simplesim_report::build(&input)?;
     let pdf = simplesim_report::write_pdf(&document)?;
@@ -343,6 +397,7 @@ pub fn run(
         logo,
         criterion: FosCriterion::default(),
         results_stale: false,
+        advanced: true,
     })?;
     std::fs::write(out, &written.pdf)
         .map_err(|e| format!("Could not write '{}': {e}", out.display()))?;
@@ -389,8 +444,11 @@ mod tests {
     /// renderer.
     #[test]
     fn the_bracket_report_has_its_pictures() {
-        if !simplesim_mesh::is_available() || screenshot::headless_device().is_err() {
-            eprintln!("skipped: no Gmsh or no renderer");
+        if !crate::testing::gmsh() {
+            return;
+        }
+        if screenshot::headless_device().is_err() {
+            eprintln!("skipped: no renderer");
             return;
         }
         let doc = with_local_component();
@@ -415,6 +473,7 @@ mod tests {
             logo: None,
             criterion: FosCriterion::default(),
             results_stale: false,
+            advanced: false,
         })
         .unwrap();
         assert!(written.notes.is_empty(), "{:?}", written.notes);

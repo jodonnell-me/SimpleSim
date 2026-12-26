@@ -1,12 +1,16 @@
 //! The set-up of a design study as the window edits it: text boxes that become a
 //! [`DesignValues`] and a [`Command`] when saved.
 
+use std::collections::BTreeSet;
+
 use simplesim_core::design::{
     DesignParameter, DesignStudy, DesignValues, FixtureField, LoadField, MAX_RUNS,
     set_fixture_field, set_load_field,
 };
 use simplesim_core::design_table::{from_display, number_text, param_kind_of, to_display};
-use simplesim_core::{Command, DesignStudyId, MaterialId, Project, StudyId};
+use simplesim_core::{
+    Command, CrossSectionId, DesignStudyId, FaceId, MaterialId, Project, Study, StudyId,
+};
 
 /// How the values are typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -233,9 +237,79 @@ pub fn settings_for(project: &Project, study: StudyId) -> Vec<(String, DesignPar
             }
         }
     }
+    thickness_settings(project, s, &mut out);
+    section_settings(project, s, &mut out);
     out.push(("Material".into(), DesignParameter::Material));
     out.push(("Mesh size".into(), DesignParameter::MeshSize));
     out
+}
+
+/// With more faces than this, single faces are not listed (faces of one thickness still are).
+const MOST_SINGLE_FACES: usize = 12;
+
+/// The thicknesses of the study's shells: all faces, the faces that share a thickness, and
+/// single faces.
+fn thickness_settings(project: &Project, study: &Study, out: &mut Vec<(String, DesignParameter)>) {
+    for part in study.parts().into_iter().filter_map(|id| project.part(id)) {
+        let Some(shell) = &part.shell else { continue };
+        let mut setting = |what: String, faces: Option<Vec<FaceId>>| {
+            out.push((
+                format!("Part '{}': {what}", part.name),
+                DesignParameter::Thickness {
+                    part: part.id,
+                    faces,
+                },
+            ));
+        };
+        setting("thickness".into(), None);
+        let mut same: Vec<(Option<f64>, Vec<FaceId>)> = Vec::new();
+        for f in &shell.faces {
+            match same.iter_mut().find(|(t, _)| *t == f.thickness()) {
+                Some((_, faces)) => faces.push(f.face),
+                None => same.push((f.thickness(), vec![f.face])),
+            }
+        }
+        if same.len() > 1 {
+            for (_, faces) in same.iter().filter(|(_, faces)| faces.len() > 1) {
+                let list: Vec<String> = faces.iter().map(|f| f.0.to_string()).collect();
+                setting(
+                    format!("thickness of faces {}", list.join(", ")),
+                    Some(faces.clone()),
+                );
+            }
+        }
+        if (2..=MOST_SINGLE_FACES).contains(&shell.faces.len()) {
+            for f in &shell.faces {
+                setting(
+                    format!("thickness of face {}", f.face.0),
+                    Some(vec![f.face]),
+                );
+            }
+        }
+    }
+}
+
+/// The sizes of the cross-sections that beams of the study have.
+fn section_settings(project: &Project, study: &Study, out: &mut Vec<(String, DesignParameter)>) {
+    let beams = (study.frames().iter())
+        .filter_map(|f| project.frame(*f))
+        .flat_map(|f| &f.beams);
+    let used: BTreeSet<CrossSectionId> = beams.filter_map(|b| b.section).collect();
+    for section in project
+        .cross_sections
+        .iter()
+        .filter(|c| used.contains(&c.id))
+    {
+        for size in section.shape.sizes() {
+            out.push((
+                format!("Cross-section '{}': {}", section.name, size.label()),
+                DesignParameter::CrossSection {
+                    cross_section: section.id,
+                    size,
+                },
+            ));
+        }
+    }
 }
 
 #[cfg(test)]

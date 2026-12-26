@@ -73,6 +73,7 @@ pub fn pane_settings(app: &SimpleSimApp) -> PaneSettings {
         animate: app.view.animate.then_some(app.view.animation_phase),
         style: app.settings.display_style,
         section: app.view.section_plane(),
+        side: app.results.effective_side(),
     }
 }
 
@@ -143,7 +144,7 @@ pub fn show(app: &mut SimpleSimApp, ui: &mut Ui, area: Rect) {
             &painter,
             legend::bar_area(legend_area),
             plot,
-            &plots::legend_title(plot, settings.criterion),
+            &app.compare.legend_title(settings.criterion),
             range,
             settings.color_map,
             dark,

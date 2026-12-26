@@ -138,6 +138,8 @@ pub fn part_info(
         .map(|s| ui_status_text(derived_status(project, s, run, results)).to_owned())
         .unwrap_or_else(|| "no study".to_owned());
     let several = crate::parts_scene::assembly_parts(project, study).len();
+    let beams_only = study.is_some_and(|s| s.parts().is_empty() && !s.frames().is_empty());
+    let part = if beams_only { "beams".to_owned() } else { part };
     let part = match several {
         0 => format!("Part: {part}"),
         n => format!("Parts: {n}"),
@@ -149,12 +151,14 @@ pub fn part_info(
     ]
 }
 
-/// True if the study has a part.
+/// True if the study has a part or beams.
 pub fn part_health(project: &Project, study: Option<&Study>) -> Health {
-    let ok = study
-        .and_then(|s| s.part)
-        .and_then(|id| project.part(id))
-        .is_some();
+    let beams = study.is_some_and(|s| s.frames().iter().any(|f| project.frame(*f).is_some()));
+    let ok = beams
+        || study
+            .and_then(|s| s.part)
+            .and_then(|id| project.part(id))
+            .is_some();
     Health::from_bool(ok)
 }
 
@@ -163,13 +167,16 @@ pub fn part_health(project: &Project, study: Option<&Study>) -> Health {
 fn material_name(project: &Project, study: Option<&Study>) -> Option<String> {
     let study = study?;
     let parts = study.parts();
-    if parts.is_empty() {
+    if parts.is_empty() && study.frames().is_empty() {
         let id = project.material_cell(study.material_cell)?.material?;
         return project.material(id).map(|m| m.name.clone());
     }
     let mut names = Vec::new();
     for part in parts {
         names.push(project.part_material(study, part)?.0.name.as_str());
+    }
+    for frame in study.frames() {
+        names.push(project.frame_material(study, *frame)?.name.as_str());
     }
     names.dedup();
     match names.as_slice() {
@@ -272,11 +279,39 @@ pub fn tree_rows(
                 MeshSize::Auto => "Automatic size".to_owned(),
                 MeshSize::Value { size } => format!("Element size {} mm", fmt_number(size)),
             };
-            let kind = match c.settings.element {
-                ElementOrder::Linear => "draft",
-                ElementOrder::Quadratic => "high quality",
+            // Only what the study has: solids, else the shells' own choice, else beams.
+            let kind = match study {
+                Some(s)
+                    if s.parts().iter().all(|p| project.is_shell(*p))
+                        && !(s.parts().is_empty() && s.frames().is_empty()) =>
+                {
+                    match (s.parts().is_empty(), c.settings.draft_shells) {
+                        (true, _) => "beam elements",
+                        (false, true) => "draft",
+                        (false, false) => "high quality",
+                    }
+                }
+                _ => match c.settings.element {
+                    ElementOrder::Linear => "draft",
+                    ElementOrder::Quadratic => "high quality",
+                },
             };
-            format!("{size}, {kind}")
+            // Solids and shells in one study have a choice each.
+            let both = study.is_some_and(|s| {
+                !s.dimension.is_2d()
+                    && s.parts().iter().any(|p| project.is_shell(*p))
+                    && s.parts().iter().any(|p| !project.is_shell(*p))
+            });
+            if both {
+                let shells = if c.settings.draft_shells {
+                    "draft"
+                } else {
+                    "high quality"
+                };
+                format!("{size}, solids {kind}, shells {shells}")
+            } else {
+                format!("{size}, {kind}")
+            }
         })
         .unwrap_or_else(|| "Automatic size, draft".into());
     let face_groups: Vec<TreeChild> = project
@@ -313,7 +348,13 @@ pub fn tree_rows(
         TreeRow {
             title: "Part",
             health: part_health(project, study),
-            summary: part_name.unwrap_or_else(|| "No part yet".into()),
+            summary: part_name.unwrap_or_else(|| {
+                if study.is_some_and(|s| !s.frames().is_empty()) {
+                    "No part (beams only)".into()
+                } else {
+                    "No part yet".into()
+                }
+            }),
             children: Vec::new(),
         },
         TreeRow {

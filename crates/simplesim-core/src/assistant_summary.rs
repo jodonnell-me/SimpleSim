@@ -371,6 +371,9 @@ pub fn describe_command(
     after: &Project,
     outcome: &Outcome,
 ) -> String {
+    if let Some(text) = crate::assistant_thin::describe(before, cmd, after) {
+        return text;
+    }
     match cmd {
         Command::AddFixture {
             name, target, kind, ..

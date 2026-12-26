@@ -12,7 +12,10 @@ fn main() -> eframe::Result {
         }
         Ok(Start::Window(file)) => file,
         Ok(Start::Screenshot { out, input, run }) => {
-            return match simplesim_app::screenshot::run(&out, input.as_deref(), run) {
+            let done = simplesim_app::screenshot::run(&out, input.as_deref(), run);
+            // A drawing thread may still be on its way into Gmsh.
+            simplesim_mesh::shutdown();
+            return match done {
                 Ok(()) => Ok(()),
                 Err(message) => {
                     eprintln!("{message}");
@@ -26,12 +29,14 @@ fn main() -> eframe::Result {
             study,
             logo,
         }) => {
-            return match simplesim_app::report_pictures::run(
+            let done = simplesim_app::report_pictures::run(
                 &out,
                 &input,
                 study.as_deref(),
                 logo.as_deref(),
-            ) {
+            );
+            simplesim_mesh::shutdown();
+            return match done {
                 Ok(notes) => {
                     for note in notes {
                         eprintln!("{note}");

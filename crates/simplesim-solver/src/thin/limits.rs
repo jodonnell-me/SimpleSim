@@ -1300,7 +1300,7 @@ impl Thin<'_> {
             text.push(format!(
                 "'{name}': where its beams meet, each is calculated up to the middle of the other one, but the \
                  real joint is stiffer. For these loads the calculated movement is probably about {:.0} % \
-                 too large. This is a rough estimate, and not in the results. Calculate the frame as a solid \
+                 too large. This is a rough estimate, and not in the results. Calculate these beams as a solid part \
                  if the movement matters.",
                 10.0 * (10.0 * block.min(1.0)).round().max(1.0)
             ));

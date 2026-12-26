@@ -31,13 +31,23 @@ pub(crate) fn study_data(project: &Project, study: &Study) -> Value {
         .collect();
     let joints: Vec<Value> = (study.assembly.joints.iter())
         .map(|j| {
-            json!({"id": j.id.0, "name": j.name, "type": j.kind.label(),
+            let mut row = json!({"id": j.id.0, "name": j.name, "type": j.kind.label(),
                 "suppressed": j.suppressed, "by_hand": j.by_hand,
                 "a": serde_json::to_value(&j.a).unwrap_or(Value::Null),
                 "b": serde_json::to_value(&j.b).unwrap_or(Value::Null),
                 "gap_limit": j.gap_limit.map(|g| shown(u, Quantity::Length, g)),
                 "area": j.facts.map(|f| shown(u, Quantity::Area, f.area)),
-                "gap": j.facts.map(|f| shown(u, Quantity::Length, f.gap))})
+                "gap": j.facts.map(|f| shown(u, Quantity::Length, f.gap))});
+            // Edges and beams on something have a length, not an area.
+            if let Some(f) = j.facts.filter(|f| f.area <= 0.0) {
+                if let Some(o) = row.as_object_mut() {
+                    o.remove("area");
+                }
+                if let Some(length) = f.length {
+                    row["length"] = shown(u, Quantity::Length, length);
+                }
+            }
+            row
         })
         .collect();
     let connectors: Vec<Value> = (study.assembly.connectors.iter())
@@ -57,6 +67,36 @@ pub(crate) fn study_data(project: &Project, study: &Study) -> Value {
 }
 
 fn side(project: &Project, target: &Target) -> String {
+    let list = |v: Vec<u32>| v.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let frame = |id| {
+        project
+            .frame(id)
+            .map_or_else(String::new, |f| f.name.clone())
+    };
+    match target {
+        Target::Beams { frame: f, beams } => {
+            return format!(
+                "{} beam {}",
+                frame(*f),
+                list(beams.iter().map(|x| x.0).collect())
+            );
+        }
+        Target::BeamPoints { frame: f, points } => {
+            return format!(
+                "{} point {}",
+                frame(*f),
+                list(points.iter().map(|x| x.0).collect())
+            );
+        }
+        Target::PartEdges { part, edges } => {
+            return format!(
+                "{} edge {}",
+                project.part_name(*part),
+                list(edges.iter().map(|x| x.0).collect())
+            );
+        }
+        _ => {}
+    }
     let part = project
         .target_part(target)
         .map_or_else(String::new, |id| project.part_name(id));
@@ -88,6 +128,8 @@ fn joint_line(project: &Project, j: &Joint) -> String {
 pub fn info_lines(project: &Project, study: &Study) -> String {
     let mut text = String::new();
     if !study.is_assembly() {
+        // One shell or a part with beams can have joints of its own.
+        joint_lines(project, study, &mut text);
         return text;
     }
     let _ = writeln!(text, "     Parts:");
@@ -102,12 +144,7 @@ pub fn info_lines(project: &Project, study: &Study) -> String {
             project.part_name(id)
         );
     }
-    if !study.assembly.joints.is_empty() {
-        let _ = writeln!(text, "     Joints:");
-        for j in &study.assembly.joints {
-            let _ = writeln!(text, "       {}", joint_line(project, j));
-        }
-    }
+    joint_lines(project, study, &mut text);
     if !study.assembly.connectors.is_empty() {
         let _ = writeln!(text, "     Connectors:");
         for c in &study.assembly.connectors {
@@ -126,6 +163,15 @@ pub fn info_lines(project: &Project, study: &Study) -> String {
         }
     }
     text
+}
+
+fn joint_lines(project: &Project, study: &Study, text: &mut String) {
+    if !study.assembly.joints.is_empty() {
+        let _ = writeln!(text, "     Joints:");
+        for j in &study.assembly.joints {
+            let _ = writeln!(text, "       {}", joint_line(project, j));
+        }
+    }
 }
 
 fn at(u: DisplayUnits, q: Quantity, v: &Option<AtNode>) -> Value {
@@ -160,7 +206,7 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
         .collect();
     let joints: Vec<Value> = (a.joints.iter())
         .map(|j| {
-            json!({"joint": j.joint.0, "name": j.name, "type": j.kind.label(),
+            let mut row = json!({"joint": j.joint.0, "name": j.name, "type": j.kind.label(),
                 "method": match j.method {
                     JointMethod::SharedMesh => "one mesh across the joint",
                     JointMethod::Tied => "two meshes tied by calculation",
@@ -183,7 +229,11 @@ pub fn results_data(project: &Project, a: &AssemblyResults) -> Value {
                 "largest_gap": shown(u, Quantity::Length, j.gap),
                 "pulls": j.pulls.map(|p| json!({
                     "area": shown(u, Quantity::Area, p.area),
-                    "highest_pull": shown(u, Quantity::Stress, p.stress)}))})
+                    "highest_pull": shown(u, Quantity::Stress, p.stress)}))});
+            if let (true, Some(o)) = (j.area <= 0.0, row.as_object_mut()) {
+                o.remove("area");
+            }
+            row
         })
         .collect();
     let connectors: Vec<Value> = (a.connectors.iter())
@@ -255,15 +305,22 @@ pub fn results_lines(project: &Project, a: &AssemblyResults) -> String {
     if !a.joints.is_empty() {
         let _ = writeln!(text, "Joints (force and moment on the first part):");
         for j in &a.joints {
+            // Edges and beams on a sheet have a length (below), not an area.
+            let area = match j.area > 0.0 {
+                true => format!("; area {}", val(Quantity::Area, j.area)),
+                false => String::new(),
+            };
             let _ = writeln!(
                 text,
-                "  {} ({}): force {}; moment {}; area {}",
+                "  {} ({}): force {}; moment {}{area}",
                 j.name,
                 j.kind.label(),
                 vec(Quantity::Force, j.force),
                 vec(Quantity::Moment, j.moment),
-                val(Quantity::Area, j.area),
             );
+            if let Some(length) = j.length {
+                let _ = writeln!(text, "    joined length {}", val(Quantity::Length, length));
+            }
         }
     }
     if !a.connectors.is_empty() {

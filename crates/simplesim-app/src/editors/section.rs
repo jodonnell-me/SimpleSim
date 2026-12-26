@@ -49,12 +49,10 @@ impl<T: Send + 'static> BgJob<T> {
     /// Starts `work` on a thread called `name`; `None` if the thread cannot start.
     pub fn start(name: &str, work: impl FnOnce() -> T + Send + 'static) -> Option<Self> {
         let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                let _ = tx.send(work());
-            })
-            .ok()?;
+        simplesim_mesh::background::spawn(name, move || {
+            let _ = tx.send(work());
+        })
+        .ok()?;
         Some(Self { rx })
     }
 
@@ -1878,12 +1876,7 @@ mod tests {
     }
 
     fn app_with_part(solid: &simplesim_mesh::Solid) -> Option<(SimpleSimApp, PartId)> {
-        if !simplesim_mesh::is_available() {
-            assert!(
-                std::env::var("SIMPLESIM_REQUIRE_GMSH").is_err(),
-                "Gmsh is required but could not be loaded"
-            );
-            eprintln!("SKIPPED: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return None;
         }
         let bytes = simplesim_mesh::build_step(solid).unwrap();

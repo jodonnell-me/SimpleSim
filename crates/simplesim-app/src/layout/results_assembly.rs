@@ -9,6 +9,7 @@ use simplesim_core::assembly_results::{
     AssemblyResults, AtNode, ConnectorResult, FASTENER_FORMULA, FASTENER_LIMITS, FASTENER_SOURCE,
     JointMethod, JointResult, PartResult,
 };
+use simplesim_core::noise::JointNoise;
 use simplesim_core::run::RunResults;
 use simplesim_core::{DisplayUnits, Quantity};
 
@@ -102,7 +103,7 @@ fn part_block(ui: &mut Ui, units: DisplayUnits, p: &PartResult) {
     ui.add_space(4.0);
 }
 
-fn joint_block(ui: &mut Ui, units: DisplayUnits, j: &JointResult) {
+fn joint_block(ui: &mut Ui, units: DisplayUnits, noise: JointNoise, j: &JointResult) {
     ui.label(RichText::new(&j.name).strong());
     let how = match j.method {
         JointMethod::SharedMesh => "one shared mesh",
@@ -113,9 +114,13 @@ fn joint_block(ui: &mut Ui, units: DisplayUnits, j: &JointResult) {
     row(
         ui,
         &format!("Force on '{first}'"),
-        vector(units, Quantity::Force, j.force),
+        vector(units, Quantity::Force, noise.force(j.force)),
     );
-    row(ui, "Moment", vector(units, Quantity::Moment, j.moment));
+    row(
+        ui,
+        "Moment",
+        vector(units, Quantity::Moment, noise.moment(j.moment)),
+    );
     match j.length {
         Some(l) => row(ui, "Joined length", units.value_text(Quantity::Length, l)),
         None if j.area > 0.0 => row(ui, "Joined area", units.value_text(Quantity::Area, j.area)),
@@ -139,7 +144,13 @@ fn joint_block(ui: &mut Ui, units: DisplayUnits, j: &JointResult) {
     ui.add_space(4.0);
 }
 
-fn connector_block(ui: &mut Ui, units: DisplayUnits, a: &AssemblyResults, c: &ConnectorResult) {
+fn connector_block(
+    ui: &mut Ui,
+    units: DisplayUnits,
+    noise: JointNoise,
+    a: &AssemblyResults,
+    c: &ConnectorResult,
+) {
     ui.label(RichText::new(&c.name).strong());
     if let Some(f) = c.tightening {
         row(ui, "Tightening force", units.value_text(Quantity::Force, f));
@@ -188,9 +199,13 @@ fn connector_block(ui: &mut Ui, units: DisplayUnits, a: &AssemblyResults, c: &Co
         row(
             ui,
             &format!("Force on '{on}'"),
-            vector(units, Quantity::Force, end.force),
+            vector(units, Quantity::Force, noise.force(end.force)),
         );
-        row(ui, "Moment", vector(units, Quantity::Moment, end.moment));
+        row(
+            ui,
+            "Moment",
+            vector(units, Quantity::Moment, noise.moment(end.moment)),
+        );
     }
     ui.add_space(4.0);
 }
@@ -204,13 +219,27 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
         return;
     };
     let units = app.doc.project().display_units;
-    if let Some(at) = a.highest_stress_elsewhere {
-        let part = a
-            .part_of_node(at.node)
-            .map_or_else(String::new, |p| format!(" in '{}'", p.name));
+    // What is only rounding in the forces reads 0, as in the report.
+    let noise = JointNoise::of(a, &results.mesh.nodes);
+    // With shells and beams the parts' own numbers know the peaks between the nodes of beams.
+    let elsewhere = match &results.thin {
+        Some(t) => (t.highest_stress_away_from_joints()).map(|p| (p.value, None)),
+        None => (a.highest_stress_elsewhere).map(|at| (at.value, Some(at.node))),
+    };
+    if let Some((value, node)) = elsewhere {
+        let part = node
+            .and_then(|n| a.part_of_node(n))
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                let t = results.thin.as_ref()?;
+                let item = (t.items.iter())
+                    .find(|i| i.highest_stress_elsewhere.map(|p| p.value) == Some(value))?;
+                Some(item.name.clone())
+            })
+            .map_or_else(String::new, |name| format!(" in '{name}'"));
         ui.label(format!(
             "Highest stress away from joints and connectors: {}{part}",
-            units.value_text(Quantity::Stress, at.value)
+            units.value_text(Quantity::Stress, value)
         ));
     }
     let group = |ui: &mut Ui, title: String, add: &mut dyn FnMut(&mut Ui)| {
@@ -232,7 +261,7 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
     if !a.joints.is_empty() {
         group(ui, format!("Joints ({})", a.joints.len()), &mut |ui| {
             for j in &a.joints {
-                joint_block(ui, units, j);
+                joint_block(ui, units, noise, j);
             }
         });
     }
@@ -242,7 +271,7 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
             format!("Connectors ({})", a.connectors.len()),
             &mut |ui| {
                 for c in &a.connectors {
-                    connector_block(ui, units, a, c);
+                    connector_block(ui, units, noise, a, c);
                 }
                 if a.connectors.iter().any(|c| c.check.is_some()) {
                     ui.label(RichText::new("How pins and bolts are checked").strong());
@@ -252,6 +281,10 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
                 }
             },
         );
+    }
+    // With shells or beams the line goes with their warnings (`results_thin`).
+    if results.thin.is_none() {
+        crate::layout::results_thin::units_line(app, ui);
     }
     if !a.unreliable.is_empty() {
         group(
@@ -265,9 +298,12 @@ pub fn groups(app: &mut SimpleSimApp, ui: &mut Ui) {
             },
         );
     }
-    if !a.notes.is_empty() {
-        group(ui, format!("Notes ({})", a.notes.len()), &mut |ui| {
-            for note in &a.notes {
+    let notes: Vec<&String> = (a.notes.iter())
+        .filter(|n| crate::layout::results_thin::note_shown(app, n))
+        .collect();
+    if !notes.is_empty() {
+        group(ui, format!("Notes ({})", notes.len()), &mut |ui| {
+            for note in &notes {
                 ui.label(format!("\u{2022} {note}"));
             }
         });

@@ -532,6 +532,7 @@ pub(crate) fn report(
         &connectors,
     ));
     AssemblyResults {
+        units: Some(project.display_units),
         highest_stress_elsewhere: highest(mesh, (0..near.len()).filter(|n| !near[*n]), stress),
         parts,
         joints,

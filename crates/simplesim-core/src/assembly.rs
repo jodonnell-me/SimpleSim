@@ -821,7 +821,8 @@ pub fn automatic_joint_name(p: &Project, a: PartId, b: PartId) -> String {
 }
 
 /// The name of an automatic joint: "Plate – Lid" for faces of two parts; the others say where
-/// they are, as there can be many: "Bracket: edge 7 – face 3", "Rack point 2 – Plate face 1".
+/// they are, as there can be many: "Bracket: edge 7 – face 3",
+/// "Beams 'Rack' point 2 – Part 'Plate' face 1".
 pub fn joint_name(p: &Project, a: &Target, b: &Target) -> String {
     let (Some(on_a), Some(on_b)) = (item_of(a), item_of(b)) else {
         return "Joint".into();
@@ -846,7 +847,17 @@ pub fn joint_name(p: &Project, a: &Target, b: &Target) -> String {
             list => format!("{} {many}", list.len()),
         }
     };
-    let (name_a, name_b) = (p.item_name(on_a), p.item_name(on_b));
+    // With beams, the name says which side is the part and which the beams: they can be
+    // called the same (both from one file).
+    let beams = [on_a, on_b]
+        .iter()
+        .any(|x| matches!(x, StudyItem::Frame(_)));
+    let called = |item: StudyItem| match (beams, item) {
+        (false, _) => p.item_name(item),
+        (true, StudyItem::Part(_)) => format!("Part '{}'", p.item_name(item)),
+        (true, StudyItem::Frame(_)) => format!("Beams '{}'", p.item_name(item)),
+    };
+    let (name_a, name_b) = (called(on_a), called(on_b));
     if on_a == on_b {
         format!("{name_a}: {} \u{2013} {}", picks(a), picks(b))
     } else {
@@ -1668,13 +1679,13 @@ pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
         .map(|group| match group.as_slice() {
             // Beams are joined to shells only.
             [StudyItem::Frame(id)] => format!(
-                "The frame '{}' is not held{}. {}, or remove it from this study.",
+                "The beams '{}' are not held{}. {}, or remove them from this study.",
                 p.frame_name(*id),
                 if has_shell { " or joined" } else { "" },
                 if has_shell {
                     "Add a fixture, or a joint with a part calculated as a shell"
                 } else {
-                    "Add a fixture to it (beams cannot be joined to a solid yet)"
+                    "Add a fixture to them (beams cannot be joined to a solid yet)"
                 }
             ),
             [one] => format!(
@@ -1691,7 +1702,7 @@ pub fn loose_part_problems(p: &Project, study: StudyId) -> Vec<String> {
                 format!(
                     "The parts {}{} are joined to each other but not held. Add a fixture, or join \
                      one of them to a part that is held.",
-                    if frames { "and frames " } else { "" },
+                    if frames { "and beams " } else { "" },
                     crate::command::join_and(&names)
                 )
             }
@@ -2241,7 +2252,7 @@ fn joint_picks(
             StudyItem::Part(id) => in_study(p, s, &[id])?,
             StudyItem::Frame(id) if !s.has_frame(id) => {
                 return Err(rejected(format!(
-                    "Frame '{}' is not in study '{}'. Add it to the study first.",
+                    "Beams '{}' are not in study '{}'. Add them to the study first.",
                     p.frame_name(id),
                     s.name
                 )));

@@ -8,6 +8,20 @@ pub struct WaitForGmsh;
 
 impl Drop for WaitForGmsh {
     fn drop(&mut self) {
-        simplesim_mesh::wait_idle();
+        simplesim_mesh::background::wait_for_background();
     }
+}
+
+/// Whether Gmsh can be loaded: a test that needs it starts with `if !gmsh() { return; }`.
+/// With `SIMPLESIM_REQUIRE_GMSH=1` (CI sets it) a missing Gmsh fails the test instead.
+pub(crate) fn gmsh() -> bool {
+    if simplesim_mesh::is_available() {
+        return true;
+    }
+    assert!(
+        !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
+        "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
+    );
+    eprintln!("SKIPPED: the Gmsh library is not available");
+    false
 }

@@ -18,6 +18,7 @@ use simplesim_core::{
 };
 
 use super::fixture_kinds::{fixture_command, is_round, target_faces, tidy};
+use super::frame_picks::{OnBeams, without_part};
 use super::{Click, HelpArea, Verdict, face_group, fixture_names, header, next_name, value_of};
 
 /// What a direction does, as chosen in the editor.
@@ -201,7 +202,9 @@ impl CylindricalEditor {
 
     /// The command OK applies, or the plain-English reason it cannot be used yet.
     pub fn command(&self, project: &Project, study: &Study) -> Verdict {
-        let part = self.part.ok_or_else(|| "Import a part first.".to_owned())?;
+        let part = self
+            .part
+            .ok_or_else(|| without_part(project, study, OnBeams::Nothing))?;
         let target = face_group::target_of(project, part, &self.faces, self.group)?;
         let name = self.name.trim();
         if name.is_empty() {

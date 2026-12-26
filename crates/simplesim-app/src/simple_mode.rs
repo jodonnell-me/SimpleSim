@@ -251,12 +251,7 @@ mod tests {
     /// A steel tube, fixed at the bottom, with a hinge in the bore and a torque on the outside.
     fn tube_app() -> Option<(SimpleSimApp, StudyId)> {
         use simplesim_mesh::Solid;
-        if !simplesim_mesh::is_available() {
-            assert!(
-                !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-                "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-            );
-            eprintln!("SKIPPED: the Gmsh library is not available");
+        if !crate::testing::gmsh() {
             return None;
         }
         let tube = Solid::cylinder([0.0; 3], [0.0, 0.0, 40.0], 10.0).cut(Solid::cylinder(

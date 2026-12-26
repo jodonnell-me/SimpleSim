@@ -57,11 +57,14 @@ fn notes(app: &SimpleSimApp, ui: &mut Ui) {
     let Some(results) = app.results.results() else {
         return;
     };
-    if results.mesh.notes.is_empty() {
+    let notes: Vec<&String> = (results.mesh.notes.iter())
+        .filter(|n| crate::layout::results_thin::note_shown(app, n))
+        .collect();
+    if notes.is_empty() {
         return;
     }
     folded(ui, "Notes about this run", "results_notes").show(ui, |ui| {
-        for note in &results.mesh.notes {
+        for note in notes {
             ui.label(RichText::new(note).weak());
         }
     });
@@ -400,17 +403,9 @@ fn short_name(plot: Plot) -> &'static str {
 fn picked_section(app: &mut SimpleSimApp, ui: &mut Ui) {
     let units = app.doc.project().display_units;
     let plot = app.results.plots().current();
-    let criterion = app.results.criterion();
     let can_keep = app.results.probe().is_some();
     // Every kept point has a row, also when the shown plot has no value for it.
-    let rows = app
-        .results
-        .results()
-        .map(|r| {
-            let fine_area = app.results.fine_area().is_some();
-            picked::rows(app.results.picked(), r, plot, criterion, fine_area)
-        })
-        .unwrap_or_default();
+    let rows = app.results.picked_rows(app.results.fine_area().is_some());
     let none_kept = app.results.picked().is_empty();
     let mut keep = false;
     let mut clear = false;

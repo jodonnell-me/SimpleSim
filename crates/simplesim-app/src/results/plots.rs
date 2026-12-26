@@ -588,6 +588,17 @@ pub fn build_view_with(
     color_map: ColorMap,
     component: Option<&super::component::ComponentPlot>,
 ) -> Option<ResultsView> {
+    if results.thin.is_some() {
+        // Shells and beams as they open: the higher of both sides.
+        let (side, all) = (Default::default(), super::thin_draw::Shown::all());
+        // Without the project's materials there are no strain plots of shells and beams:
+        // those who show them ask [`super::thin_draw::draw`].
+        let materials = Default::default();
+        return super::thin_draw::draw(
+            results, &materials, plot, criterion, color_map, component, side, &all,
+        )
+        .map(|d| d.view);
+    }
     let data = plot_data_with(results, plot, criterion, component)?;
     Some(ResultsView {
         mesh: Arc::clone(&results.mesh),

@@ -91,6 +91,20 @@ pub fn groups() -> Vec<Group> {
         },
         Group {
             rows: vec![
+                vec![Entry::Button(button(
+                    "Shell",
+                    icons::STACK_SIMPLE,
+                    Some(Action::Shell),
+                ))],
+                vec![Entry::Button(button(
+                    "Beams",
+                    icons::LINE_SEGMENTS,
+                    Some(Action::Beams),
+                ))],
+            ],
+        },
+        Group {
+            rows: vec![
                 vec![
                     Entry::Button(button("Material", icons::DROP, Some(Action::Material))),
                     Entry::Button(button(
@@ -424,7 +438,9 @@ pub fn greyed_labels() -> Vec<&'static str> {
 
 /// Toolbar items that only work in 3D studies. In a 2D study they are greyed with
 /// [`THREE_D_ONLY`](crate::editors::edges::THREE_D_ONLY) as their hover text.
-pub const THREE_D_ITEMS: [&str; 5] = [
+pub const THREE_D_ITEMS: [&str; 7] = [
+    "Shell",
+    "Beams",
     "Hinge",
     "Torque",
     "Bearing",
@@ -523,7 +539,7 @@ fn draw_entry(app: &mut SimpleSimApp, ui: &mut Ui, entry: &Entry) {
             // Compare needs two studies.
             let compare = b.action == Some(Action::Compare);
             // Leaving works also with one study (side by side of a fine model).
-            let enabled = b.action.is_some()
+            let enabled = item_usable(b, two_d)
                 && (!compare
                     || app.compare.is_on()
                     || crate::compare::can_compare(app.doc.project()));
@@ -666,11 +682,10 @@ mod tests {
             .into_iter()
             .flat_map(|g| g.rows)
             .flatten()
-            .filter_map(|e| match e {
-                Entry::Menu { items, .. } => Some(items),
-                Entry::Button(_) => None,
+            .flat_map(|e| match e {
+                Entry::Menu { items, .. } => items,
+                Entry::Button(b) => vec![b],
             })
-            .flatten()
             .collect();
         for label in THREE_D_ITEMS {
             let item = items.iter().find(|i| i.label == label).unwrap();

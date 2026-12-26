@@ -1,0 +1,13 @@
+[
+  { "step": "import_step", "name": "Bracket", "path": "../sheet-bracket.step" },
+  { "step": "add_library_material", "name": "Steel, AISI 1020 hot rolled" },
+  { "command": "new_study", "name": "Bracket pushed", "dimension": { "type": "solid3d" }, "part": 1, "section": null },
+  { "command": "set_study_material", "study": 3, "material": 2 },
+  { "step": "make_shell", "faces": [8, 11, 12] },
+  { "command": "add_fixture", "study": 3, "name": "Screw holes held", "target": { "type": "part_edges", "part": 1, "edges": [23, 25] }, "kind": { "type": "fixed" } },
+  {
+    "command": "add_load", "study": 3, "name": "Push 30 N",
+    "target": { "type": "part_edges", "part": 1, "edges": [29] },
+    "kind": { "type": "force", "direction": { "type": "vector", "force": { "x": -30, "y": 0, "z": 0 } }, "distribution": "total" }
+  }
+]

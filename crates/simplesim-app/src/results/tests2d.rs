@@ -178,17 +178,7 @@ fn the_probe_on_the_spun_view_returns_the_2d_node_value() {
 
 // ---- Whole runs (Gmsh) ----
 
-fn gmsh_ready() -> bool {
-    if simplesim_mesh::is_available() {
-        return true;
-    }
-    assert!(
-        !std::env::var("SIMPLESIM_REQUIRE_GMSH").is_ok_and(|v| v == "1"),
-        "Gmsh is required (SIMPLESIM_REQUIRE_GMSH=1) but could not be loaded"
-    );
-    eprintln!("SKIPPED: the Gmsh library is not available");
-    false
-}
+use crate::testing::gmsh as gmsh_ready;
 
 fn v(x: f64, y: f64, z: f64) -> V3 {
     V3::new(x, y, z)

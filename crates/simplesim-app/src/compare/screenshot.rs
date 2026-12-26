@@ -225,7 +225,7 @@ pub(crate) fn run(out: &Path, loaded: Loaded, solve: bool, mode: &str) -> Result
                 &painter,
                 legend_area,
                 compare.plot(),
-                &plots::legend_title(compare.plot(), criterion),
+                &compare.legend_title(criterion),
                 range,
                 ColorMap::Viridis,
                 false,

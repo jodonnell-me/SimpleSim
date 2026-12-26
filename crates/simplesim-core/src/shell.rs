@@ -438,6 +438,20 @@ pub(crate) fn make_solid(
         }
         Some(ShellSource::SolidFaces) => x.shell = None,
     }
+    let blocking = loads_on_edges(p, part);
+    if !blocking.is_empty() {
+        let (word, them) = match blocking.len() {
+            1 => ("load", "it"),
+            _ => ("loads", "them"),
+        };
+        return Err(CommandError::Rejected(format!(
+            "Part '{}' cannot be a solid again: a solid takes no load on an edge, and what is on \
+             edges of the part blocks the change ({word} {}). Delete {them}, or move {them} to a \
+             face, first.",
+            p.part_name(part),
+            blocking.join(", ")
+        )));
+    }
     for i in 0..p.studies.len() {
         let mut joints = std::mem::take(&mut p.studies[i].assembly.joints);
         joints.retain(|j| {
@@ -458,6 +472,22 @@ pub(crate) fn make_solid(
     fx.touched
         .extend(crate::command::studies_with(p, |s| s.has_part(part)));
     Ok(())
+}
+
+/// The loads on edges of the part, each with its study, for the message that names them.
+fn loads_on_edges(p: &Project, part: PartId) -> Vec<String> {
+    let on_edges = |t: &Target| matches!(t, Target::PartEdges { part: x, .. } if *x == part);
+    (p.load_cells.iter())
+        .flat_map(|cell| {
+            let study = p.studies.iter().find(|s| s.load_cell == cell.id);
+            (cell.loads.iter())
+                .filter(move |l| on_edges(&l.target))
+                .map(move |l| match study {
+                    Some(s) => format!("'{}' of study '{}'", l.name, s.name),
+                    None => format!("'{}'", l.name),
+                })
+        })
+        .collect()
 }
 
 /// The shell of `old` once its CAD file is replaced: `same_file` when the new file is the

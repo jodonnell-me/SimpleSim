@@ -53,7 +53,7 @@ use crate::solve::{
 use crate::springs::{self, Spring};
 use crate::surface::{Surface, sub};
 use crate::thin::estimate::Stresses;
-use crate::thin::{self, SheetTie, Sheets, Solution, Thin};
+use crate::thin::{self, Holding, SheetTie, Sheets, Solution, Thin};
 use crate::ties::{Side, Tie, TieMesh};
 use simplesim_core::assembly::{Connector, Joint, JointKind, default_gap_limit};
 use simplesim_core::run::{FeMesh, MomentBalance, Point, RunControl, Stage, bounds_of, von_mises};
@@ -430,8 +430,8 @@ pub(crate) fn solve<'a>(
     let holding: Vec<(&Joint, f64)> = (study.active_joints().filter(|j| j.holds()))
         .map(|j| (j, gap_limit(study, j, mesh)))
         .collect();
-    let mut ways_out = BTreeMap::new();
-    for &(joint, limit) in &holding {
+    let mut others = Holding::new(holding.clone());
+    for (joint, limit) in holding {
         if thin.is_empty() || !thin.joins(project, joint) {
             continue;
         }
@@ -441,7 +441,7 @@ pub(crate) fn solve<'a>(
         };
         sheet_joints.push(SheetJoint {
             joint,
-            tie: thin.sheet_tie(project, joint, limit, young, &tm, &holding, &mut ways_out)?,
+            tie: thin.sheet_tie(project, joint, limit, young, &tm, &mut others)?,
             force: [0.0; 3],
             moment: [0.0; 3],
             loads: Vec::new(),

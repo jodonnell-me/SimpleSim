@@ -1506,8 +1506,7 @@ impl Thin<'_> {
     }
 
     /// Makes one joint. `limit`: the gap that counts as touching; `solid`: Young's modulus of a solid
-    /// side; `others`: the other joints of the study that hold, each with its limit; `known`: the lines
-    /// of these that are found already, by joint.
+    /// side; `others`: the joints of the study that hold.
     pub fn sheet_tie(
         &mut self,
         project: &Project,
@@ -1515,8 +1514,7 @@ impl Thin<'_> {
         limit: f64,
         solid: impl Fn(PartId) -> f64,
         tm: &crate::ties::TieMesh,
-        others: &[(&Joint, f64)],
-        known: &mut BTreeMap<JointId, Lines>,
+        others: &mut Holding,
     ) -> Result<SheetTie, SolveError> {
         let a = self.side(project, joint, &joint.a)?;
         let b = self.side(project, joint, &joint.b)?;
@@ -1549,8 +1547,12 @@ impl Thin<'_> {
                     .and_then(|t| project.target_part(t))
             };
             let same = |j: &Joint| j.kind == JointKind::Bonded && sheet(j) == sheet(joint);
-            for (other, limit) in others.iter().filter(|x| x.0.id != joint.id && same(x.0)) {
-                if let Some(found) = known.get(&other.id) {
+            for (other, limit) in others
+                .joints
+                .iter()
+                .filter(|x| x.0.id != joint.id && same(x.0))
+            {
+                if let Some(found) = others.ways_out.get(&other.id) {
                     lines.extend_from_slice(&found.0);
                     continue;
                 }
@@ -1568,7 +1570,7 @@ impl Thin<'_> {
                     found = maker.ways_out(&edges, &ground)?;
                     lines.extend_from_slice(&found.0);
                 }
-                known.insert(other.id, found);
+                others.ways_out.insert(other.id, found);
             }
         }
         let maker = maker(joint, far, limit, Lines(lines));
@@ -1773,9 +1775,26 @@ struct Maker<'m> {
     others: Lines,
 }
 
+/// The joints of a study that hold, for the joints of the same sheets.
+pub(crate) struct Holding<'j> {
+    /// Each with the gap that counts as touching.
+    pub joints: Vec<(&'j Joint, f64)>,
+    /// Where they let the sheet out of the solid, as far as it is found already.
+    ways_out: BTreeMap<JointId, Lines>,
+}
+
+impl<'j> Holding<'j> {
+    pub fn new(joints: Vec<(&'j Joint, f64)>) -> Self {
+        Self {
+            joints,
+            ways_out: BTreeMap::new(),
+        }
+    }
+}
+
 /// Lines in space, in short pieces.
 #[derive(Default)]
-pub(crate) struct Lines(Vec<[Point; 2]>);
+struct Lines(Vec<[Point; 2]>);
 
 impl Lines {
     fn nearest(&self, x: Point) -> Option<Point> {

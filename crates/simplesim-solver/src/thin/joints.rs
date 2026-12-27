@@ -168,7 +168,7 @@ use simplesim_core::patches::{Foot, Patch, Patches};
 use simplesim_core::run::{FeMesh, Point, ShellFaceMesh};
 use simplesim_core::stress::principal_stresses;
 use simplesim_core::units::Quantity;
-use simplesim_core::{BeamPointId, DisplayUnits, FaceId, PartId, Project, Target};
+use simplesim_core::{BeamPointId, DisplayUnits, FaceId, JointId, PartId, Project, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How much stiffer a joint is than an element of its softer side. With 1e4 the movements of the tests
@@ -1506,7 +1506,8 @@ impl Thin<'_> {
     }
 
     /// Makes one joint. `limit`: the gap that counts as touching; `solid`: Young's modulus of a solid
-    /// side; `others`: the other joints of the study that hold, each with its limit.
+    /// side; `others`: the other joints of the study that hold, each with its limit; `known`: the lines
+    /// of these that are found already, by joint.
     pub fn sheet_tie(
         &mut self,
         project: &Project,
@@ -1515,6 +1516,7 @@ impl Thin<'_> {
         solid: impl Fn(PartId) -> f64,
         tm: &crate::ties::TieMesh,
         others: &[(&Joint, f64)],
+        known: &mut BTreeMap<JointId, Lines>,
     ) -> Result<SheetTie, SolveError> {
         let a = self.side(project, joint, &joint.a)?;
         let b = self.side(project, joint, &joint.b)?;
@@ -1548,6 +1550,11 @@ impl Thin<'_> {
             };
             let same = |j: &Joint| j.kind == JointKind::Bonded && sheet(j) == sheet(joint);
             for (other, limit) in others.iter().filter(|x| x.0.id != joint.id && same(x.0)) {
+                if let Some(found) = known.get(&other.id) {
+                    lines.extend_from_slice(&found.0);
+                    continue;
+                }
+                let mut found = Lines::default();
                 let sides = (
                     self.side(project, other, &other.a)?,
                     self.side(project, other, &other.b)?,
@@ -1557,9 +1564,11 @@ impl Thin<'_> {
                 {
                     let far = other.facts.and_then(|f| f.distance).unwrap_or(0.0) + limit;
                     let ground = self.solids_as_ground(&tris, tm)?;
-                    let other = maker(other, far, *limit, Lines::default());
-                    lines.extend(other.ways_out(&edges, &ground)?.0);
+                    let maker = maker(other, far, *limit, Lines::default());
+                    found = maker.ways_out(&edges, &ground)?;
+                    lines.extend_from_slice(&found.0);
                 }
+                known.insert(other.id, found);
             }
         }
         let maker = maker(joint, far, limit, Lines(lines));
@@ -1766,7 +1775,7 @@ struct Maker<'m> {
 
 /// Lines in space, in short pieces.
 #[derive(Default)]
-struct Lines(Vec<[Point; 2]>);
+pub(crate) struct Lines(Vec<[Point; 2]>);
 
 impl Lines {
     fn nearest(&self, x: Point) -> Option<Point> {

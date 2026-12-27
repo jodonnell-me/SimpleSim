@@ -1721,6 +1721,9 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
    crosses the face would be right, but needs a new kind of joint. Leaving the places beside the solid out in all cases was tried: the quarter circle then moved 27 to 40 % too
    far at 5 to 20 mm.
 
+   Drawn as two faces, split near where the wall leaves the block, the same walls are softer (8 mm elements, own solids of 4 mm, not a test): flat wall on a half block +29 at 1 and
+   +6 at 2 (one face +1; −10); quarter circle +33; +24; +33 at 0.5, 1 and 2 (one face −15; −12; −17); slanting +22; +31; +16 (one face +3; +11; +6), up to +43 with 5 mm. As before the correction.
+
    *The note on these walls* (`a_wall_in_two_blocks`). Two blocks that touch are as one: at 0.5 and 1 the strip adds 24.9 % and the note says 21. With elements of 25 mm there is
    no note, as each block has too few conditions. At 0.5 it says 19 with blocks 20 apart (22 real; draft 22, 26) and 20 with the end at mid-length (17; draft 21, 19).
 

@@ -430,6 +430,7 @@ pub(crate) fn solve<'a>(
     let holding: Vec<(&Joint, f64)> = (study.active_joints().filter(|j| j.holds()))
         .map(|j| (j, gap_limit(study, j, mesh)))
         .collect();
+    let mut ways_out = BTreeMap::new();
     for &(joint, limit) in &holding {
         if thin.is_empty() || !thin.joins(project, joint) {
             continue;
@@ -440,7 +441,7 @@ pub(crate) fn solve<'a>(
         };
         sheet_joints.push(SheetJoint {
             joint,
-            tie: thin.sheet_tie(project, joint, limit, young, &tm, &holding)?,
+            tie: thin.sheet_tie(project, joint, limit, young, &tm, &holding, &mut ways_out)?,
             force: [0.0; 3],
             moment: [0.0; 3],
             loads: Vec::new(),

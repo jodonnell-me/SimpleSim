@@ -74,7 +74,9 @@
 //!   and carries nothing. That is so from 1.5 thicknesses on. Up to half a thickness, as for a wall that is drawn from the middle of
 //!   a plate, it is held at its edge with a stiff arm: there it bends hardly more, and with large elements in the plate
 //!   a hold at its surface was 17 % too stiff. In between the place moves evenly from one to the other. A place that is below the
-//!   face but beside it, as where a wall goes on beyond the end of its block, is not held ([`Maker::beside`]).
+//!   face but beside it, as where a wall goes on beyond the end of its block, is not held if another joint
+//!   holds the line through which the sheet leaves the solid there ([`Maker::is_there`]). If none does, as where a wall leaves its block
+//!   through a face on which it has no edge, the hold beside the face stands for that line: without it such walls are far too soft.
 //! * **Face on face:** ⟦u⟧ over the common area, at the place where the two layers touch. The offset of
 //!   the middles, and the bending that comes from it, are in it. For two sheets also ⟦θ⟧ in the
 //!   sheets, which matters only where the area is narrower than the elements. Sliding holds ⟦u⟧
@@ -1504,7 +1506,7 @@ impl Thin<'_> {
     }
 
     /// Makes one joint. `limit`: the gap that counts as touching; `solid`: Young's modulus of a solid
-    /// side.
+    /// side; `others`: the other joints of the study that hold, each with its limit.
     pub fn sheet_tie(
         &mut self,
         project: &Project,
@@ -1512,6 +1514,7 @@ impl Thin<'_> {
         limit: f64,
         solid: impl Fn(PartId) -> f64,
         tm: &crate::ties::TieMesh,
+        others: &[(&Joint, f64)],
     ) -> Result<SheetTie, SolveError> {
         let a = self.side(project, joint, &joint.a)?;
         let b = self.side(project, joint, &joint.b)?;
@@ -1526,7 +1529,7 @@ impl Thin<'_> {
         // What the search measured: the sides are looked for no farther apart.
         let facts = joint.facts;
         let far = facts.and_then(|f| f.distance).unwrap_or(0.0) + limit;
-        let maker = Maker {
+        let maker = |joint, far, limit, others| Maker {
             thin: self,
             tm,
             joint,
@@ -1534,7 +1537,32 @@ impl Thin<'_> {
             limit,
             e_solid,
             units: project.display_units,
+            others,
         };
+        let mut lines = Vec::new();
+        if let (Side::Edges(_), Side::Solid(_)) | (Side::Solid(_), Side::Edges(_)) = (&a, &b) {
+            let sheet = |j: &Joint| {
+                let mut both = [&j.a, &j.b].into_iter();
+                both.find(|t| matches!(t, Target::PartEdges { .. }))
+                    .and_then(|t| project.target_part(t))
+            };
+            let same = |j: &Joint| j.kind == JointKind::Bonded && sheet(j) == sheet(joint);
+            for (other, limit) in others.iter().filter(|x| x.0.id != joint.id && same(x.0)) {
+                let sides = (
+                    self.side(project, other, &other.a)?,
+                    self.side(project, other, &other.b)?,
+                );
+                if let (Side::Edges(edges), Side::Solid(tris))
+                | (Side::Solid(tris), Side::Edges(edges)) = sides
+                {
+                    let far = other.facts.and_then(|f| f.distance).unwrap_or(0.0) + limit;
+                    let ground = self.solids_as_ground(&tris, tm)?;
+                    let other = maker(other, far, *limit, Lines::default());
+                    lines.extend(other.ways_out(&edges, &ground)?.0);
+                }
+            }
+        }
+        let maker = maker(joint, far, limit, Lines(lines));
         let mut tie = maker.make(&a, &b)?;
         match (&a, &b) {
             (Side::Edges(a), Side::Edges(b)) => self.meets.push(Meet {
@@ -1732,6 +1760,24 @@ struct Maker<'m> {
     limit: f64,
     e_solid: Option<f64>,
     units: DisplayUnits,
+    /// Where other joints hold the same sheets in a solid.
+    others: Lines,
+}
+
+/// Lines in space, in short pieces.
+#[derive(Default)]
+struct Lines(Vec<[Point; 2]>);
+
+impl Lines {
+    fn nearest(&self, x: Point) -> Option<Point> {
+        let on = |[a, b]: &[Point; 2]| {
+            let way = sub(*b, *a);
+            let t = dot(sub(x, *a), way) / dot(way, way).max(f64::MIN_POSITIVE);
+            add_scaled(*a, t.clamp(0.0, 1.0), way)
+        };
+        let far = |y: &Point| norm(sub(x, *y));
+        (self.0.iter().map(on)).min_by(|y, z| far(y).total_cmp(&far(z)))
+    }
 }
 
 /// Sums the middle of a joint.
@@ -2209,22 +2255,49 @@ impl Maker<'_> {
         }
     }
 
-    /// Whether a place of an edge is below the face of the solid but beside it, as where a wall goes on beyond the end of
-    /// the block that it is cast into. Nothing holds it there, though the face may be no farther away than the edge is deep.
-    fn beside(&self, hole: &Hole, thick: f64, room: f64, ground: &Ground) -> bool {
-        let near = self.limit + room;
+    /// Whether the sheet comes out through `ground` at a place of its edge, with at least a part of its thickness, or the
+    /// edge is not below that at all. Else it is beside it, as where a wall goes on beyond the end of its block.
+    fn is_there(&self, hole: &Hole, thick: f64, room: f64, ground: &Ground) -> bool {
         let out = add_scaled(hole.at, hole.short, hole.up);
         let most = largest(&ground.room);
         let Some(foot) = (ground.patches).nearest(out, self.far + room + most + thick) else {
-            return true;
+            return false;
         };
         let (_, [a, b]) = ground.patches.list[foot.patch].point(foot.rs);
         let normal = unit(cross(a, b)).unwrap_or_default();
-        let near = near + ground.room[foot.patch];
+        let near = self.limit + room + ground.room[foot.patch];
         let off = sub(out, foot.at);
         let above = dot(off, normal);
         let below = hole.short > 0.0 || hole.foot.is_some() || above < -near;
-        below && norm(add_scaled(off, -above, normal)) > near
+        let off = add_scaled(off, -above, normal);
+        let across = dot(off, hole.normal).clamp(-0.5 * thick, 0.5 * thick);
+        !below || norm(add_scaled(off, -across, hole.normal)) <= near
+    }
+
+    /// The lines along which a sheet comes out through `ground`, for the edges that it is held at there.
+    fn ways_out(&self, edges: &[(usize, usize)], ground: &Ground) -> Result<Lines, SolveError> {
+        let whole = self.faces_of(edges);
+        let mut out = Vec::new();
+        for &(e, k) in edges {
+            let own = self.own_patch(e)?;
+            let Some(normals) = (self.thin.middle_of(e)).and_then(|m| Patch::new(&m.1)) else {
+                continue;
+            };
+            let thick = self.thin.sheet_of(e).0;
+            let at = |t: f64| self.comes_out((e, k), t, (&own, &normals), &whole, ground);
+            let there = |hole: &Hole| {
+                (hole.short > 0.0 || hole.foot.is_some())
+                    && self.is_there(hole, thick, self.thin.room(e), ground)
+            };
+            for (from, to, ()) in stretches(16, |t| there(&at(t)).then_some(())) {
+                let place = |i: usize| {
+                    let hole = at(from + (to - from) * i as f64 / BURIED as f64);
+                    add_scaled(hole.at, hole.short, hole.up)
+                };
+                out.extend((0..BURIED).map(|i| [place(i), place(i + 1)]));
+            }
+        }
+        Ok(Lines(out))
     }
 
     /// Notes the elements of a sheet between its edge and the place where it comes out of a solid.
@@ -2260,6 +2333,11 @@ impl Maker<'_> {
         let (mut e_min, mut t_min) = (self.e_solid.unwrap_or(f64::INFINITY), f64::INFINITY);
         let mut h_min = f64::INFINITY;
         let whole = self.faces_of(edges);
+        let mine = if self.others.0.is_empty() {
+            Lines::default()
+        } else {
+            self.ways_out(edges, &ground)?
+        };
         for &(e, k) in edges {
             let nodes = self.mesh().shells.nodes_of(e);
             let corners = [nodes[k], nodes[(k + 1) % 3]];
@@ -2289,8 +2367,20 @@ impl Maker<'_> {
                     add_scaled(hole.at, z, hole.normal)
                 };
                 let find = |t: f64| {
-                    if self.beside(&out_at(t), thick, self.thin.room(e), &ground) {
-                        return None;
+                    let hole = out_at(t);
+                    if !self.others.0.is_empty()
+                        && !self.is_there(&hole, thick, self.thin.room(e), &ground)
+                    {
+                        // Held elsewhere: here, or on the line through which the sheet leaves the solid on this side.
+                        let near = self.limit + self.thin.room(e) + 0.1 * thick;
+                        let out = add_scaled(hole.at, hole.short, hole.up);
+                        let held = |x: Point| {
+                            let there = self.others.nearest(x);
+                            there.is_some_and(|y| norm(sub(x, y)) <= near)
+                        };
+                        if held(out) || mine.nearest(out).is_some_and(held) {
+                            return None;
+                        }
                     }
                     // The strip can lean against the face.
                     let foot = (ground.patches)

@@ -39,8 +39,15 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
 - A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
   draft elements a wall in a solid can also move up to 17 % too little, without a note.
-- A sheet wall longer than its block, less than 1.5 thicknesses deep, moves up to 31 % too much, as in one block (up to 23 %).
-  The note tells a part of it (0.5 deep: 20 % said, 28 % real; draft 14 %, 31 %), and nothing if the wall is loaded at the end beyond the block (12 % to 17 %).
+- Where a buried sheet leaves its solid through a face on which it has no edge or joint (round or slanting walls, a block below the middle of a
+  wall, a pocket, a hole), nothing holds it on that line. The hold of the foot beside the solid stands for it, by chance about right: −20 % to +22 %
+  against solids (BENCHMARKS section 19, elements of 8 and 5 mm). Without that a quarter-round wall is +27 % to +40 % off. The right thing is a hold
+  along the line where the sheet crosses the face, which needs a new kind of joint.
+- A rib in a corner that goes 1.5 thicknesses or more into both sides moves 23 % to 29 % less than the solid (elements of 8 and 5 mm; draft 26 % to
+  39 %), one held on three sides 30 % to 39 % less (draft 32 % to 49 %), without a note. At the surface and 1 thickness deep it is within 9 %. As before this
+  correction; the cause is not known yet.
+- At the surface (0 deep) a wall whose middle is 0.5 or 2 mm outside the side of its block moves 40 % to 76 % less than the solid, half a thickness
+  deep 12 % to 38 % less; a quarter-round wall that goes on beyond its block 18 % to 30 % less at the surface.
 - A wall whose sheet is divided by a line exactly at the surface of the solid is not joined there.
 - The note on sheets in a solid (`thin/sunk.rs`) is silent where another edge of the sheet is held below the surface (an edge
   with a step 14 % to 31 %, a rib in a corner up to 38 %), for S-shaped walls (14 % to 21 %), and for a wall over two blocks

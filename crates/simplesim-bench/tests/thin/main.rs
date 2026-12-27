@@ -21,6 +21,7 @@ mod foot;
 mod frames;
 mod holes;
 mod joints;
+mod leaving_walls;
 mod limits;
 mod limits_solids;
 mod loads;

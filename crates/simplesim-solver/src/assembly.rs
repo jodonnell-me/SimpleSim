@@ -427,7 +427,10 @@ pub(crate) fn solve<'a>(
         edges,
     };
     let mut sheet_joints = Vec::new();
-    for joint in study.active_joints().filter(|j| j.holds()) {
+    let holding: Vec<(&Joint, f64)> = (study.active_joints().filter(|j| j.holds()))
+        .map(|j| (j, gap_limit(study, j, mesh)))
+        .collect();
+    for &(joint, limit) in &holding {
         if thin.is_empty() || !thin.joins(project, joint) {
             continue;
         }
@@ -437,7 +440,7 @@ pub(crate) fn solve<'a>(
         };
         sheet_joints.push(SheetJoint {
             joint,
-            tie: thin.sheet_tie(project, joint, gap_limit(study, joint, mesh), young, &tm)?,
+            tie: thin.sheet_tie(project, joint, limit, young, &tm, &holding)?,
             force: [0.0; 3],
             moment: [0.0; 3],
             loads: Vec::new(),

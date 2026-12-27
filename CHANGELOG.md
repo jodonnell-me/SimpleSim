@@ -58,10 +58,9 @@ All notable user-visible changes. Newest first.
   the target error (#381).
 - **Fixed: sheet walls inside more than one block, or longer than their block (#366). Results
   change.** A sheet wall that went one thickness or more into two blocks, or beyond the end of its
-  block, moved up to 45 % too little (up to 80 % with draft shells and large elements). A joint held
-  the wall also beside the block, where there is nothing. And where two blocks touch, the wall got
-  joints that it should not have. Such a wall that goes less than one thickness in now moves more
-  than before, as a wall in one block does; the note on that tells it. Joints of old projects are
+  block, moved up to 45 % too little (up to 80 % with draft shells and large elements). Two joints
+  held the same place, one of them also beside the block, where there is nothing. And where two
+  blocks touch, the wall got joints that it should not have. Joints of old projects are
   searched again when you open them, and results of studies with a sheet inside a solid are out of
   date: run them again. A joint that you renamed or changed and that is not found any more stays in
   the list; the run stops and tells you to switch it off.

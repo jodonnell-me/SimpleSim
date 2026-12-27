@@ -19,6 +19,8 @@ enum In {
     One,
     /// Two blocks that touch at mid-length of the wall.
     Touching,
+    /// The same with a gap of 0.01.
+    Gap,
     /// Two blocks 20 apart.
     Apart,
     /// One block that ends at mid-length of the wall.
@@ -56,6 +58,7 @@ impl In {
         match self {
             One => vec![block(0.0, 100.0)],
             Touching => vec![block(0.0, 50.0), block(50.0, 100.0)],
+            Gap => vec![block(0.0, 50.0), block(50.01, 100.0)],
             Apart => vec![block(0.0, 40.0), block(60.0, 100.0)],
             Half => vec![block(0.0, 50.0)],
             Stacked => vec![
@@ -126,6 +129,9 @@ impl In {
 
     /// All of it as one solid, with Tet10 of this size.
     fn fused(self, deep: f64, push: Push, size: f64) -> f64 {
+        if self == Gap {
+            return Touching.fused(deep, push, size);
+        }
         let m = Model::new();
         m.mesh(|s| {
             s.element = ElementOrder::Quadratic;
@@ -257,7 +263,7 @@ fn blocks_that_touch_are_one_block() {
             let moved =
                 |shape: In| shape.moved(Aside, &shape.sheets(deep, Aside, 8.0, draft).run());
             let one = moved(One);
-            for (shape, percent) in [(Touching, 3.0), (Stacked, 5.0)] {
+            for (shape, percent) in [(Touching, 3.0), (Gap, 3.0), (Stacked, 5.0)] {
                 near(&format!("{shape:?} {deep}"), moved(shape), one, percent);
             }
         }
@@ -340,7 +346,9 @@ fn table() {
     if !gmsh() {
         return;
     }
-    for shape in [One, Touching, Apart, Half, Stacked, Sideways, Corner, Slot] {
+    for shape in [
+        One, Touching, Gap, Apart, Half, Stacked, Sideways, Corner, Slot,
+    ] {
         for push in [Aside, Up, End] {
             let wanted = match shape {
                 Half => true,

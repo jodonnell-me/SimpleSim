@@ -362,7 +362,8 @@ These are the fixes from your list after trying 0.9.0.
 - **Windows zip, more complete.** The zip has a "Read me first" text file, the release
   notes, the Gmsh source code, and an update file.
 - **Update file.** Double-click **Update SimpleSim.cmd**. It asks each time whether you
-  want the newest release or the latest build. It then asks once more before it replaces
+  want the newest release or the latest build. Before version 1.0 there is no release, so type
+  **2** (latest build). It then asks once more before it replaces
   the program files.
 - **Autosave and crash recovery checked.** Automatic tests and a written hand-check list
   confirm that recovery copies are saved, offered, restored and removed as expected.

@@ -23,8 +23,8 @@ if (-not (Test-Path (Join-Path $here 'simplesim.exe'))) {
 
 Write-Host "Update SimpleSim in: $here"
 Write-Host ""
-Write-Host "  1 = newest release (tested; best for most people)"
-Write-Host "  2 = latest build (newest changes, less tested)"
+Write-Host "  1 = newest release (there is none before version 1.0)"
+Write-Host "  2 = latest build (use this one until version 1.0)"
 $choice = Read-Host "Type 1 or 2 (anything else stops)"
 switch ($choice.Trim()) {
     '1' { $url = "$repo/latest/download/$file"; $what = 'the newest release' }
@@ -59,6 +59,7 @@ try {
             Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
         } catch {
             Write-Host "Could not download $what. Check the internet connection. ($url)"
+            Write-Host "If you typed 1: there is no release before version 1.0. Run the update again and type 2."
             exit 1
         }
     }

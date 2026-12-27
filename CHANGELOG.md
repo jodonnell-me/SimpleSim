@@ -68,6 +68,8 @@ All notable user-visible changes. Newest first.
   curved elements could be made for a part. Now the run goes on with a note, or stops and says what
   to do: a smaller element size, or draft elements.
 - **Help** pages now show numbered steps as a list.
+- **Update file in the zip.** It now says to choose 2 (latest build). Option 1 (newest release) does
+  not work before version 1.0, because there is no release yet.
 
 ## v0.9.5 — fine models (2026-12-23)
 - **Fine models (#353 to #358).** A fine model is a small area of a part with its own much finer

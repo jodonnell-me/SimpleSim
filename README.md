@@ -16,7 +16,8 @@ parts can be calculated as shells, and frames as beams, which is much quicker th
 ## Download
 
 1. Open the [Releases page](https://github.com/jodonnell-me/SimpleSim/releases).
-2. In the newest release, download `SimpleSim-windows-x64.zip`.
+2. Under **Latest build**, download `SimpleSim-windows-x64.zip`. There is no other release
+   before version 1.0.
 3. Unzip it to a place you can write to, for example `C:\Users\Sam\Documents`. This makes
    a folder named `SimpleSim`. Do not run SimpleSim from inside the zip file.
 4. Open the `SimpleSim` folder. Double-click `simplesim.exe`.
@@ -40,7 +41,7 @@ button. The **?** button opens the help window, with a search box.
 
 SimpleSim is checked against known answers. The answers come from textbooks and published
 benchmark tests. Each check names its source. The [accuracy scoreboard](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/SCOREBOARD.md)
-shows every check. On the nightly run of 2026-12-20, 42 of 42 checks that must pass do pass. Some
+shows every check. On the nightly run of 2026-12-27, 61 of 61 checks that must pass do pass. Some
 sources are still marked "to be checked". See [BENCHMARKS](https://github.com/jodonnell-me/SimpleSim/blob/main/docs/BENCHMARKS.md) for how the checks work.
 
 ## The AI assistant (optional)
@@ -63,8 +64,8 @@ Use the update file that is in the unzipped folder:
 
 1. Close SimpleSim.
 2. Double-click **Update SimpleSim.cmd**.
-3. Type **1** for the newest release (tested; the best choice for most people), or **2**
-   for the latest build (newest changes, less tested). The script asks each time.
+3. Type **2** for the latest build. Option **1**, the newest release, does not work before
+   version 1.0, because there is no release yet. The script asks each time.
 4. Type **y** to replace the program files.
 5. Start `simplesim.exe` again.
 
@@ -133,8 +134,10 @@ or `sh scripts/fetch-gmsh.sh` (Linux or macOS). The script puts the Gmsh library
 
 ```
 simplesim-cli new <file.ssim> [--name <project name>]
-simplesim-cli info <file.ssim>
+simplesim-cli info <file.ssim> [--json yes]
 simplesim-cli run <file.ssim> <script.json> [--out <other.ssim>]
+simplesim-cli solve <file.ssim> [--study <study name>]
+simplesim-cli report <file.ssim> <out.pdf> [--study <study name>]
 simplesim-cli --version | help
 ```
 
@@ -143,5 +146,10 @@ simplesim-cli --version | help
 - `run` applies each step of a JSON script in order and saves the result (to `--out` if
   given). If a step fails, nothing is saved. See `crates/simplesim-cli/examples/` for an
   example script.
+- `solve` runs a study and prints the results. `report` runs it and writes a PDF report.
+
+There are more commands: `bodies`, `import`, `reimport`, `design`, `fine`, `results`,
+`section`, `export`, `measure`, `examples`, `gmsh` and `mcp`. `simplesim-cli help` shows all of
+them with their options.
 
 Exit codes: 0 success, 1 a command or file error, 2 a usage error.

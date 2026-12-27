@@ -24,15 +24,17 @@ When these conflict, accuracy wins. Accuracy trade-offs always go to the owner.
 ## Scope of version 1.0
 - **Static stress** only, made excellent. Solid elements (Tet4 draft, Tet10 high quality),
   plus **2D**: plane stress, plane strain and axisymmetric (Tri3 draft, Tri6 high quality).
-- One body per study; several parts and studies per project.
+- **Shells and beams** for thin parts and frames, also together with solids (3D).
+- Several parts in one 3D study, with joints and connectors (bolts, pins, springs, rigid links);
+  one part in a 2D study. Several parts and studies per project.
+- Local coordinate systems, adaptive meshing, fine models (submodelling), design studies and a
+  PDF report.
 - STEP/IGES import; meshing by Gmsh.
 - AI assistant (via MCP) that reads the model and **suggests** changes the user applies.
 - Windows, portable zip.
 
-After 0.9.0 (releases 0.9.1 to 0.9.6, see [ROADMAP](ROADMAP.md)): extra loads and
-fixtures, local coordinate systems, design study, PDF report, adaptive meshing, multibody and
-connectors, submodelling, shells and beams. Later: frequency, buckling, thermal, nonlinear,
-CFD. No built-in AI chat (owner decision 2026-12-20).
+Releases 0.9.1 to 0.9.6 added shells and beams, several parts in one study, and the tools in the
+point after those (see [ROADMAP](ROADMAP.md)). Later: frequency, buckling, thermal, nonlinear, CFD. No built-in AI chat (owner decision 2026-12-20).
 
 ## Technology
 - Rust for all our code. Dependencies may be any language.

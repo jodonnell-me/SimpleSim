@@ -39,8 +39,8 @@ WHERE YOUR DATA IS
 
 HOW TO UPDATE
   Close SimpleSim. Double-click "Update SimpleSim.cmd". It asks you:
-    1 = the newest release (tested; the best choice for most people)
-    2 = the latest build (newest changes, less tested)
+    1 = the newest release (there is none before version 1.0, so this does not work yet)
+    2 = the latest build (use this one until version 1.0)
   It then downloads that version, asks you once more, and replaces the program files in
   this folder. It only runs when you start it. SimpleSim itself never goes online: no
   updates check, no data is sent. Only the update file connects to the internet, and only

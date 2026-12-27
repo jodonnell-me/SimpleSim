@@ -157,3 +157,11 @@ Decisions still to make. Claude adds to this list; the owner answers.
 14. ~~**0.9.3 details.**~~ Answered 2026-12-21 in a six-round question session: adaptive meshing
     and split lines both in 0.9.3; details in `docs/UI.md`, "0.9.3 — owner decisions
     2026-12-21".
+15. ~~**0.9.4 details.**~~ Answered 2026-12-22 in an eight-round question session: assemblies,
+    joints and connectors; details in `docs/UI.md`, "0.9.4 — owner decisions 2026-12-22".
+16. ~~**0.9.5 details.**~~ Answered 2026-12-23 in a three-round question session: fine models
+    (submodelling); details in `docs/UI.md`, "0.9.5 — owner decisions 2026-12-23".
+17. ~~**0.9.6 details.**~~ Answered 2026-12-23 in a four-round question session: shells and beams;
+    details in `docs/UI.md`, "0.9.6 — owner decisions 2026-12-23".
+18. **Features of the next 0.9.x release.** The owner wants one more 0.9.x release before 1.0
+    (2026-12-26) and has not chosen its features. No work on it starts before that.

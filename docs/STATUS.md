@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-26_
+_Last updated: 2026-12-27_
 
 Short on purpose: read this first. Per-PR detail with the exact public API names of earlier
 work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you need it).
@@ -10,7 +10,8 @@ work is in [STATUS-HISTORY.md](STATUS-HISTORY.md) (search it by name when you ne
 **0.9.6 — shells and beams: done** (version 0.9.6), ready for the owner to try. Two PRs: engine
 `feat/0.9.6-engine` (#380), then screens `feat/0.9.6-screens` (#382). Owner decisions
 2026-12-23 and 2026-12-24 in `docs/UI.md` ("0.9.6 — owner decisions 2026-12-23"). GitHub milestone "0.9.6",
-issues #361 to #374. File format 12.
+issues #361 to #374. File format 12. Then two corrections: notes for five known errors of shells (#383), and
+sheet walls in two blocks or longer than their block (#384, results change).
 
 What 0.9.6 added (where to look):
 - #361 done: solver `beam` (axes and signs in its module comment).
@@ -133,8 +134,8 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 ## Next
 
 The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Notes for five of the known limits of
-0.9.6 are merged (#383; solver `thin/coarse_tees.rs`, `sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`). The fix of sheet walls in two blocks
-or longer than their block is on `fix/buried-upright-ends` (results change; not merged yet). After that one more 0.9.x release, not
+0.9.6 are merged (#383; solver `thin/coarse_tees.rs`, `sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`), and so is the fix of
+sheet walls in two blocks or longer than their block (#384; solver `thin/joints.rs`, mesh `sheet_joints`). Next is one more 0.9.x release, not
 1.0 (owner, 2026-12-26). Its features are not decided: ask the owner first (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)
@@ -181,6 +182,9 @@ None.
 ## Decisions log
 | Date | Decision |
 |---|---|
+| 2026-12-27 | Owner (0.9.6): merge the fix of sheet walls in two blocks or longer than their block (#384), although results change and a few shapes get 4 to 7 points less exact (a wall over a hole, a plate on a block). |
+| 2026-12-26 | Owner: the release after 0.9.6 is one more 0.9.x, not 1.0. Its features are not chosen yet. |
+| 2026-12-26 | Owner (0.9.6): show a note for five known errors of shells (#383); no result changes. One early note on a U shape (10 % said, 7.8 % real) is accepted. |
 | 2026-12-25 | Owner (0.9.6): bracket shapes on a solid block that move 14 % to 47 % too much (thick foot, sharp angle): show a note, do not stop the run. |
 | 2026-12-24 | Owner (0.9.6): pressure on a curved sheet acts on the drawn surface, also when that is the middle of the wall (stress about 8 % too high for a tube of 10 times its wall with pressure inside, 4 % at 20). Replaced later the same day: the pressure acts on the real side of the sheet (`docs/UI.md`). |
 | 2026-12-23 | Owner (0.9.6): loose lines in a CAD file do not change the mesh of a solid; the automatic mesh becomes finer at held edges of thin curved sheets; small tabs and stubs below 3 times get one note and do not stop the run. |

@@ -974,3 +974,141 @@ Curve Loop(1) = {1,2,3,4}; Plane Surface(7) = {1};";
         assert_eq!(why.contains("two sides do not touch"), !touches, "{why}");
     }
 }
+
+/// A wall with more than one edge inside a solid is joined where it comes out into the open, and not where it goes on into the next
+/// solid.
+#[test]
+fn walls_that_are_cast_into_blocks() {
+    if !gmsh() {
+        return;
+    }
+    let block = |y: f64, long: f64| format!("Box(1) = {{-50,{y},-40, 100,{long},40}};");
+    let wall = |deep: f64| {
+        sheet([
+            [0.0, 10.0, -deep],
+            [0.0, 90.0, -deep],
+            [0.0, 90.0, 60.0],
+            [0.0, 10.0, 60.0],
+        ])
+    };
+    // For every joint of the wall the name of the solid, the normal of the face, the length and the depth.
+    let found = |solids: &[String], wall: &str| {
+        let mut w = Shop::new();
+        for (i, s) in solids.iter().enumerate() {
+            w.solid(&format!("Block {i}"), s);
+        }
+        let sheet = w.surface("Wall", wall, 10.0);
+        let mut out = Vec::new();
+        for j in w.joints() {
+            let (Target::PartEdges { part, edges }, Target::Faces { part: on, faces }) =
+                (&j.a, &j.b)
+            else {
+                continue;
+            };
+            assert_eq!((*part, edges.len(), faces.len()), (sheet, 1, 1), "{j:?}");
+            let on = w.get(*on);
+            let face = on.faces.iter().find(|f| f.id == faces[0]).unwrap();
+            let normal = face.normal.unwrap().to_array().map(|v| v.round() as i32);
+            let f = j.facts.unwrap();
+            let (long, deep) = (f.length.unwrap().round(), f.distance.unwrap().round());
+            out.push((on.name.clone(), normal, long as i32, deep as i32));
+        }
+        out.sort();
+        out
+    };
+    let same = |found: Vec<(String, [i32; 3], i32, i32)>, want: &[(&str, [i32; 3], i32, i32)]| {
+        let near = |a: i32, b: i32| (a - b).abs() <= 2;
+        let alike = found.len() == want.len()
+            && (found.iter().zip(want))
+                .all(|(f, w)| f.0 == w.0 && f.1 == w.1 && near(f.2, w.2) && f.3 == w.3);
+        assert!(alike, "{found:?}, not {want:?}");
+    };
+    let up = [0, 0, 1];
+    for deep in [0.0, 5.0, 10.0, 20.0, 35.0] {
+        let d = deep as i32;
+        let wall = wall(deep);
+        same(
+            found(&[block(0.0, 100.0)], &wall),
+            &[("Block 0", up, 80, d)],
+        );
+        // The line where two blocks meet is no end of the block, touching or with a small gap.
+        for gap in [0.0, 0.01] {
+            same(
+                found(&[block(0.0, 50.0), block(50.0 + gap, 50.0)], &wall),
+                &[("Block 0", up, 40, d), ("Block 1", up, 40, d)],
+            );
+        }
+        // Nor is a line on the face of one block.
+        let line = "Box(1) = {-50,0,-40, 100,100,40}; Rectangle(100) = {-50,0,0, 100,50};
+BooleanFragments{ Volume{1}; Delete; }{ Surface{100}; Delete; }";
+        let mut w = Shop::new();
+        w.solid("Block", line);
+        w.surface("Wall", &wall, 10.0);
+        let j = w.joints();
+        assert_eq!(j.len(), 1, "{j:?}");
+        is(&j[0], ("edges", 1), ("faces", 2), Some(80.0), 0.0, deep);
+        // Where the wall comes out of the end of its block it is held too, over the height that is inside.
+        let end = deep >= 10.0;
+        let half = [("Block 0", up, 40, d), ("Block 0", [0, 1, 0], d, 40)];
+        let mut half = half.to_vec();
+        half.sort();
+        half.retain(|j| end || j.1 == up);
+        same(found(&[block(0.0, 50.0)], &wall), &half);
+        let mut apart = vec![
+            ("Block 0", up, 30, d),
+            ("Block 0", [0, 1, 0], d, 30),
+            ("Block 1", up, 30, d),
+            ("Block 1", [0, -1, 0], d, 30),
+        ];
+        apart.sort();
+        apart.retain(|j| end || j.1 == up);
+        same(found(&[block(0.0, 40.0), block(60.0, 40.0)], &wall), &apart);
+    }
+    // Through a plate into the block below it: held on the upper side of the plate only, as deep as it goes in all.
+    let two = [
+        "Box(1) = {-50,0,-45, 100,100,40};".to_string(),
+        "Box(1) = {-50,0,-5, 100,100,5};".to_string(),
+    ];
+    for deep in [15.0, 20.0, 40.0] {
+        same(
+            found(&two, &wall(deep)),
+            &[("Block 1", up, 80, deep as i32)],
+        );
+    }
+    // Only the upright end is inside; and a rib with two and with three edges inside.
+    let floor = "Box(1) = {-50,-40,-40, 100,140,40}; Box(2) = {-50,-40,0, 100,40,100};";
+    let both = "BooleanUnion{ Volume{1}; Delete; }{ Volume{2}; Delete; }";
+    let ceiling = "Box(3) = {-50,-40,60, 100,140,40};";
+    let all = "BooleanUnion{ Volume{1}; Delete; }{ Volume{2,3}; Delete; }";
+    for deep in [10.0, 20.0] {
+        let d = deep as i32;
+        let rect = |z: [f64; 2]| {
+            sheet([
+                [0.0, -deep, z[0]],
+                [0.0, 60.0, z[0]],
+                [0.0, 60.0, z[1]],
+                [0.0, -deep, z[1]],
+            ])
+        };
+        let side = "Box(1) = {-50,-40,0, 100,40,100};".to_string();
+        let out = [0, 1, 0];
+        same(
+            found(&[side], &rect([10.0, 90.0])),
+            &[("Block 0", out, 80, d)],
+        );
+        let corner = format!("{floor}\n{both}");
+        same(
+            found(&[corner], &rect([-deep, 60.0])),
+            &[("Block 0", up, 60, d), ("Block 0", out, 60, d)],
+        );
+        let slot = format!("{floor}\n{ceiling}\n{all}");
+        same(
+            found(&[slot], &rect([-deep, 60.0 + deep])),
+            &[
+                ("Block 0", [0, 0, -1], 60, d),
+                ("Block 0", up, 60, d),
+                ("Block 0", out, 60, d),
+            ],
+        );
+    }
+}

@@ -8,6 +8,7 @@
 
 mod adaptive;
 mod bars;
+mod buried_ends;
 mod coarse_tees;
 mod connectors;
 mod corner_joints;
@@ -20,6 +21,7 @@ mod foot;
 mod frames;
 mod holes;
 mod joints;
+mod leaving_walls;
 mod limits;
 mod limits_solids;
 mod loads;

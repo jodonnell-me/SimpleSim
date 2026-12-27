@@ -1807,7 +1807,23 @@ pub fn run_problems(p: &Project, study: StudyId) -> Vec<String> {
 
 /// The version of the search for joints of shells and beams. One more when it finds other joints
 /// than before, so that the joints of saved projects are found again.
-const SHEET_SEARCH: u32 = 5;
+const SHEET_SEARCH: u32 = 6;
+
+/// The version of the calculation of edges of sheets that end inside a solid. One more when it gives other results for the
+/// same joints, so that results from before are shown as out of date.
+const BURIED_EDGES: u32 = 1;
+
+/// Whether a joint holds an edge of a sheet that ends inside a solid, by what the search measured.
+fn holds_buried_edge(p: &Project, s: &Study, j: &Joint) -> bool {
+    let solid = |t: &Target| match t {
+        Target::Faces { part, .. } => !p.is_shell(*part),
+        _ => false,
+    };
+    let edge = |t: &Target| matches!(t, Target::PartEdges { .. });
+    let limit = s.assembly.search.as_ref().map_or(0.0, |x| x.gap_limit);
+    let deep = |f: JointFacts| f.distance.is_some_and(|d| d > f.gap.max(limit));
+    (edge(&j.a) && solid(&j.b) || edge(&j.b) && solid(&j.a)) && j.facts.is_some_and(deep)
+}
 
 /// Fingerprint of everything a search for joints depends on. `None` for a study in which
 /// nothing can touch (one solid, or beams only).
@@ -1934,6 +1950,9 @@ pub(crate) struct AssemblyInputs<'a> {
     /// same number, so each side says what it is.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sheet_joints: Vec<(JointKind, SheetPlace, SheetPlace, Option<f64>)>,
+    /// [`BURIED_EDGES`] if a joint holds such an edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buried: Option<u32>,
     /// The frames, with their material.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     frames: Vec<(FrameId, FrameShape<'a>, Option<String>)>,
@@ -2140,6 +2159,10 @@ pub(crate) fn inputs<'a>(p: &'a Project, s: &'a Study) -> Option<AssemblyInputs<
             .filter(|j| j.holds() && !j.is_faces_of_two_parts())
             .map(|j| (j.kind, sheet_place(&j.a), sheet_place(&j.b), j.gap_limit))
             .collect(),
+        buried: (s
+            .active_joints()
+            .any(|j| j.holds() && holds_buried_edge(p, s, j)))
+        .then_some(BURIED_EDGES),
         frames,
         connectors: active
             .into_iter()

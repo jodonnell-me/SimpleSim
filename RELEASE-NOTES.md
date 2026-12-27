@@ -423,11 +423,25 @@ The plan after 0.9.6 is below. The order can change after your comments.
   least 1.5 thicknesses deep. With draft elements draw it to the surface: deeper walls moved up to
   17 % too little, and there is no note. A sheet that leans by more than 30 degrees against a solid
   moves 9 % to 37 % too much, also if it ends at the surface; use a solid there.
-- **A sheet wall that goes one thickness or more into a solid, if an upright end of the wall is also
-  inside the solid** and the solid has a face across the wall there. Examples: the wall is longer than
-  its block, or it stands in two blocks. It moves 19 % to 45 % too little in our tests, and up to 74 %
-  with draft elements. There is no note. The upright end gets a joint of its own that should not be
-  there: switch this joint off, or draw the wall only to the surface.
+- **Old projects with a sheet inside a solid:** run them again. A sheet wall in two blocks, or longer than
+  its block, moved up to 45 % too little before (up to 80 % with draft shells and large elements). This is
+  corrected. From 1.5 thicknesses on, with elements of 5 mm and 8 mm, flat walls in one or two blocks,
+  or up to twice as long as their block, now move 1 % to 11 % less than a solid (draft shells 2 % to
+  18 % less). The wall longer than its block, pushed along itself: 8 % to 13 % less (draft 11 % to
+  19 %). If a joint that you renamed or changed is not found any
+  more, the run stops and tells you to switch it off.
+- **A sheet inside a solid that leaves it through a side** where the sheet has no edge or joint (round
+  or slanting walls, a pocket or a hole below the wall): the movement was 20 % too small to 22 % too
+  large in our tests with elements of 5 mm and 8 mm (draft shells or elements of 25 mm: up to 26 % too small),
+  without a note in some cases. Use a solid if the movement matters.
+- **A wall drawn as more than one face that goes on beyond its block**, with the line between two faces near
+  the place where it leaves the block: it moved up to 43 % too much in our tests, also flat walls. Draw the
+  wall as one face there, or use a solid.
+- **A rib with two or three edges 1.5 thicknesses or more inside a solid** moved 23 % to 39 % less than a solid in
+  our tests (draft shells up to 49 % less), without a note. Draw it only to the surface of the solid.
+- **A sheet with only a part of its thickness on a solid** (its middle is outside the side of the block)
+  is held too much: it moved 40 % to 76 % less than a solid when it ends at the surface, and up to
+  45 % less when it goes half a thickness in. Use a solid there.
 - **A T joint of shells** (one sheet stands on another one). Large elements make the movement less
   exact. From about 10 % on there is a note, but some cases of 10 % to 14 % have none. With two parts
   and elements of 30 mm or more, the note often shows although the movement is right. Very small

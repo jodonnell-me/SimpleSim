@@ -1661,13 +1661,71 @@ Every case also runs at three mesh sizes; the error must fall as the mesh gets f
 
    *Known misses of this note* (tables of the review, 8 mm elements, not in the tests): nothing is said if another edge of the sheet is
    held below the surface. A plate 6 thick on a floor with a step of 10 or 30: 14 to 31 %; a rib 60 × 60 with two or three edges
-   inside: 34 to 38 %. Nor for an S-shaped wall (two quarter circles of R 20): 14 to 21 %. *Too stiff, without a note:* an upright end of the
-   wall inside the solid is joined to a face across the wall also with two blocks 20 apart, and with one block that ends at the middle of the
-   wall (24 % less movement than at half a thickness).
-   *A wall in two blocks that touch* (`a_wall_in_two_blocks`), the 60 × 10 wall, half in each. At 0.5 the strip adds 24.9 % and the note says 23 (draft 25.4, 25);
-   with elements of 25 mm there is no note, as each block has too few conditions. **From one thickness on the wall moves 22 to 45 % too little** against
-   one block (8 and 25 mm; draft 35 to 74 %): the search takes the face where the blocks touch for the one through which the upright ends of the wall
-   come out, and joins them to it. Then the strip does not bend, and nothing is said. With these two joints switched off it is within 2 % of one block.
+   inside: 34 to 38 %. Nor for an S-shaped wall (two quarter circles of R 20): 14 to 21 %.
+
+   *Walls with more than one edge inside* (`buried_ends`). The wall 60 × 10 of above, 80 long, in blocks 40 deep (80 at 4 thicknesses), 100 N on its upper edge
+   (across, or up), or across its upright end beyond the block. Compared with one solid of the same shape, Tet10 of 5 mm (`buried_ends::table`; those of 8 mm move
+   1 to 4 % less). Before and after the correction, in %, with elements of 8 mm; 5 mm; 8 mm draft:
+
+   | Shape, load | Deep | Solid (0.001 mm) | Before | After |
+   |---|---|---|---|---|
+   | One block | 1 | 5.750 | +18; +18; +10 | the same |
+   | One block | 2 | 5.750 | −5; −5; −11 | the same |
+   | Two that touch, across | 1 | 5.757 | −21; −18; −41 | +16; +18; +8 |
+   | | 2 | 5.757 | −30; −29; −42 | −8; −4; −13 |
+   | | 4 | 5.788 | −34; −32; −48 | −8; −4; −12 |
+   | Two 20 apart, across | 1 | 6.155 | −21; −14; −42 | +5; +11; −10 |
+   | | 2 | 6.048 | −26; −25; −43 | −7; −5; −14 |
+   | | 4 | 6.102 | −33; −31; −49 | −8; −6; −12 |
+   | One, ends at mid-length, across | 1 | 8.652 | −13; −7; −34 | +2; +10; −11 |
+   | | 2 | 7.741 | −19; −17; −28 | −9; −5; −16 |
+   | | 4 | 7.347 | −22; −19; −32 | −8; −5; −11 |
+   | The same, up | 2 | 0.1031 | −15; −12; −23 | −11; −6; −14 |
+   | The same, at the end | 2 | 4.700 | −18; −16; −30 | −9; −5; −18 |
+
+   Pushed along itself, the wall whose block ends at mid-length (`leaving_walls`, `Along`): before −18; −13; −28 at 2, after −13; −8; −19.
+
+   There were two faults. (1) The solver looked for the solid as far from the edge as the edge is deep. So places of the edge beyond the end of the block
+   were held too, by an arm as long as the wall is deep, or by the border of the block, though the joint of the upright end holds the line through which the wall
+   leaves there. Now such a place is left out if another joint of the sheet holds it, or holds that line. (2) The search took the face where two blocks touch
+   for one through which the wall comes out. Now it follows the sheet through the solids that touch. Where the wall does come out of the end of its block, the joint of
+   the upright end is real and stays: without it the wall is right for a load across it, but moves 15 to 27 % too much at 2 thicknesses for loads up or along
+   it, and more than 6 times as far as the solid at 10 (load at the lower end).
+   Up to 0.75 thicknesses the upright ends have no joint, and all is as before. A wall in the side of a block (one upright edge inside) and ribs with two and three
+   edges inside keep their joints and their movements. A plate on a block with the wall through both is now as one block (+19 at 0.5, before +15; −5 at 1.5, before 0).
+
+   *Ribs in a corner* (60 × 60, 10 thick, 100 N across the free upright edge; as before the correction), 0, 0.5, 1, 1.5 and 2 thicknesses deep, elements of 8 mm; 5 mm; 8 mm draft. Two edges inside
+   (solid 1.52): −6; −5; −6, +10; +13; +3, 0; +4; −6, **−24; −23; −29, −29; −28; −39**. Three (solid 0.300): 0; 0; +2, +21; +24; +14, +4; +9; −2, **−31; −30; −33,
+   −39; −37; −49**. So from 1.5 thicknesses on they are far too stiff. The cause is not known yet.
+
+   *Walls that leave the solid elsewhere* (`leaving_walls`), 60 high, 10 thick and 80 long, or 8 thick and round; block 40 deep, 100 N on the upper edge. In % against
+   one solid (Tet10 of 5 mm): elements of 8 mm; 5 mm; 8 mm draft. Before the correction, where it was different, and now:
+
+   | Wall | 0 | half a thickness deep (quarter circle, slanting: 5 mm) | 1 (10 mm) | 2 (20 mm) |
+   |---|---|---|---|---|
+   | Middle 0.5 outside the side of the block | −55; −40; −55 | −21; −12; −24 | −4; +1; −10 | +9; +10; +4 |
+   | Middle 2 outside | −76; −67; −76 | −36; −27; −38 | −12; −7; −17 | +4; +5; −1 |
+   | Tube R 30 on a boss of R 29 | −9; −7; −13 | −18; −10; −21 | −13; −9; −16 | −8; −6; −10 |
+   | Tube R 30 on a boss of R 27 | −15; −12; −31 | −19; −13; −25 | −12; −10; −19 | −7; −6; −10 |
+   | Quarter circle R 60, leaves through the end of the block | −23; −18; −30 | +2; +5; −9 | +1; +3; −13 | −3; +2; −19 |
+   | Slanting 25° to the side through which it leaves | −23; −17; −26 | −13; −5; −20 | −6; −1; −14 | −11; −8; −20 |
+   | Slanting 45° | −25; −18; −33 | −2; +7; −16 | before −46; −39; −57, now +7; +17; −13 | before −40; −36; −51, now −4; +1; −14 |
+   | Block of 40 below the middle | −16; −12; −18 | +11; +17; +2 | +16; +22; +6 | −2; +4; −11 |
+   | Pocket of 40 × 20 below the middle | −12; −8; −16 | +13; +16; +11 | before −21; −14; −43, now +5; +12; −11 | before −26; −25; −44, now −8; −5; −15 |
+   | Hole of 20 below the middle | −14; −11; −17 | +10; +12; +9 | before +6; +1; −5, now +11; +8; +2 | before −5; −10; −13, now −4; −3; −13 |
+
+   Over a step of 10 in the block (from the upper side 10, 15, 20, 30 deep): −5; −3; −14, −8; −6; −17, −7; −6; −17 and −1; +1; −5, as before. The hole at 1 is the only one that got
+   farther from its solid; one block has +18 there (the strip), so it was nearer by chance.
+
+   Where the sheet has no edge or joint on the face through which it leaves, nothing holds that line; the foot, held beside the solid, stands for it. A hold along the line where the sheet
+   crosses the face would be right, but needs a new kind of joint. Leaving the places beside the solid out in all cases was tried: the quarter circle then moved 27 to 40 % too
+   far at 5 to 20 mm.
+
+   Drawn as two faces, split near where the wall leaves the block, the same walls are softer (8 mm elements, own solids of 4 mm, not a test): flat wall on a half block +29 at 1 and
+   +6 at 2 (one face +1; −10); quarter circle +33; +24; +33 at 0.5, 1 and 2 (one face −15; −12; −17); slanting +22; +31; +16 (one face +3; +11; +6), up to +43 with 5 mm. As before the correction.
+
+   *The note on these walls* (`a_wall_in_two_blocks`). Two blocks that touch are as one: at 0.5 and 1 the strip adds 24.9 % and the note says 21. With elements of 25 mm there is
+   no note, as each block has too few conditions. At 0.5 it says 19 with blocks 20 apart (22 real; draft 22, 26) and 20 with the end at mid-length (17; draft 21, 19).
 
    *Known limits of this note.* The U with R 25, 6 thick, draft elements, pushed down: the strip adds 7.8 %, and the estimate is 10.07 % on Windows (a
    note) and 9.81 % on Linux (none); accepted by the owner, 2026-12-26. A short U with sharp corners, 6 thick and 30 long, pushed down: the strip adds 12 %, no note with elements of 6 mm (10 % with 12).

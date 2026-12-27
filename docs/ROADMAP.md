@@ -184,7 +184,8 @@ Details decided by the owner on 2026-12-23 (`docs/UI.md`, "0.9.6 — owner decis
 - [x] 4. [L] Bolts and pins in sheets, adaptive meshing on shells, design study of thicknesses and sizes
 
 ### After 0.9.6
-Stop and ask the owner what comes next (1.0 or more 0.9.x releases).
+One more 0.9.x release comes next, not 1.0 (owner, 2026-12-26). The owner has not decided its features yet: ask
+before any work on it starts.
 
 ### Later (no release yet)
 Left out of 0.9.6 by the owner (2026-12-23): automatic middle surface, beam from a long solid, standard

@@ -417,6 +417,20 @@ fn run_with(
         let report =
             several.then(|| assembly_report::report(project, s, &mesh, &solved, estimate.as_ref()));
         let mut thin = solved.thin.take();
+        if let (Some(t), Some(e)) = (&mut thin, &estimate) {
+            let ties: Vec<_> = solved.sheet_joints.iter().map(|j| &j.tie).collect();
+            let frames = &solved.frame_work;
+            let linked = crate::thin::Linked::of(project, s);
+            let energies = linked.energies(&mesh, frames, e, t);
+            let linked = (&linked, &energies[..]);
+            crate::thin::add_coarse_tees(project, &mesh, &ties, linked, e, t);
+            let mut sunk = std::collections::BTreeMap::new();
+            for j in &solved.sheet_joints {
+                j.tie.add_strips(&mesh, &j.loads, &solved.region, &mut sunk);
+            }
+            crate::thin::add_sunk_sheets(project, &mesh, &sunk, linked, e.draft_shells, t);
+            crate::thin::tell_together(linked.0, t);
+        }
         if let (Some(t), Some(r)) = (&mut thin, &report) {
             crate::thin::away_from_joints(t, &mesh, &solved.fields.von_mises, &r.unreliable_nodes);
         }

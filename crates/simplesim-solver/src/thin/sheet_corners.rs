@@ -21,21 +21,59 @@
 //! the moment at its side. In a lid of 10 under pressure on a wall of 20 it is only 0.6 of that at the middle of the
 //! wall. With an even moment, as before, the figure was 39 % there and the solid has 28 %.
 //!
+//! # Round walls
+//! That takes the moments as they were calculated, which is right only if the block is small against the way over which the
+//! bending changes. In a wall that is round along the fold the bending is over within a few times 1/β, with
+//!
+//! ```text
+//!   β⁴ = 3 (1 − ν²) κ²/t²        κ: how much the sheet turns along the fold per length (1/R for a tube)
+//! ```
+//!
+//! which for a tube of R = 100 and 4 mm is 16 mm, not much against the 6 mm to the side of a lid of 12. If the block holds the
+//! wall there, the wall gets much stiffer against a turn and takes over more of the moment, and the formula above gives too
+//! little (it is a lower limit: the stress that is left is in balance but not the real one, theorem of least complementary
+//! work). A square pot has nothing of this kind, its walls bend over their whole width.
+//!
+//! The answer is known in closed form. A long tube with the movement w and the turn θ at its edge has the work per length
+//! (S. P. Timoshenko, S. Woinowsky-Krieger, *Theory of Plates and Shells*, 2nd ed., §114–115 — to be checked; it follows from
+//! w = e^(−βs) (w₀ cos βs + (w₀ + θ/β) sin βs))
+//!
+//! ```text
+//!   W(w, θ) = D (2 β³ w² + 2 β² w θ + β θ²) ,   M = ∂W/∂θ = 2 β D (θ + β w) ,   Q = ∂W/∂w = 2 β² D (2 β w + θ)
+//! ```
+//!
+//! M and Q of the calculation give w and θ. Held at the side of the block, a from the fold (`reach` less `give`), the
+//! wall has the movement w + a θ there and the same turn. At the same w and θ the work is then more by ΔW = W(w + a θ, θ) − W(w, θ), and the
+//! moment by ΔM = ∂ΔW/∂θ. That turns the fold back, against the stiffness K of the wall, 2 β D (1 + 2 β a + 2 β² a²), and
+//! that of the other sheet, K'. What is too much is
+//!
+//! ```text
+//!   ΔW − ½ ΔM²/(K + K')
+//! ```
+//!
+//! For K' that of a round plate with an even moment at its edge is taken, D (1 + ν)/R, with R twice its area over the length of
+//! its edge. It matters little. If the other sheet holds the fold in the direction of the radius (w = 0), as a lid does, all this is
+//! the formula above for a small β a. Without that (Q = 0) the first term is less, 2 β a² M²/D, as the wall turns less if it can also
+//! move. A round wall in a joint has the same.
+//!
 //! The sum over all folds against the work of all sheets is how much of the movement at the load is too much,
 //! for one load. As it goes by the moment that is really there, sheets that only carry in their plane, as ribs along
 //! their length, count nothing however narrow they are, and wide ones little.
 
-use super::joints::in_block;
+use super::joints::{THICKER, in_block};
 use super::limits::in_fives;
+use super::linked::Linked;
 use super::report::{Sheets, end_forces};
+use super::sunk::SheetSoftness;
 use super::{Groups, SheetTie, Thin};
 use crate::coupling::cross;
 use crate::element2d::TRI_EDGES;
 use crate::surface::{add_scaled, dot, norm, sub, unit};
-use simplesim_core::PartId;
 use simplesim_core::run::Point;
 use simplesim_core::thin_results::{SheetCorners, SheetValue, WORTH_TELLING};
+use simplesim_core::{PartId, StudyItem};
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// How much a corner gives way, in lengths of the sheet: at a fold of two sheets and where more meet, for one mean
 /// thickness of the two; and where a fixture takes the moment instead of another sheet, for one own thickness (a
@@ -43,6 +81,49 @@ use std::collections::BTreeMap;
 pub(super) const GIVES: [f64; 3] = [0.24, 0.175, 0.41];
 /// Sheets that meet at less than this sine go on into each other.
 const FLAT: f64 = 0.35;
+/// A sheet is taken as round along a fold from this thickness over its radius on.
+const FLAT_WALL: f64 = 1e-6;
+/// The bending at one edge of a round wall is over before the other one if it is this many times as wide as 1/β: what is
+/// left of the energy there is e^(−2 · 1.5) = 5 %.
+const WIDE_WALL: f64 = 1.5;
+
+/// How the sentence on a movement that is too large begins, and what it is if another error is told beside it.
+pub(super) const TOO_LARGE: &str = "For these loads the calculated movement is probably about";
+const TOO_LARGE_ALONE: &str = "For these loads that alone makes the calculated movement about";
+
+/// The sentence on a movement that is too large by this share.
+pub(super) fn too_large(share: f64) -> String {
+    format!("{TOO_LARGE} {:.0} % too large.", in_fives(100.0 * share))
+}
+
+/// A text with that sentence if there is a note on large elements at a T too ([`super::coarse_tees`]), which make the movement too small,
+/// or if `both_ways` either too small or too large.
+pub(super) fn too_large_alone(text: &str, both_ways: bool) -> String {
+    let Some((before, after)) = text.split_once(TOO_LARGE) else {
+        return text.to_owned();
+    };
+    let beside = if both_ways {
+        "The large elements where one sheet stands on another one can add to that or act against it."
+    } else {
+        "The large elements where one sheet stands on another one make it too small, so the two errors act against each other."
+    };
+    let after = after.replacen("too large.", &format!("too large. {beside}"), 1);
+    format!("{before}{TOO_LARGE_ALONE}{after}")
+}
+
+/// How much more than a solid sheets move, over what the estimate says, if most of it comes from round walls: 1.2 is the middle
+/// one of 20 shapes (0.8 to 1.7, docs/BENCHMARKS.md, section 19). So it is told from a smaller number on.
+const ROUND_LOW: f64 = 1.2;
+
+/// The work that is too much at the end of a sheet.
+struct Extra {
+    element: usize,
+    work: f64,
+    /// Whether it is that of a round wall, see [`Meets::falls_off`].
+    round: bool,
+    /// Whether it is a corner of two sheets of one part with different thicknesses.
+    unequal: bool,
+}
 
 /// The end of a sheet at a fold: an element with its edge there.
 struct Meets {
@@ -61,6 +142,8 @@ struct Meets {
     falls: [Point; 2],
     /// Work per length of the sheet and per moment squared, for the length of the edge.
     soft: f64,
+    /// The way over which its bending falls off, 1/β, if it is curved along the fold and wide enough for that.
+    falls_off: Option<f64>,
 }
 
 impl Meets {
@@ -82,6 +165,33 @@ impl Meets {
         (way - gives) * self.length * self.soft
     }
 
+    /// The same for a sheet that is curved along the fold, where `rest` is how stiff the other sheets are against a turn of the
+    /// fold (moment per length); see "Round walls" in the text of this file.
+    fn too_much_beside(&self, reach: f64, gives: [f64; 2], rest: f64) -> f64 {
+        let held = reach - gives[0] - gives[1];
+        let Some(way) = self.falls_off.filter(|_| held > 0.0) else {
+            return self.too_much(reach, gives);
+        };
+        let Some(about) = unit(cross(self.normal, self.out)) else {
+            return 0.0;
+        };
+        let stiff = 0.5 / self.soft / way; // β D
+        let c = held / way;
+        // Twice the work, over β D, for β w and the turn θ.
+        let work = |x: f64, turn: f64| 4.0 * x * x + 4.0 * x * turn + 2.0 * turn * turn;
+        let one = |i: usize| {
+            let moment = dot(self.moments[i], about) / stiff;
+            let shear = dot(self.falls[i], about) * way / stiff;
+            let (x, turn) = (0.5 * (shear - moment), moment - 0.5 * shear);
+            let there = x + c * turn;
+            let held_still = 0.5 * stiff * (work(there, turn) - work(x, turn));
+            let more_moment = stiff * (2.0 * (there - x) + c * (4.0 * there + 2.0 * turn));
+            let stiffness = 2.0 * stiff * (1.0 + 2.0 * c + 2.0 * c * c);
+            held_still - 0.5 * more_moment * more_moment / (stiffness + rest)
+        };
+        0.5 * (one(0) + one(1)) * self.length
+    }
+
     fn moment(&self) -> Point {
         add_scaled(self.moments[0], 1.0, self.moments[1]).map(|v| 0.5 * v)
     }
@@ -97,7 +207,7 @@ impl Meets {
 }
 
 /// The bending moment that pulls along `d`: d·M·d.
-fn across(m: &[f64; 6], [x, y, z]: Point) -> f64 {
+pub(super) fn across(m: &[f64; 6], [x, y, z]: Point) -> f64 {
     m[0] * x * x + m[1] * y * y + m[2] * z * z + 2.0 * (m[3] * x * y + m[4] * y * z + m[5] * z * x)
 }
 
@@ -106,6 +216,8 @@ impl Thin<'_> {
         &self,
         sheets: &Sheets,
         values: &[SheetValue],
+        widths: &[f64],
+        middle_at: Option<&[Point]>,
         (element, edge): (usize, usize),
     ) -> Option<Meets> {
         let thickness = self.mesh.shells.face_of(element)?.thickness;
@@ -127,6 +239,21 @@ impl Thin<'_> {
             let fall = dot(values[own[i] as usize].shear, out);
             about.map(|v| v * fall)
         });
+        // How much the sheet turns along the fold, per length.
+        let bend = dot(sub(normals[a], normals[b]), along).abs() / dot(along, along);
+        let nu = (self.shells.iter())
+            .find(|s| s.elements.contains(&element))?
+            .material
+            .poisson_ratio;
+        let beta = (3.0 * (1.0 - nu * nu)).powf(0.25) * (bend / thickness).sqrt();
+        // With three nodes the moment that is shown is that some way away from the fold (see `super::draft_folds`).
+        let moments: [Point; 2] = std::array::from_fn(|k| {
+            let i = [a, b][k];
+            let far = middle_at.map_or(0.0, |m| {
+                dot(sub(middles[i], m[own[i] as usize]), out).max(0.0)
+            });
+            add_scaled(moments[k], far, falls[k])
+        });
         Some(Meets {
             element,
             edge,
@@ -138,6 +265,9 @@ impl Thin<'_> {
             moments,
             falls,
             soft: self.softness(element)?,
+            falls_off: (bend * thickness > FLAT_WALL
+                && beta * widths[sheets.region[element]] > WIDE_WALL)
+                .then_some(1.0 / beta),
         })
     }
 
@@ -148,10 +278,19 @@ impl Thin<'_> {
     /// moment m changes there by the moment M that it takes over. With m̄ the mean of both sides the sum of their
     /// squares is 2 m̄² + M²/2; if it goes on to one side only, it is M². So it is at a corner of two edges, also if one
     /// sheet goes on a little beyond the other: nothing is on that strip. Such a corner gives way as a fold of one part.
-    fn at_joint(&self, sheets: &Sheets, values: &[SheetValue], tie: &SheetTie, own: &Meets) -> f64 {
+    fn at_joint(
+        &self,
+        sheets: &Sheets,
+        values: &[SheetValue],
+        widths: &[f64],
+        tie: &SheetTie,
+        own: &Meets,
+    ) -> f64 {
         /// An element of the other sheet.
         struct Other {
             far: f64,
+            /// How stiff its sheet is against a turn of the fold.
+            rest: f64,
             reach: f64,
             thickness: f64,
             soft: f64,
@@ -184,6 +323,7 @@ impl Thin<'_> {
                 let shears = at_nodes().map(|v| dot(v.shear, own.normal));
                 Some(Other {
                     far: norm(sub(at, own.middle)),
+                    rest: self.turn_stiffness(*e, widths[sheets.region[*e]])?,
                     reach: own.reach(at, n, thickness)?,
                     thickness,
                     soft: self.softness(*e)?,
@@ -221,7 +361,7 @@ impl Thin<'_> {
         } else {
             taken
         };
-        let ends = own.too_much(near.reach, [give, 0.0]);
+        let ends = own.too_much_beside(near.reach, [give, 0.0], near.rest);
         if !tie.corner {
             // The joint of a thick sheet on a thin one holds that over the whole block already.
             let over = if tie.wide.contains(&own.element) {
@@ -257,6 +397,79 @@ impl Thin<'_> {
         Some(6.0 * (1.0 - nu * nu) / (e * thickness.powi(3)))
     }
 
+    /// The moment per length of its edge that turns a round plate by 1, with this area over the length of its edge (half its
+    /// radius).
+    fn turn_stiffness(&self, element: usize, width: f64) -> Option<f64> {
+        let part = self.shells.iter().find(|s| s.elements.contains(&element))?;
+        let bending = 0.5 / self.softness(element)?;
+        Some(0.5 * bending * (1.0 + part.material.poisson_ratio) / width)
+    }
+
+    /// The width of every smooth sheet, by its number: its area over the length of its folds and joints. That of a sheet
+    /// with a fold at both ends is half of it.
+    fn widths(
+        &self,
+        sheets: &Sheets,
+        ties: &[&SheetTie],
+        folds: &BTreeMap<[usize; 2], Vec<(usize, usize)>>,
+    ) -> Vec<f64> {
+        let shells = &self.mesh.shells;
+        let nodes = &self.mesh.nodes;
+        let count = sheets.region.iter().max().map_or(0, |r| r + 1);
+        let (mut area, mut length) = (vec![0.0; count], vec![0.0; count]);
+        for (t, r) in shells.tris.iter().zip(&sheets.region) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|n| nodes[n]);
+            area[*r] += 0.5 * norm(cross(sub(b, a), sub(c, a)));
+        }
+        for ([a, b], there) in folds {
+            let mut on: Vec<usize> = there.iter().map(|(e, _)| sheets.region[*e]).collect();
+            on.sort_unstable();
+            on.dedup();
+            if on.len() > 1 {
+                let long = norm(sub(nodes[*a], nodes[*b]));
+                on.iter().for_each(|r| length[*r] += long);
+            }
+        }
+        for tie in ties {
+            let mut other: Vec<usize> = tie.shells.iter().map(|e| sheets.region[*e]).collect();
+            other.sort_unstable();
+            other.dedup();
+            for (e, k) in &tie.ending {
+                let [a, b] = TRI_EDGES[*k].map(|i| nodes[shells.tris[*e][i]]);
+                let long = norm(sub(a, b));
+                length[sheets.region[*e]] += long;
+                other.iter().for_each(|r| length[*r] += long);
+            }
+        }
+        (area.iter().zip(&length))
+            .map(|(a, l)| if *l > 0.0 { a / l } else { f64::INFINITY })
+            .collect()
+    }
+
+    /// The beam elements of every frame, and the work that they do.
+    pub fn frame_work(&self, u: &[f64]) -> Vec<(Range<usize>, f64)> {
+        (self.frames.iter())
+            .map(|f| {
+                let own = |r: usize| f.work(&self.rods[r], &end_forces(self, &self.rods[r], u));
+                (f.rods.clone(), f.rods.clone().map(own).sum())
+            })
+            .collect()
+    }
+
+    /// All of [`super::sunk`].
+    pub(super) fn softness_of(&self, element: usize) -> Option<SheetSoftness> {
+        let part = self.shells.iter().find(|s| s.elements.contains(&element))?;
+        let thickness = self.mesh.shells.face_of(element)?.thickness;
+        let (e, nu) = (part.material.youngs_modulus, part.material.poisson_ratio);
+        let slide = (1.0 + nu) / (e * thickness);
+        Some(SheetSoftness {
+            moment: self.softness(element)?,
+            pull: 0.5 / (e * thickness),
+            slide,
+            shear: 1.2 * slide,
+        })
+    }
+
     /// The notes on sheets that move much more than the real part because of their corners, one for all
     /// parts and frames that joints connect.
     pub(super) fn sheet_corners(
@@ -264,10 +477,10 @@ impl Thin<'_> {
         sheets: &Sheets,
         ties: &[&SheetTie],
         u: &[f64],
+        linked: &Linked,
     ) -> Vec<SheetCorners> {
         let shells = &self.mesh.shells;
         let values = sheets.values();
-        let meets = |e: usize, k: usize| self.meets(sheets, &values, (e, k));
         let mut at: BTreeMap<[usize; 2], Vec<(usize, usize)>> = BTreeMap::new();
         for (e, t) in shells.tris.iter().enumerate() {
             for (k, [a, b]) in TRI_EDGES.into_iter().enumerate() {
@@ -275,8 +488,12 @@ impl Thin<'_> {
                 at.entry(key).or_default().push((e, k));
             }
         }
+        let widths = self.widths(sheets, ties, &at);
+        let middles = (sheets.nodes == 3).then(|| sheets.middles(self.mesh));
+        let meets =
+            |e: usize, k: usize| self.meets(sheets, &values, &widths, middles.as_deref(), (e, k));
         // Per element the work that is too much.
-        let mut extra: Vec<(usize, f64)> = Vec::new();
+        let mut extra: Vec<Extra> = Vec::new();
         for there in at.values().filter(|l| l.len() > 1) {
             if let [(e, _), (f, _)] = there.as_slice()
                 && sheets.region[*e] == sheets.region[*f]
@@ -310,13 +527,33 @@ impl Thin<'_> {
                     on * gives * 0.5 * (own.thickness + other),
                     (1.0 - on) * held * own.thickness,
                 ];
-                extra.push((own.element, own.too_much(reach, give)));
+                let stiff = |o: &Meets| match o.falls_off {
+                    Some(way) => 1.0 / (o.soft * way),
+                    None => {
+                        let width = widths[sheets.region[o.element]];
+                        self.turn_stiffness(o.element, width).unwrap_or_default()
+                    }
+                };
+                let rest = others().map(stiff).sum();
+                extra.push(Extra {
+                    element: own.element,
+                    work: own.too_much_beside(reach, give, rest),
+                    round: own.falls_off.is_some(),
+                    // As two parts in a joint the thin one is held at the block.
+                    unequal: all.len() == 2
+                        && own.thickness.max(other) > THICKER * own.thickness.min(other),
+                });
             }
         }
         for tie in ties {
             for (e, k) in &tie.ending {
                 if let Some(own) = meets(*e, *k) {
-                    extra.push((*e, self.at_joint(sheets, &values, tie, &own)));
+                    extra.push(Extra {
+                        element: *e,
+                        work: self.at_joint(sheets, &values, &widths, tie, &own),
+                        round: own.falls_off.is_some(),
+                        unequal: false,
+                    });
                 }
             }
         }
@@ -334,16 +571,19 @@ impl Thin<'_> {
         }
         let mut work = vec![0.0; count + self.frames.len()];
         let mut more = work.clone();
+        let (mut round, mut unequal) = (work.clone(), work.clone());
         for (i, s) in self.shells.iter().enumerate() {
             work[group.root(i)] += sheets.work[s.elements.clone()].iter().sum::<f64>();
         }
-        for (i, f) in self.frames.iter().enumerate() {
-            let own = |r: usize| f.work(&self.rods[r], &end_forces(self, &self.rods[r], u));
-            work[group.root(count + i)] += f.rods.clone().map(own).sum::<f64>();
+        for (i, (_, w)) in self.frame_work(u).into_iter().enumerate() {
+            work[group.root(count + i)] += w;
         }
-        for (e, w) in extra {
-            if let Some(i) = of_element(e) {
-                more[group.root(i)] += w;
+        for e in extra {
+            if let Some(i) = of_element(e.element) {
+                let i = group.root(i);
+                more[i] += e.work;
+                round[i] += if e.round { e.work } else { 0.0 };
+                unequal[i] += if e.unequal { e.work } else { 0.0 };
             }
         }
         let mut out = Vec::new();
@@ -353,7 +593,12 @@ impl Thin<'_> {
             }
             // Of the movement without it.
             let share = more[i] / (work[i] - more[i]).max(f64::MIN_POSITIVE);
-            if !(share > WORTH_TELLING && work[i] > 0.0) {
+            let least = if round[i] > 0.5 * more[i] {
+                WORTH_TELLING / ROUND_LOW
+            } else {
+                WORTH_TELLING
+            };
+            if !(share > least && work[i] > 0.0) {
                 continue;
             }
             let on: Vec<&super::ShellPart> = (0..count)
@@ -365,12 +610,32 @@ impl Thin<'_> {
                 [one] => format!("Part {one}"),
                 all => format!("Parts {}", simplesim_core::command::join_and(all)),
             };
+            let share = share.min(1.0);
+            let (what, matters) = if linked.moved(StudyItem::Part(self.shells[i].id)) {
+                (
+                    "A fixture gives a movement here, so SimpleSim has no number for this. The forces that the fixture \
+                     needs are usually too small, and what the loads move is too large. This is not in the results."
+                        .to_owned(),
+                    "that",
+                )
+            } else {
+                (
+                    format!(
+                        "{} This is a rough estimate, and not in the results.",
+                        too_large(share)
+                    ),
+                    "the movement",
+                )
+            };
             let text = format!(
                 "{who}: where the sheets meet, the calculation bends each of them up to the middle of the other \
-                 one, but a real corner is stiffer. For these loads the calculated movement is probably about \
-                 {:.0} % too large. This is a rough estimate, and not in the results. Calculate the part as a \
-                 solid if the movement matters.",
-                in_fives(100.0 * share.min(1.0))
+                 one, but a real corner is stiffer. {what} Calculate the part as a \
+                 solid if {matters} matters{}.",
+                if on.len() == 1 && unequal[i] > 0.5 * more[i] {
+                    ", or make its thick and its thin sheets two parts with a joint, which is nearer to the real corner"
+                } else {
+                    ""
+                }
             );
             let parts: Vec<PartId> = on.iter().map(|s| s.id).collect();
             out.push(SheetCorners { parts, share, text });

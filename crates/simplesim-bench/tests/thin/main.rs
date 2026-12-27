@@ -8,10 +8,12 @@
 
 mod adaptive;
 mod bars;
+mod coarse_tees;
 mod connectors;
 mod corner_joints;
 mod covered_area;
 mod design;
+mod draft_folds;
 mod estimate;
 mod folds;
 mod foot;
@@ -27,6 +29,7 @@ mod real_side;
 mod refused;
 mod sheet_corners;
 mod sheets;
+mod sunk_sheets;
 mod warping;
 
 use simplesim_core::cross_section::SectionShape;

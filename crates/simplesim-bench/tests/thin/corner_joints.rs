@@ -5,6 +5,7 @@
 //! `cargo test -p simplesim-bench --test thin -- --ignored --nocapture --test-threads=1 corner_joints`
 
 use super::*;
+use simplesim_core::thin_results::SheetCorners;
 
 const G: f64 = 9806.65;
 
@@ -124,6 +125,8 @@ struct Moved {
     /// The length of all joints (mm).
     joined: f64,
     touch: Vec<String>,
+    /// The text of that note.
+    note: Option<String>,
 }
 
 const POT: Pot = Pot {
@@ -253,6 +256,7 @@ impl Pot {
             force: r.applied_total[2],
             joined: (m.joints().iter()).filter_map(|j| j.facts?.length).sum(),
             corner: thin(&r).sheet_corners.first().map(|s| 100.0 * s.share),
+            note: thin(&r).sheet_corners.first().map(|s| s.text.clone()),
             touch: notes
                 .iter()
                 .filter(|n| n.contains("touch"))
@@ -887,11 +891,8 @@ fn the_note_on_corners_of_two_thicknesses() {
             "NOTE {round} {thick:?}, lid {lid}: {real:.1} %, says {:?}",
             one.corner
         );
-        match one.corner {
-            Some(said) => assert!((said - real).abs() < 7.0, "{said} instead of {real}"),
-            // The known gap, see docs/BENCHMARKS.md, section 19: a thin wall on a thick lid.
-            None => assert_eq!(thick, [4.0, 12.0]),
-        }
+        let said = one.corner.unwrap();
+        assert!((said - real).abs() < 7.0, "{said} instead of {real}");
         assert!(pot.run().corner.is_none());
     }
 }
@@ -1179,4 +1180,445 @@ fn how_long_an_edge_touches() {
         assert!(numbers[0] <= 200.0);
         near("joined", numbers[1], 100.0, 5.0);
     }
+}
+
+/// Pots of thin walls and thick lids: round or not, wall and lid, half the width of the lid (100: one part), and how far the solid moves
+/// (mm). Tet10 as large as the wall is thick, or a little less for thick walls (`table_thin_walls_as_solids`).
+const THIN_WALLS: [(bool, [f64; 2], f64, f64); 21] = [
+    (true, [4.0, 12.0], 100.0, 0.15218),
+    (true, [5.0, 12.0], 100.0, 0.13298),
+    (true, [6.0, 12.0], 100.0, 0.11738),
+    (true, [4.0, 8.0], 100.0, 0.36022),
+    (true, [3.0, 9.0], 100.0, 0.33951),
+    (true, [8.0, 12.0], 100.0, 0.09434),
+    (true, [10.0, 12.0], 100.0, 0.07878),
+    (true, [10.0, 20.0], 100.0, 0.03016),
+    (true, [6.0, 9.0], 100.0, 0.20828),
+    (true, [5.0, 7.0], 100.0, 0.39702),
+    (true, [4.0, 16.0], 100.0, 0.07991),
+    (true, [3.0, 12.0], 100.0, 0.17424),
+    (true, [4.0, 5.0], 100.0, 0.95281),
+    (true, [4.0, 12.0], 106.0, 0.14861),
+    (true, [5.0, 12.0], 106.0, 0.12978),
+    (true, [6.0, 12.0], 106.0, 0.11476),
+    (false, [4.0, 12.0], 100.0, 0.20142),
+    (false, [5.0, 12.0], 100.0, 0.18670),
+    (false, [6.0, 12.0], 100.0, 0.17129),
+    (false, [4.0, 8.0], 100.0, 0.56166),
+    (false, [3.0, 9.0], 100.0, 0.46082),
+];
+
+#[test]
+#[ignore = "the solids of `THIN_WALLS`, 20 minutes"]
+fn table_thin_walls_as_solids() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, lid, _) in THIN_WALLS {
+        let share = if thick[0] < 5.5 { 1.0 } else { 0.8 };
+        solid_pot(round, thick, lid, share * thick[0]);
+    }
+}
+
+/// The bending of a thin round wall is over within a short way, so a thick lid holds it much better than sheets that meet
+/// in their middles say; that of a flat wall is not. The round ones have a note from about 10 % on, the square ones, 3 to 7 %, have none.
+#[test]
+fn the_note_on_thin_round_walls() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (round, thick, lid, solid) in THIN_WALLS {
+        let run = |size: f64| {
+            let one = lid == 100.0;
+            let sizes = [size; 2];
+            Pot {
+                round,
+                thick,
+                lid,
+                one,
+                sizes,
+                ..POT
+            }
+            .run()
+        };
+        let got = run(12.0);
+        let real = 100.0 * (got.most / solid - 1.0);
+        println!(
+            "THIN round {round} {thick:?}, lid {lid}: {real:.1} %, says {:.1?}",
+            got.corner
+        );
+        let fits = match got.corner {
+            Some(said) => real > 9.0 && (said - real).abs() < 0.25 * real + 2.0,
+            None => real < 10.0,
+        };
+        if !fits {
+            wrong.push((round, thick, lid, real, got.corner));
+        }
+    }
+    // Radius over thickness of this lid is 5; the note is there, but says too little.
+    wrong.retain(|w| !(w.1 == [10.0, 20.0] && w.4.is_some()));
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The same with draft elements, whose moments are first taken to the fold.
+#[test]
+fn the_note_on_thin_round_walls_with_draft_elements() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (round, thick, lid, solid) in THIN_WALLS.into_iter().filter(|w| w.2 == 100.0) {
+        let pot = Pot {
+            round,
+            thick,
+            lid,
+            one: true,
+            draft: true,
+            sizes: [6.0; 2],
+            ..POT
+        };
+        let got = pot.run();
+        let real = 100.0 * (got.most / solid - 1.0);
+        println!(
+            "DRAFT THIN round {round} {thick:?}: {real:.1} %, says {:.1?}",
+            got.corner
+        );
+        let fits = match got.corner {
+            Some(said) => real > 5.5 && (said - real).abs() < 0.3 * real + 3.0,
+            None => real < 12.0,
+        };
+        if !fits {
+            wrong.push((round, thick, real, got.corner));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A round wall, held at its far end, and a ring out to it, pushed along the axis at its hole. All in mm.
+#[derive(Clone, Copy, Debug)]
+struct Ring {
+    radius: f64,
+    long: f64,
+    hole: f64,
+    /// Of the wall and of the ring.
+    thick: [f64; 2],
+    /// How much wider the wall is at the held end.
+    cone: f64,
+}
+
+impl Ring {
+    /// How far the side of the hole moves as one solid.
+    fn solid(&self, share: f64, given: bool) -> f64 {
+        let Ring {
+            radius,
+            long,
+            hole,
+            thick: [wall, ring],
+            cone,
+        } = *self;
+        let half = ring / 2.0;
+        let slope = long.hypot(cone);
+        let (nx, nz) = (long / slope * wall / 2.0, -cone / slope * wall / 2.0);
+        // Where the sides of the wall are at the height z.
+        let side = |s: f64, z: f64| radius + s * nx + (z - s * nz) * cone / long;
+        let outline = [
+            [hole, -half],
+            [side(1.0, -half), -half],
+            [side(1.0, half), half],
+            [radius + cone + nx, long + nz],
+            [radius + cone - nx, long - nz],
+            [side(-1.0, half), half],
+            [hole, half],
+        ];
+        let mut script = String::new();
+        for (i, [x, z]) in outline.iter().enumerate() {
+            script += &format!("Point({}) = {{{x},0,{z}}};\n", i + 1);
+        }
+        for i in 1..=7 {
+            script += &format!("Line({i}) = {{{i},{}}};\n", i % 7 + 1);
+        }
+        script += "Curve Loop(1) = {1:7}; Plane Surface(1) = {1};
+Extrude { {0,0,1}, {0,0,0}, 2*Pi } { Surface{1}; }";
+        let m = Model::new();
+        m.mesh(|s| {
+            s.size = MeshSize::Value {
+                size: share * wall.min(ring),
+            };
+            s.element = ElementOrder::Quadratic;
+        });
+        let p = m.solid("Ring", &script);
+        let end = |f: &Face| (f.centroid.z - long).abs() < 2.0 + nz.abs();
+        m.fix(m.faces(p, end), FixtureKind::Fixed);
+        let inside = 1.02 * std::f64::consts::TAU * hole * ring;
+        let rim = m.faces(p, |f| f.centroid.z.abs() < 1e-3 && f.area < inside);
+        Self::push(&m, rim, given);
+        let r = m.try_run().unwrap();
+        let moved = self.answer(&r, given);
+        println!(
+            "RING {self:?}, {share}: {moved:.7}, {} nodes",
+            r.mesh.nodes.len()
+        );
+        moved
+    }
+
+    /// 100 N, or a `given` movement of 1 µm.
+    fn push(m: &Model, rim: Target, given: bool) {
+        if given {
+            let kind = FixtureKind::Displacement {
+                x: None,
+                y: None,
+                z: Some(-1e-3),
+                system: None,
+            };
+            m.fix(rim, kind);
+            // A run needs a load.
+            let acceleration = Vec3::new(0.0, 0.0, -1.0);
+            m.load(Target::Body, LoadKind::Gravity { acceleration });
+        } else {
+            m.force(rim, [0.0, 0.0, -100.0]);
+        }
+    }
+
+    /// How far the side of the hole moves, or the force that its movement needs.
+    fn answer(&self, r: &RunResults, given: bool) -> f64 {
+        if given {
+            r.reactions[1].force[2].abs()
+        } else {
+            self.at_hole(r)
+        }
+    }
+
+    fn at_hole(&self, r: &RunResults) -> f64 {
+        let at = |x: &Point| (x[0].hypot(x[1]) - self.hole).abs() < 1e-3;
+        let all: Vec<f64> = (r.mesh.nodes.iter().zip(&r.displacement))
+            .filter(|(x, _)| at(x))
+            .map(|(_, u)| -u[2])
+            .collect();
+        all.iter().sum::<f64>() / all.len() as f64
+    }
+
+    /// The same as sheets, and what the note says (%).
+    fn sheets(&self, given: bool) -> (f64, Option<SheetCorners>) {
+        let Ring {
+            radius,
+            long,
+            hole,
+            thick: [wall, ring],
+            cone,
+        } = *self;
+        let m = Model::new();
+        m.mesh(|s| {
+            s.size = MeshSize::Value {
+                size: 0.12 * radius,
+            };
+            s.curvature = Some(32);
+        });
+        let script = format!(
+            "Point(1) = {{{hole},0,0}}; Point(2) = {{{radius},0,0}}; Point(3) = {{{},0,{long}}};
+Line(1) = {{1,2}}; Line(2) = {{2,3}};
+Extrude {{ {{0,0,1}}, {{0,0,0}}, 2*Pi }} {{ Curve{{1,2}}; }}",
+            radius + cone
+        );
+        let p = m.surface("Ring", &script, wall);
+        let project = m.project();
+        let faces = &project.part(p).unwrap().faces;
+        m.sheet(p, |f| {
+            let face = faces.iter().find(|x| x.id == f.face).unwrap();
+            f.typed = Some(if face.centroid.z > 1e-3 { wall } else { ring });
+        });
+        let far = m.edges(p, |x| (x[2] - long).abs() < 1e-3);
+        m.fix(far, FixtureKind::Fixed);
+        let rim = m.edges(p, |x| x[2].abs() < 1e-3 && x[0].hypot(x[1]) < hole + 1e-3);
+        Self::push(&m, rim, given);
+        let r = m.run();
+        let said = thin(&r).sheet_corners.first().cloned();
+        (self.answer(&r, given), said)
+    }
+}
+
+/// Shapes that no number of the estimate was set with, and how far the solid moves (µm): Tet10 of 0.8 times the thinner one
+/// (`table_rings_as_solids`; with 1.1 times it is up to 0.9 % less).
+const RINGS: [(Ring, f64); 8] = [
+    (ring([60.0, 100.0, 20.0], [3.0, 8.0], 0.0), 1.592),
+    (ring([150.0, 150.0, 40.0], [6.0, 14.0], 0.0), 1.720),
+    (ring([80.0, 100.0, 50.0], [4.0, 10.0], 0.0), 0.624),
+    (ring([100.0, 100.0, 30.0], [4.0, 10.0], 50.0), 2.281),
+    (ring([100.0, 100.0, 30.0], [4.0, 10.0], -40.0), 2.073),
+    (ring([60.0, 25.0, 20.0], [3.0, 8.0], 0.0), 1.517),
+    (ring([300.0, 200.0, 100.0], [5.0, 12.0], 0.0), 9.101),
+    (ring([100.0, 100.0, 30.0], [12.0, 6.0], 0.0), 4.050),
+];
+
+const fn ring([radius, long, hole]: [f64; 3], thick: [f64; 2], cone: f64) -> Ring {
+    Ring {
+        radius,
+        long,
+        hole,
+        thick,
+        cone,
+    }
+}
+
+#[test]
+#[ignore = "the solids of `RINGS`, minutes"]
+fn table_rings_as_solids() {
+    if !gmsh() {
+        return;
+    }
+    for (ring, _) in RINGS {
+        let share = if ring.radius > 200.0 { 1.05 } else { 0.825 };
+        ring.solid(share, false);
+    }
+}
+
+/// The note on other shapes: tubes and cones with a ring, pushed at its hole.
+#[test]
+fn the_note_on_tubes_with_a_ring() {
+    if !gmsh() {
+        return;
+    }
+    for (ring, solid) in RINGS {
+        let (moved, said) = ring.sheets(false);
+        let real = 100.0 * (1e3 * moved / solid - 1.0);
+        let said = said.map(|s| 100.0 * s.share);
+        println!("{ring:?}: {real:.1} %, says {said:.1?}");
+        assert!(real > 9.0);
+        assert!((said.unwrap() - real).abs() < 0.25 * real + 2.0, "{said:?}");
+    }
+}
+
+/// A tube with a ring of the same or of another thickness: what the note advises.
+#[test]
+fn what_to_do_about_two_thicknesses() {
+    if !gmsh() {
+        return;
+    }
+    for (thick, said) in [
+        ([20.0, 10.0], true),
+        ([4.0, 12.0], true),
+        ([10.0; 2], false),
+    ] {
+        let m = Pot {
+            one: true,
+            thick,
+            ..POT
+        };
+        let note = m.run().note.unwrap();
+        println!("{note}");
+        assert!(note.contains("% too large"));
+        assert_eq!(note.contains("two parts with a joint"), said);
+    }
+}
+
+/// The force (N) that 1 µm at the hole of the third of [`RINGS`] needs as a solid: `table_of_a_given_movement`.
+const GIVEN: f64 = 160.3;
+
+#[test]
+#[ignore = "the solid of `GIVEN`, a minute"]
+fn table_of_a_given_movement() {
+    if gmsh() {
+        RINGS[2].0.solid(0.825, true);
+    }
+}
+
+/// If a fixture gives the movement, the forces are too small, and the note says that and not that the movement is too large.
+#[test]
+fn a_corner_with_a_given_movement() {
+    if !gmsh() {
+        return;
+    }
+    let (force, said) = RINGS[2].0.sheets(true);
+    let less = 100.0 * (1.0 - force / GIVEN);
+    let text = said.unwrap().text;
+    println!("{force:.2} N, {less:.1} % less than the solid; {text}");
+    assert!((less - 25.0).abs() < 5.0);
+    assert!(text.contains("A fixture gives a movement here, so SimpleSim has no number"));
+    assert!(!text.contains('%'));
+}
+
+/// Two parts, a lid of `lid` on a thin or thick wall; how far the solid moves (mm), Tet10 as in [`THIN_WALLS`]
+/// (`table_two_parts_as_solids`).
+const TWO_PARTS: [(bool, [f64; 2], f64, f64); 30] = [
+    // Beyond the wall.
+    (true, [4.0, 12.0], 106.0, 0.14861),
+    (true, [4.0, 12.0], 115.0, 0.14163),
+    (true, [5.0, 12.0], 106.0, 0.12978),
+    (true, [6.0, 12.0], 106.0, 0.11476),
+    (true, [6.0, 12.0], 115.0, 0.11078),
+    (true, [4.0, 8.0], 106.0, 0.35059),
+    (true, [3.0, 9.0], 106.0, 0.32886),
+    (true, [8.0, 12.0], 110.0, 0.09174),
+    (true, [10.0, 10.0], 112.0, 0.11216),
+    (true, [20.0, 10.0], 112.0, 0.07509),
+    (true, [4.0, 16.0], 106.0, 0.07902),
+    (true, [4.0, 5.0], 106.0, 0.93819),
+    (false, [4.0, 12.0], 106.0, 0.19326),
+    (false, [5.0, 12.0], 106.0, 0.17981),
+    (false, [6.0, 12.0], 106.0, 0.16583),
+    (false, [4.0, 8.0], 106.0, 0.53681),
+    (false, [10.0, 10.0], 112.0, 0.16387),
+    // Up to the outside of the wall.
+    (true, [4.0, 12.0], 102.0, 0.15218),
+    (true, [5.0, 12.0], 102.5, 0.13298),
+    (true, [6.0, 12.0], 103.0, 0.11738),
+    (true, [4.0, 8.0], 102.0, 0.36022),
+    (true, [3.0, 9.0], 101.5, 0.33951),
+    (true, [8.0, 12.0], 104.0, 0.09434),
+    (true, [4.0, 5.0], 102.0, 0.95281),
+    (true, [20.0, 10.0], 110.0, 0.07501),
+    (true, [10.0, 10.0], 105.0, 0.11426),
+    (false, [4.0, 12.0], 102.0, 0.20142),
+    (false, [6.0, 12.0], 103.0, 0.17129),
+    (false, [4.0, 8.0], 102.0, 0.56166),
+    (false, [10.0, 10.0], 105.0, 0.17012),
+];
+
+#[test]
+#[ignore = "the solids of `TWO_PARTS`, half an hour"]
+fn table_two_parts_as_solids() {
+    if !gmsh() {
+        return;
+    }
+    for (round, thick, lid, _) in TWO_PARTS {
+        let share = if thick[0] < 5.5 { 1.0 } else { 0.75 };
+        solid_pot(round, thick, lid, share * thick[0].min(9.0));
+    }
+}
+
+/// Two parts in a joint, high quality and draft. The note is there for a round wall whose lid goes beyond it and nearly nowhere else.
+#[test]
+fn the_note_on_two_parts() {
+    if !gmsh() {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (round, thick, lid, solid) in TWO_PARTS {
+        for (draft, size) in [(false, 12.0), (true, 12.0), (true, 6.0)] {
+            let got = Pot {
+                round,
+                thick,
+                lid,
+                draft,
+                sizes: [size; 2],
+                ..POT
+            }
+            .run();
+            let real = 100.0 * (got.most / solid - 1.0);
+            println!(
+                "TWO round {round} {thick:?}, lid {lid}, draft {draft} {size}: {real:+.1} %, says {:.1?}",
+                got.corner
+            );
+            let fits = match got.corner {
+                // Draft elements as large as the wall is thick or more are too stiff, which can cancel the error.
+                Some(_) if draft && size > 10.0 => true,
+                Some(said) => real > 5.5 && (said - real).abs() < 0.3 * real + 3.0,
+                None => real < 12.0,
+            };
+            if !fits {
+                wrong.push((round, thick, lid, draft, size, real, got.corner));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

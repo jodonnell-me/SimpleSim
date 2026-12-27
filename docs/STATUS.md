@@ -43,7 +43,7 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
   wall, a pocket, a hole), nothing holds it on that line. The hold of the foot beside the solid stands for it, by chance about right: −20 % to +22 %
   against solids (BENCHMARKS section 19, elements of 8 and 5 mm). Without that a quarter-round wall is +27 % to +40 % off. The right thing is a hold
   along the line where the sheet crosses the face, which needs a new kind of joint.
-- The same wall drawn as several faces, split near where it leaves the block, moves up to 43 % too much (8 mm elements: a flat wall longer than its
+- The same wall drawn as several faces, split near where it leaves the block, moves up to 43 % too much (that is a slanting wall with 5 mm elements; with 8 mm: a flat wall longer than its
   block +29 % at 1 thickness and +6 % at 2, a quarter circle +24 % to +33 %, a slanting wall +16 % to +31 %; as one face −17 % to +11 %). The face with the
   upright end stops before the block ends, so the search finds no joint there. As before the correction.
 - A rib in a corner that goes 1.5 thicknesses or more into both sides moves 23 % to 29 % less than the solid (elements of 8 and 5 mm; draft 26 % to

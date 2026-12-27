@@ -806,9 +806,8 @@ Extrude {{0,0,{}}} {{ Curve{{1}}; }}",
     (on.iter().sum::<f64>() / on.len() as f64, said(&r))
 }
 
-/// Half a thickness deep the note is as for one block. From one thickness on the two upright ends of the wall are joined to the faces
-/// where the blocks touch, so the wall moves far too little (a known limit), the strip does not bend, and there is no note. Without
-/// these joints all is as with one block.
+/// All is as with one block, also the note. (The upright ends had joints of their own once, to the faces where the blocks touch; `free` is without
+/// those. See `buried_ends`.)
 #[test]
 fn a_wall_in_two_blocks() {
     if !gmsh() {

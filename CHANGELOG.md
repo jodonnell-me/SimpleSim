@@ -54,10 +54,17 @@ All notable user-visible changes. Newest first.
   1.5 times its thickness into a solid moves too much, and draft shells show too little stress at a
   fold; from about 10 % on there is a note. With draft shells there is no such note where a sheet is
   held, or for a wall that goes deeper into a solid. A sheet that leans by more than 30 degrees
-  against a solid moves too much, also without a note. A sheet wall that goes one thickness or more
-  into a solid moves up to 45 % too little if an upright end of it is inside the solid too: switch the
-  joint of that end off. Adaptive meshing of a solid can stop just above
+  against a solid moves too much, also without a note. Adaptive meshing of a solid can stop just above
   the target error (#381).
+- **Fixed: sheet walls inside more than one block, or longer than their block (#366). Results
+  change.** A sheet wall that went one thickness or more into two blocks, or beyond the end of its
+  block, moved up to 45 % too little (up to 80 % with draft shells and large elements). A joint held
+  the wall also beside the block, where there is nothing. And where two blocks touch, the wall got
+  joints that it should not have. Such a wall that goes less than one thickness in now moves more
+  than before, as a wall in one block does; the note on that tells it. Joints of old projects are
+  searched again when you open them, and results of studies with a sheet inside a solid are out of
+  date: run them again. A joint that you renamed or changed and that is not found any more stays in
+  the list; the run stops and tells you to switch it off.
 - **Fixed: a possible crash while meshing.** SimpleSim could close without a message when no good
   curved elements could be made for a part. Now the run goes on with a note, or stops and says what
   to do: a smaller element size, or draft elements.

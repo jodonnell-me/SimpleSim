@@ -8,6 +8,7 @@
 
 mod adaptive;
 mod bars;
+mod buried_ends;
 mod coarse_tees;
 mod connectors;
 mod corner_joints;

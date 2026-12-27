@@ -73,7 +73,8 @@
 //!   and not at its edge: otherwise it would bend all the way down as if there were no block. The strip inside hangs on it
 //!   and carries nothing. That is so from 1.5 thicknesses on. Up to half a thickness, as for a wall that is drawn from the middle of
 //!   a plate, it is held at its edge with a stiff arm: there it bends hardly more, and with large elements in the plate
-//!   a hold at its surface was 17 % too stiff. In between the place moves evenly from one to the other.
+//!   a hold at its surface was 17 % too stiff. In between the place moves evenly from one to the other. A place that is below the
+//!   face but beside it, as where a wall goes on beyond the end of its block, is not held ([`Maker::beside`]).
 //! * **Face on face:** ⟦u⟧ over the common area, at the place where the two layers touch. The offset of
 //!   the middles, and the bending that comes from it, are in it. For two sheets also ⟦θ⟧ in the
 //!   sheets, which matters only where the area is narrower than the elements. Sliding holds ⟦u⟧
@@ -487,6 +488,8 @@ struct Sum {
     /// For the edge of a sheet in a solid: ∫ψ of the lengths and directions, and [`Hold::sunk_on`].
     sunk: Option<Sunk>,
     sunk_on: BTreeMap<usize, f64>,
+    /// And ∫ψ over the part of the edge that the solid does not hold.
+    beside: f64,
 }
 
 impl Sum {
@@ -706,6 +709,11 @@ impl Gather {
         });
     }
 
+    /// A part of the edge of a sheet that the solid does not hold.
+    fn beside(&mut self, hat: Hat, weight: f64) {
+        self.hats.entry(hat).or_default().beside += weight;
+    }
+
     /// What a pad needs besides [`Gather::weigh`].
     fn weigh_pad(&mut self, hat: Hat, weight: f64, [s, h]: [f64; 2], pad: &Pad, held: usize) {
         let hat = self.hats.entry(hat).or_default();
@@ -764,7 +772,7 @@ impl Gather {
                     let mean = |p: Point| p.map(|v| v / whole);
                     Sunk {
                         short: s.short / whole,
-                        up: mean(s.up),
+                        up: s.up.map(|v| v / (whole + hat.beside)),
                         normal: mean(s.normal),
                         arm: mean(s.arm),
                         arm_across: mean(s.arm_across),
@@ -2201,6 +2209,24 @@ impl Maker<'_> {
         }
     }
 
+    /// Whether a place of an edge is below the face of the solid but beside it, as where a wall goes on beyond the end of
+    /// the block that it is cast into. Nothing holds it there, though the face may be no farther away than the edge is deep.
+    fn beside(&self, hole: &Hole, thick: f64, room: f64, ground: &Ground) -> bool {
+        let near = self.limit + room;
+        let out = add_scaled(hole.at, hole.short, hole.up);
+        let most = largest(&ground.room);
+        let Some(foot) = (ground.patches).nearest(out, self.far + room + most + thick) else {
+            return true;
+        };
+        let (_, [a, b]) = ground.patches.list[foot.patch].point(foot.rs);
+        let normal = unit(cross(a, b)).unwrap_or_default();
+        let near = near + ground.room[foot.patch];
+        let off = sub(out, foot.at);
+        let above = dot(off, normal);
+        let below = hole.short > 0.0 || hole.foot.is_some() || above < -near;
+        below && norm(add_scaled(off, -above, normal)) > near
+    }
+
     /// Notes the elements of a sheet between its edge and the place where it comes out of a solid.
     fn buried(
         &self,
@@ -2263,6 +2289,9 @@ impl Maker<'_> {
                     add_scaled(hole.at, z, hole.normal)
                 };
                 let find = |t: f64| {
+                    if self.beside(&out_at(t), thick, self.thin.room(e), &ground) {
+                        return None;
+                    }
                     // The strip can lean against the face.
                     let foot = (ground.patches)
                         .nearest(place(t), reach + z.abs() + largest(&ground.room))?;
@@ -2270,7 +2299,19 @@ impl Maker<'_> {
                         .then_some(foot.patch)
                 };
                 let there = stretches(16, find);
-                let parts = self.on_the_other(self.edge_length(e, k), &there, &ground);
+                let parts = if there.is_empty() {
+                    1
+                } else {
+                    self.on_the_other(self.edge_length(e, k), &there, &ground)
+                };
+                let ends = std::iter::once(0.0).chain(there.iter().map(|x| x.1));
+                let next = there.iter().map(|x| x.0).chain([1.0]);
+                for (t, w) in ends.zip(next).filter(|x| x.0 < x.1).flat_map(points) {
+                    let w = w * self.edge_length(e, k) * wz * thick;
+                    for (name, hat) in on_line(corners, 3 * e + k, parts, t) {
+                        gather.beside(name, w * hat);
+                    }
+                }
                 for (from, to, patch) in there {
                     for (t, w) in points((from, to)) {
                         let (rs, way) = on_edge(k, t);

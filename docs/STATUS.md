@@ -39,10 +39,9 @@ Known limits of 0.9.6 (measured in `docs/BENCHMARKS.md`):
 - Two parts, a thin round wall with a thick lid that goes beyond it: 9 % to 15 % too much. A note from about 10 % on.
 - A sheet wall that goes less than 1.5 thicknesses into a solid moves up to 27 % too much. A note from about 10 % on. With
   draft elements a wall in a solid can also move up to 17 % too little, without a note.
-- A sheet wall one thickness or more deep in a solid moves 19 % to 45 % too little (draft up to 74 %), without a note, if an
-  upright end of it is inside the solid too: two blocks (touching or 20 mm apart), or a wall longer than its block. The joint
-  search (mesh `sheet_joints`) joins that end to a face across the wall. It is right with that joint switched off, at the
-  surface, up to 0.75 thickness deep, and with one block under the whole wall.
+- A sheet wall longer than its block, less than 1.5 thicknesses deep, moves up to 31 % too much, as in one block (up to 23 %).
+  The note tells a part of it (0.5 deep: 20 % said, 28 % real; draft 14 %, 31 %), and nothing if the wall is loaded at the end beyond the block (12 % to 17 %).
+- A wall whose sheet is divided by a line exactly at the surface of the solid is not joined there.
 - The note on sheets in a solid (`thin/sunk.rs`) is silent where another edge of the sheet is held below the surface (an edge
   with a step 14 % to 31 %, a rib in a corner up to 38 %), for S-shaped walls (14 % to 21 %), and for a wall over two blocks
   with 25 mm elements (21 % to 24 %). One tested U shape has an early note (10 % said, 7.8 % real; accepted by the
@@ -124,8 +123,8 @@ different yield strengths (`RunResults::check_strengths`, `FieldSampler`).
 ## Next
 
 The owner tries 0.9.4 to 0.9.6 (the rolling "latest" build). Notes for five of the known limits of
-0.9.6 are done (owner, 2026-12-26; branch `fix/0.9.6-accuracy-notes`; solver `thin/coarse_tees.rs`,
-`sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`): wait for the owner's yes to merge. After that one more 0.9.x release, not
+0.9.6 are merged (#383; solver `thin/coarse_tees.rs`, `sheet_corners.rs`, `sunk.rs`, `draft_folds.rs`). The fix of sheet walls in two blocks
+or longer than their block is on `fix/buried-upright-ends` (results change; not merged yet). After that one more 0.9.x release, not
 1.0 (owner, 2026-12-26). Its features are not decided: ask the owner first (`docs/ROADMAP.md`).
 
 ## Open points (small follow-ups)

@@ -8,7 +8,7 @@ SimpleSim is checked against known answers: textbook formulas and published benc
 
 | Level | Day (UTC) | Commit | Machine | SimpleSim |
 |---|---|---|---|---|
-| nightly | 2026-12-27 | fba76568f4ff | linux x86_64, 4 processors | 0.9.6 |
+| nightly | 2026-12-28 | b47c20c5e2fb | linux x86_64, 4 processors | 0.9.6 |
 
 ## Summary
 
@@ -53,7 +53,7 @@ Errors are against the reference value, on the high quality (Tet10) mesh. "Defau
 | mh-twisted-in-plane | tip deflection, in-plane (UZ) | 0.542400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.12 % | 0.07 % | 0.01 % | 0.17 % | ✓ |
 | mh-twisted-out-of-plane | tip deflection, out-of-plane (UY) | 0.175400 mm | MacNeal & Harder (1985), FEAD 1, 3-20, twisted beam, thickness 0.32, unit tip load (value from memory, to be checked against the source) | 0.10 % | 0.07 % | 0.04 % | 0.12 % | ✓ |
 | nafems-le1 | stress in Y at D (SY) | 92.700000 MPa | NAFEMS LE1 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target 92.7 MPa as quoted in the Abaqus Benchmarks Manual section 4.2.1, the COMSOL Application Library 'Elliptic Membrane' and Altair OptiStruct verification OS-V 0010 (section numbers from secondary listings) | 8.71 % | 0.29 % | 0.10 % | 0.33 % | ✓ |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.78 % | 0.67 % | 0.52 % | 0.38 % | ✓ |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | NAFEMS LE10 (The Standard NAFEMS Benchmarks, TNSB Rev. 3, 1990), target -5.38 MPa as quoted in the Abaqus Benchmarks Manual (LE10, section 4.2.10), the COMSOL Application Library 'Thick Plate' and Altair OptiStruct verification OS-V 0060 (section numbers from secondary listings) | 3.79 % | 0.67 % | 0.52 % | 0.38 % | ✓ |
 | nafems-le3 | displacement in X at A (UX) | 185.000000 mm | NAFEMS LE3 (The Standard NAFEMS Benchmarks), target ux = 0.185 m = 185 mm at the loaded point A, as listed for the Abaqus Benchmarks Manual (4.2.3), the ESRD NAFEMS Benchmarks guide and Altair OS-V 0030; secondary listing, unverified (documents not read); 18 degree polar hole unconfirmed | 7.80 % | 1.10 % | 0.87 % | 59.22 % | tracked |
 | nafems-le3-shell | displacement in X at A (UX) | 185.000000 mm | NAFEMS LE3 (The Standard NAFEMS Benchmarks), target ux = 0.185 m = 185 mm at the loaded point A, as listed for the Abaqus Benchmarks Manual (4.2.3), the ESRD NAFEMS Benchmarks guide and Altair OS-V 0030; secondary listing, unverified (documents not read); 18 degree polar hole unconfirmed | 1.02 % | 0.98 % | 0.93 % | 0.98 % | ✓ |
 | nafems-le5 | stress in X at A (SX), lower flange tip | -108.000000 MPa | NAFEMS LE5 (The Standard NAFEMS Benchmarks), target -108 MPa for sigma_xx at A, as listed for the Abaqus Benchmarks Manual (4.2.5), Ansys Verification Manual (VMFEBSTA-LE5) and Altair OS-V 0040; secondary listing, unverified (manuals not read); position of A unconfirmed | 1.05 % | 1.11 % | 1.48 % | 0.56 % | tracked |
@@ -186,11 +186,11 @@ A 1 million-unknown thick plate (NAFEMS LE10) does not fit in 16 GB of memory ye
 
 | Model | Element | Mesh size | Unknowns | Mesh (s) | Solve (s) | Peak memory | Versus last night |
 |---|---|---|---|---|---|---|---|
-| bracket | Tet10 | coarse | 51456 | 0.37 | 0.75 | 209 MB | +10 % |
-| bracket | Tet10 | medium | 475155 | 4.08 | 23.40 | 3672 MB | ⚠ slower than last night (+34 %) |
-| bracket | Tet10 | fine | 879156 | 9.17 | 75.10 | 8755 MB | ⚠ slower than last night (+45 %) |
-| nafems-le10 | Tet10 | coarse | 48684 | 0.56 | 1.13 | 292 MB | ⚠ slower than last night (+34 %) |
-| nafems-le10 | Tet10 | medium | 480372 | 5.35 | 55.23 | 5982 MB | ⚠ slower than last night (+47 %) |
+| bracket | Tet10 | coarse | 51456 | 0.30 | 0.56 | 209 MB | -25 % |
+| bracket | Tet10 | medium | 475155 | 4.11 | 13.41 | 3661 MB | -43 % |
+| bracket | Tet10 | fine | 879156 | 9.25 | 38.86 | 8754 MB | -48 % |
+| nafems-le10 | Tet10 | coarse | 48684 | 0.40 | 0.78 | 291 MB | -31 % |
+| nafems-le10 | Tet10 | medium | 480372 | 4.52 | 26.30 | 5978 MB | -52 % |
 
 ## Draft mesh against high quality
 
@@ -206,12 +206,12 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Quantity | Reference | Error target | SimpleSim | FieldCraft | FieldCraft / SimpleSim |
 |---|---|---|---|---|---|---|
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.05 s | at most 0.21 s | - |
-| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.06 s | 0.85 s | 14.8 x |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.26 s | at most 2.02 s | - |
-| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.26 s | not reached | - |
-| bracket | top corner displacement (UX) | 0.144666 mm | 5 % | at most 0.34 s | at most 11.90 s | - |
-| bracket | top corner displacement (UX) | 0.144666 mm | 1 % | 0.37 s | at most 11.90 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 5 % | at most 0.03 s | at most 0.15 s | - |
+| cantilever | tip deflection (UZ), mean of the four tip corners | -1.007650 mm | 1 % | 0.04 s | 0.60 s | 15.3 x |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 5 % | at most 0.16 s | at most 1.45 s | - |
+| nafems-le10 | stress in Y at D (SY) | -5.380000 MPa | 1 % | at most 0.16 s | not reached | - |
+| bracket | top corner displacement (UX) | 0.144666 mm | 5 % | at most 0.23 s | at most 8.55 s | - |
+| bracket | top corner displacement (UX) | 0.144666 mm | 1 % | 0.24 s | at most 8.55 s | - |
 
 ### How each model was run
 
@@ -223,34 +223,34 @@ How long SimpleSim and FieldCraft (another finite element program, <https://gith
 
 | Model | Program | Element size (mm) | Unknowns | Mesh (s) | Solve (s) | Value | Error |
 |---|---|---|---|---|---|---|---|
-| cantilever | SimpleSim | 14 | 2166 | 0.03 | 0.02 | -0.996303 | 1.13 % |
-| cantilever | SimpleSim | 10 | 2994 | 0.04 | 0.02 | -0.998254 | 0.93 % |
-| cantilever | SimpleSim | 7 | 9606 | 0.08 | 0.10 | -0.999134 | 0.85 % |
-| cantilever | SimpleSim | 5 | 19794 | 0.14 | 0.25 | -0.999804 | 0.78 % |
-| cantilever | SimpleSim | 3.5 | 50172 | 0.32 | 0.93 | -1.000340 | 0.73 % |
-| cantilever | FieldCraft | 14 | 1668 | 0.56 | 0.02 | -0.993719 | 1.38 % |
-| cantilever | FieldCraft | 10 | 3177 | 0.17 | 0.04 | -0.996664 | 1.09 % |
-| cantilever | FieldCraft | 7 | 8517 | 0.89 | 0.16 | -0.999190 | 0.84 % |
-| cantilever | FieldCraft | 5 | 19329 | 1.21 | 0.47 | -0.999729 | 0.79 % |
-| cantilever | FieldCraft | 3.5 | 54363 | 2.00 | 2.62 | -1.000415 | 0.72 % |
-| nafems-le10 | SimpleSim | 700 | 2235 | 0.27 | 0.02 | -5.424814 | 0.83 % |
-| nafems-le10 | SimpleSim | 500 | 2844 | 0.40 | 0.02 | -5.429906 | 0.93 % |
-| nafems-le10 | SimpleSim | 280 | 6798 | 0.20 | 0.06 | -5.337972 | 0.78 % |
-| nafems-le10 | SimpleSim | 200 | 14391 | 0.26 | 0.19 | -5.422987 | 0.80 % |
-| nafems-le10 | SimpleSim | 140 | 33585 | 0.45 | 0.58 | -5.332835 | 0.88 % |
-| nafems-le10 | FieldCraft | 700 | 4737 | 1.94 | 0.08 | -5.569959 | 3.53 % |
-| nafems-le10 | FieldCraft | 500 | 4743 | 2.32 | 0.10 | -5.540445 | 2.98 % |
-| nafems-le10 | FieldCraft | 280 | 9675 | 3.29 | 0.26 | -5.679923 | 5.57 % |
-| nafems-le10 | FieldCraft | 200 | 15846 | 1.64 | 0.46 | -5.444335 | 1.20 % |
-| nafems-le10 | FieldCraft | 140 | 37032 | 1.83 | 1.81 | -5.607020 | 4.22 % |
-| bracket | SimpleSim | 12 | 17706 | 0.15 | 0.19 | 0.142947 | 1.19 % |
-| bracket | SimpleSim | 8 | 20115 | 0.17 | 0.22 | 0.143369 | 0.90 % |
-| bracket | SimpleSim | 5.7 | 27384 | 0.22 | 0.34 | 0.143662 | 0.69 % |
-| bracket | SimpleSim | 4 | 37629 | 0.29 | 0.51 | 0.143913 | 0.52 % |
-| bracket | SimpleSim | 2.8 | 68358 | 0.50 | 1.14 | 0.144292 | 0.26 % |
-| bracket | FieldCraft | 12 | 38025 | 11.09 | 1.03 | 0.144177 | 0.34 % |
-| bracket | FieldCraft | 8 | 38367 | 14.25 | 1.04 | 0.144186 | 0.33 % |
-| bracket | FieldCraft | 5.7 | 40401 | 16.13 | 1.19 | 0.144273 | 0.27 % |
-| bracket | FieldCraft | 4 | 44886 | 11.82 | 1.39 | 0.144366 | 0.21 % |
-| bracket | FieldCraft | 2.8 | 76029 | 8.49 | 3.42 | 0.144507 | 0.11 % |
+| cantilever | SimpleSim | 14 | 2166 | 0.02 | 0.01 | -0.996303 | 1.13 % |
+| cantilever | SimpleSim | 10 | 2994 | 0.03 | 0.02 | -0.998254 | 0.93 % |
+| cantilever | SimpleSim | 7 | 9606 | 0.06 | 0.06 | -0.999134 | 0.85 % |
+| cantilever | SimpleSim | 5 | 19794 | 0.10 | 0.17 | -0.999804 | 0.78 % |
+| cantilever | SimpleSim | 3.5 | 50172 | 0.22 | 0.58 | -1.000340 | 0.73 % |
+| cantilever | FieldCraft | 14 | 1668 | 0.39 | 0.02 | -0.993719 | 1.38 % |
+| cantilever | FieldCraft | 10 | 3177 | 0.12 | 0.03 | -0.996664 | 1.09 % |
+| cantilever | FieldCraft | 7 | 8517 | 0.62 | 0.11 | -0.999190 | 0.84 % |
+| cantilever | FieldCraft | 5 | 19329 | 0.85 | 0.35 | -0.999729 | 0.79 % |
+| cantilever | FieldCraft | 3.5 | 54363 | 1.36 | 1.71 | -1.000415 | 0.72 % |
+| nafems-le10 | SimpleSim | 700 | 2235 | 0.17 | 0.01 | -5.424814 | 0.83 % |
+| nafems-le10 | SimpleSim | 500 | 2844 | 0.24 | 0.01 | -5.429906 | 0.93 % |
+| nafems-le10 | SimpleSim | 280 | 6798 | 0.12 | 0.04 | -5.337972 | 0.78 % |
+| nafems-le10 | SimpleSim | 200 | 14391 | 0.16 | 0.11 | -5.422987 | 0.80 % |
+| nafems-le10 | SimpleSim | 140 | 33585 | 0.28 | 0.34 | -5.332835 | 0.88 % |
+| nafems-le10 | FieldCraft | 700 | 4737 | 1.37 | 0.08 | -5.569959 | 3.53 % |
+| nafems-le10 | FieldCraft | 500 | 4743 | 1.66 | 0.04 | -5.540445 | 2.98 % |
+| nafems-le10 | FieldCraft | 280 | 9675 | 2.32 | 0.18 | -5.679923 | 5.57 % |
+| nafems-le10 | FieldCraft | 200 | 15846 | 1.16 | 0.31 | -5.444335 | 1.20 % |
+| nafems-le10 | FieldCraft | 140 | 37032 | 1.25 | 1.21 | -5.607020 | 4.22 % |
+| bracket | SimpleSim | 12 | 17706 | 0.10 | 0.12 | 0.142947 | 1.19 % |
+| bracket | SimpleSim | 8 | 20115 | 0.11 | 0.14 | 0.143369 | 0.90 % |
+| bracket | SimpleSim | 5.7 | 27384 | 0.15 | 0.22 | 0.143662 | 0.69 % |
+| bracket | SimpleSim | 4 | 37629 | 0.19 | 0.34 | 0.143913 | 0.52 % |
+| bracket | SimpleSim | 2.8 | 68358 | 0.35 | 0.71 | 0.144292 | 0.26 % |
+| bracket | FieldCraft | 12 | 38025 | 7.78 | 0.79 | 0.144177 | 0.34 % |
+| bracket | FieldCraft | 8 | 38367 | 10.23 | 1.11 | 0.144186 | 0.33 % |
+| bracket | FieldCraft | 5.7 | 40401 | 11.99 | 0.83 | 0.144273 | 0.27 % |
+| bracket | FieldCraft | 4 | 44886 | 8.68 | 0.85 | 0.144366 | 0.21 % |
+| bracket | FieldCraft | 2.8 | 76029 | 6.16 | 2.39 | 0.144507 | 0.11 % |
 
